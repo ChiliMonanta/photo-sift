@@ -9,10 +9,6 @@ namespace PhotoSift.Desktop.ViewModels;
 /// <summary>Adds a Drive folder to the folders to scan, or to the master folders.</summary>
 public delegate void AddDriveFolder(string location, string label, bool asMaster);
 
-/// <summary>A Drive folder the user chose, e.g. to upload to.</summary>
-/// <param name="Path">E.g. "My Drive/Photos".</param>
-public sealed record DriveFolderChoice(string AccountId, string FolderId, string Path);
-
 /// <summary>Connecting and disconnecting Google Drive, and opening the Drive folder browser.</summary>
 public sealed partial class GoogleDriveViewModel : ObservableObject
 {
@@ -171,33 +167,6 @@ public sealed partial class GoogleDriveViewModel : ObservableObject
 
     private bool CanBrowse() => IsConnected && !IsBusy && _busyParts.Count == 0;
 
-    /// <summary>Opens the folder browser to choose one folder. Returns null if the user closes it.</summary>
-    public async Task<DriveFolderChoice?> ChooseFolderAsync(string purpose)
-    {
-        if (_connection.Api is not { } api || _connection.Account is not { } account || Browser is not null)
-        {
-            return null;
-        }
-
-        var chosen = new TaskCompletionSource<DriveFolderChoice?>();
-        var browser = new DriveBrowserViewModel(api, account, null, () =>
-        {
-            Browser = null;
-            chosen.TrySetResult(null);
-        })
-        {
-            ChooseLabel = purpose,
-            Choose = choice =>
-            {
-                Browser = null;
-                chosen.TrySetResult(choice);
-            },
-        };
-        Browser = browser;
-        await browser.LoadRootAsync();
-        return await chosen.Task;
-    }
-
     private void UpdateState()
     {
         IsConnected = _connection.Account is not null;
@@ -225,19 +194,7 @@ public sealed partial class DriveBrowserViewModel(IDriveApi api, DriveAccount ac
 {
     public ObservableCollection<DriveFolderNode> PathNodes { get; } = [];
 
-    /// <summary>Set when the browser is used to choose one folder (e.g. to upload to) instead of adding folders to scan.</summary>
-    public Action<DriveFolderChoice>? Choose { get; init; }
-
-    /// <summary>The text of the choose button, e.g. "Upload to this folder".</summary>
-    public string ChooseLabel { get; init; } = "Choose this folder";
-
-    public bool IsChoosing => Choose is not null;
-
-    public bool IsAdding => Choose is null;
-
-    public string HintText => IsChoosing
-        ? "Double-click a folder to open it. The button below chooses the folder shown above."
-        : "Double-click a folder to open it. The buttons below add the folder shown above, including its subfolders.";
+    public string HintText => "Double-click a folder to open it. The buttons below add the folder shown above, including its subfolders.";
 
     public ObservableCollection<DriveFolderNode> Children { get; } = [];
 
@@ -246,8 +203,7 @@ public sealed partial class DriveBrowserViewModel(IDriveApi api, DriveAccount ac
     public partial DriveFolderNode? SelectedChild { get; set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(UpCommand), nameof(AddToScanCommand), nameof(AddAsMasterCommand),
-        nameof(ChooseFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(UpCommand), nameof(AddToScanCommand), nameof(AddAsMasterCommand))]
     public partial bool IsLoading { get; private set; }
 
     [ObservableProperty]
@@ -302,11 +258,6 @@ public sealed partial class DriveBrowserViewModel(IDriveApi api, DriveAccount ac
 
     private bool CanAdd() => PathNodes.Count > 0 && !IsLoading && addFolder is not null;
 
-    [RelayCommand(CanExecute = nameof(CanChoose))]
-    private void ChooseFolder() => Choose?.Invoke(new DriveFolderChoice(account.PermissionId, PathNodes[^1].Id, CurrentPath));
-
-    private bool CanChoose() => PathNodes.Count > 0 && !IsLoading && Choose is not null;
-
     [RelayCommand]
     private void Close() => close();
 
@@ -348,7 +299,6 @@ public sealed partial class DriveBrowserViewModel(IDriveApi api, DriveAccount ac
             UpCommand.NotifyCanExecuteChanged();
             AddToScanCommand.NotifyCanExecuteChanged();
             AddAsMasterCommand.NotifyCanExecuteChanged();
-            ChooseFolderCommand.NotifyCanExecuteChanged();
         }
     }
 }

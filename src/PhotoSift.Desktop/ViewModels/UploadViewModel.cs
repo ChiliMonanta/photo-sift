@@ -1,26 +1,36 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using PhotoSift.Core;
+using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Upload;
 using PhotoSift.Desktop.Services;
 
 namespace PhotoSift.Desktop.ViewModels;
 
-/// <summary>Uploads photos and videos from a local folder to a Google Drive folder (the "Upload to Google Drive" tab).</summary>
+/// <summary>
+/// The "Upload to Google Drive" tab: a tree of local folders and a tree of Google Drive folders.
+/// Dragging a local folder onto a Drive folder adds it to the upload queue; nothing is uploaded
+/// until the user clicks Upload.
+/// </summary>
 public sealed partial class UploadViewModel : ObservableObject
 {
     private const string LocalFolderSetting = "upload.localFolder";
-    private const string DriveAccountSetting = "upload.driveAccount";
-    private const string DriveFolderIdSetting = "upload.driveFolderId";
-    private const string DriveFolderPathSetting = "upload.driveFolderPath";
+    private const string QueueSetting = "upload.queue";
     private const string BusyPart = "upload";
+
+    private const string IdleText =
+        "Drag folders from this computer onto a Google Drive folder to add them to the upload queue. " +
+        "Nothing is uploaded until you click Upload.";
 
     private readonly DriveUploader _uploader;
     private readonly UploadJournal _journal;
     private readonly GoogleDriveViewModel _drive;
     private readonly IFolderPicker _folderPicker;
-    private UploadPlan? _plan;
+    private (LocalUploadFolderViewModel Local, DriveUploadFolderViewModel Drive)? _pendingAdd;
+    private string? _driveTreeAccount;
 
     // Progress callbacks are posted to the UI thread and can arrive after a step finished; they are
     // ignored then, so they cannot overwrite the final status.
@@ -33,38 +43,67 @@ public sealed partial class UploadViewModel : ObservableObject
         _drive = drive;
         _folderPicker = folderPicker;
         LocalFolder = journal.GetSetting(LocalFolderSetting);
-        if (journal.GetSetting(DriveAccountSetting) is { } account &&
-            journal.GetSetting(DriveFolderIdSetting) is { } id &&
-            journal.GetSetting(DriveFolderPathSetting) is { } path)
+        LoadQueue();
+        Queue.CollectionChanged += (_, _) =>
         {
-            DriveFolder = new DriveFolderChoice(account, id, path);
-        }
-
+            OnPropertyChanged(nameof(HasQueue));
+            StartCommand.NotifyCanExecuteChanged();
+            CheckCommand.NotifyCanExecuteChanged();
+            ClearFinishedCommand.NotifyCanExecuteChanged();
+        };
         drive.PropertyChanged += OnDriveChanged;
     }
 
     public UploadJournal Journal => _journal;
+
+    // ---- Trees -----------------------------------------------------------------------------
+
+    /// <summary>The chosen local folder, as the root of the local tree.</summary>
+    public ObservableCollection<LocalUploadFolderViewModel> LocalFolders { get; } = [];
+
+    /// <summary>My Drive, as the root of the Drive tree (empty when not connected).</summary>
+    public ObservableCollection<DriveUploadFolderViewModel> DriveFolders { get; } = [];
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RefreshLocalCommand))]
+    public partial string? LocalFolder { get; private set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand))]
+    public partial LocalUploadFolderViewModel? SelectedLocalFolder { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand))]
+    public partial DriveUploadFolderViewModel? SelectedDriveFolder { get; set; }
+
+    [ObservableProperty]
+    public partial string DriveTreeText { get; private set; } = string.Empty;
+
+    // ---- Queue -----------------------------------------------------------------------------
+
+    public ObservableCollection<UploadQueueItemViewModel> Queue { get; } = [];
+
+    public bool HasQueue => Queue.Count > 0;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RemoveFromQueueCommand))]
+    public partial UploadQueueItemViewModel? SelectedQueueItem { get; set; }
+
+    /// <summary>A folder dropped where it could be uploaded twice; the user confirms or cancels.</summary>
+    public bool IsConfirmingAdd => _pendingAdd is not null;
+
+    [ObservableProperty]
+    public partial string AddWarningText { get; private set; } = string.Empty;
+
+    // ---- Status ----------------------------------------------------------------------------
 
     public ObservableCollection<string> Problems { get; } = [];
 
     public bool HasProblems => Problems.Count > 0;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand))]
-    public partial string? LocalFolder { get; private set; }
-
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand))]
-    [NotifyPropertyChangedFor(nameof(DriveFolderText))]
-    public partial DriveFolderChoice? DriveFolder { get; private set; }
-
-    public string DriveFolderText => DriveFolder is { } folder && IsCurrentAccount(folder)
-        ? folder.Path
-        : "No folder chosen";
-
-    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand), nameof(ChangeLocalFolderCommand),
-        nameof(ChooseDriveFolderCommand))]
+        nameof(RefreshLocalCommand), nameof(RefreshDriveCommand), nameof(RemoveFromQueueCommand), nameof(ClearFinishedCommand))]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     public partial bool IsBusy { get; private set; }
 
@@ -82,8 +121,7 @@ public sealed partial class UploadViewModel : ObservableObject
     public bool HasConnectionText => ConnectionText.Length > 0;
 
     [ObservableProperty]
-    public partial string StatusText { get; private set; } =
-        "Choose a folder on this computer and a Google Drive folder. Only new photos and videos are uploaded; nothing is deleted.";
+    public partial string StatusText { get; private set; } = IdleText;
 
     [ObservableProperty]
     public partial string SummaryText { get; private set; } = string.Empty;
@@ -103,47 +141,301 @@ public sealed partial class UploadViewModel : ObservableObject
     [ObservableProperty]
     public partial string CurrentFileText { get; private set; } = string.Empty;
 
-    // ---- Folders ---------------------------------------------------------------------------
+    /// <summary>Reads both trees at startup.</summary>
+    public async Task InitializeAsync()
+    {
+        await RefreshLocalAsync();
+        await LoadDriveRootAsync();
+    }
+
+    // ---- Local tree ------------------------------------------------------------------------
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ChangeLocalFolderAsync()
     {
-        var result = await _folderPicker.PickFoldersAsync("Upload from folder", allowMultiple: false);
+        var result = await _folderPicker.PickFoldersAsync("Show this folder", allowMultiple: false);
         if (result.LocalPaths.FirstOrDefault() is { } folder)
         {
             LocalFolder = folder;
             _journal.SetSetting(LocalFolderSetting, folder);
+            await RefreshLocalAsync();
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanChooseDriveFolder))]
-    private async Task ChooseDriveFolderAsync()
+    [RelayCommand(CanExecute = nameof(CanRefreshLocal))]
+    private async Task RefreshLocalAsync()
     {
-        if (await _drive.ChooseFolderAsync("Upload to this folder") is { } folder)
+        LocalFolders.Clear();
+        SelectedLocalFolder = null;
+        foreach (var item in Queue)
         {
-            DriveFolder = folder;
-            _journal.SetSetting(DriveAccountSetting, folder.AccountId);
-            _journal.SetSetting(DriveFolderIdSetting, folder.FolderId);
-            _journal.SetSetting(DriveFolderPathSetting, folder.Path);
+            item.LocalDisplay = Display(item.LocalFolder);
+        }
+
+        if (LocalFolder is not { } folder)
+        {
+            return;
+        }
+
+        try
+        {
+            var root = await Task.Run(() => ReadLocalFolder(folder, Path.GetFileName(folder) is { Length: > 0 } name ? name : folder, isRoot: true));
+            root.IsExpanded = true;
+            LocalFolders.Add(root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusText = $"The folder could not be read: {ex.Message}";
         }
     }
 
-    private bool CanChooseDriveFolder() => IsIdle && _drive.IsConnected;
+    private bool CanRefreshLocal() => IsIdle && LocalFolder is not null;
 
-    partial void OnLocalFolderChanged(string? value) => _plan = null;
+    /// <summary>Folders only; hidden and system folders and symbolic links are skipped. Unreadable subfolders show without children.</summary>
+    private static LocalUploadFolderViewModel ReadLocalFolder(string path, string name, bool isRoot = false)
+    {
+        var folder = new LocalUploadFolderViewModel(path, name);
+        IEnumerable<DirectoryInfo> subfolders;
+        try
+        {
+            subfolders = new DirectoryInfo(path).EnumerateDirectories()
+                .Where(d => d.LinkTarget is null && !d.Attributes.HasFlag(FileAttributes.Hidden) &&
+                            !d.Attributes.HasFlag(FileAttributes.System))
+                .OrderBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && !isRoot)
+        {
+            return folder;
+        }
 
-    partial void OnDriveFolderChanged(DriveFolderChoice? value) => _plan = null;
+        foreach (var subfolder in subfolders)
+        {
+            folder.Children.Add(ReadLocalFolder(subfolder.FullName, subfolder.Name));
+        }
+
+        return folder;
+    }
+
+    // ---- Drive tree ------------------------------------------------------------------------
+
+    [RelayCommand(CanExecute = nameof(CanRefreshDrive))]
+    private Task RefreshDriveAsync() => LoadDriveRootAsync();
+
+    private bool CanRefreshDrive() => IsIdle && _drive.IsConnected;
+
+    private async Task LoadDriveRootAsync()
+    {
+        DriveFolders.Clear();
+        SelectedDriveFolder = null;
+        _driveTreeAccount = _drive.Session.Account?.PermissionId;
+        if (_drive.Session.Api is not { } api || _driveTreeAccount is null)
+        {
+            DriveTreeText = "Connect Google Drive to see its folders.";
+            return;
+        }
+
+        try
+        {
+            DriveTreeText = "Loading…";
+            var root = await api.GetItemAsync("root", CancellationToken.None);
+            var node = new DriveUploadFolderViewModel(root.Id, DriveLocations.RootName, DriveLocations.RootName, LoadDriveChildrenAsync);
+            DriveFolders.Add(node);
+            DriveTreeText = string.Empty;
+            node.IsExpanded = true;
+        }
+        catch (Exception ex)
+        {
+            DriveTreeText = $"Google Drive could not be read: {ex.Message}";
+        }
+    }
+
+    private async Task LoadDriveChildrenAsync(DriveUploadFolderViewModel folder)
+    {
+        if (_drive.Session.Api is not { } api)
+        {
+            folder.AllowReload();
+            return;
+        }
+
+        try
+        {
+            var children = await api.ListChildrenAsync(folder.Id, foldersOnly: true, CancellationToken.None);
+            folder.Children.Clear();
+            foreach (var child in children)
+            {
+                folder.Children.Add(new DriveUploadFolderViewModel(child.Id, child.Name, $"{folder.Path}/{child.Name}", LoadDriveChildrenAsync));
+            }
+        }
+        catch (Exception ex)
+        {
+            folder.AllowReload();
+            DriveTreeText = $"\"{folder.Path}\" could not be read: {ex.Message}";
+        }
+    }
+
+    // ---- Adding to the queue (drag and drop, or the Add button) ---------------------------
+
+    /// <summary>Whether a local folder can be dropped on <paramref name="target"/>.</summary>
+    public bool CanDropOn(DriveUploadFolderViewModel? target) =>
+        target is { IsPlaceholder: false } && _drive.IsConnected && _driveTreeAccount is not null;
+
+    /// <summary>Marks the Drive folder the pointer is over during a drag (null when it leaves all folders).</summary>
+    public void ShowDropTarget(DriveUploadFolderViewModel? target)
+    {
+        foreach (var folder in AllDriveFolders())
+        {
+            folder.IsDropTarget = ReferenceEquals(folder, target) && CanDropOn(target);
+        }
+    }
+
+    /// <summary>Adds <paramref name="local"/> to the queue, to go into <paramref name="target"/>; warns first if it could be uploaded twice.</summary>
+    public void Drop(LocalUploadFolderViewModel local, DriveUploadFolderViewModel target)
+    {
+        ShowDropTarget(null);
+        if (CanDropOn(target))
+        {
+            RequestAdd(local, target);
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanAddToQueue))]
+    private void AddToQueue() => RequestAdd(SelectedLocalFolder!, SelectedDriveFolder!);
+
+    private bool CanAddToQueue() => SelectedLocalFolder is not null && CanDropOn(SelectedDriveFolder);
+
+    private void RequestAdd(LocalUploadFolderViewModel local, DriveUploadFolderViewModel target)
+    {
+        CancelAdd();
+        var path = PathUtil.Normalize(local.Path);
+        if (Queue.FirstOrDefault(i => !i.IsFinished && PathUtil.Comparer.Equals(i.LocalFolder, path) && i.DriveFolderId == target.Id) is { } same)
+        {
+            StatusText = $"\"{same.LocalDisplay}\" is already in the queue to go to {same.DrivePath}.";
+            return;
+        }
+
+        if (Queue.FirstOrDefault(i => Overlaps(i.LocalFolder, path)) is { } overlap)
+        {
+            var name = Display(path);
+            var relation = PathUtil.Comparer.Equals(overlap.LocalFolder, path)
+                ? $"\"{name}\" is already in the queue"
+                : PathUtil.IsInFolder(path, overlap.LocalFolder)
+                    ? $"\"{name}\" is inside \"{overlap.LocalDisplay}\", which is already in the queue"
+                    : $"\"{name}\" contains \"{overlap.LocalDisplay}\", which is already in the queue";
+            var when = overlap.IsFinished ? "was uploaded" : "goes";
+            AddWarningText = $"{relation} ({when} to {overlap.Destination}). Uploading it to {target.Path} too can put " +
+                             "the same photos in Google Drive twice. Add it anyway?";
+            _pendingAdd = (local, target);
+            OnPropertyChanged(nameof(IsConfirmingAdd));
+            return;
+        }
+
+        Add(path, target);
+    }
+
+    [RelayCommand]
+    private void ConfirmAdd()
+    {
+        if (_pendingAdd is { } pending)
+        {
+            CancelAdd();
+            Add(PathUtil.Normalize(pending.Local.Path), pending.Drive);
+        }
+    }
+
+    [RelayCommand]
+    private void CancelAdd()
+    {
+        _pendingAdd = null;
+        AddWarningText = string.Empty;
+        OnPropertyChanged(nameof(IsConfirmingAdd));
+    }
+
+    private void Add(string localFolder, DriveUploadFolderViewModel target)
+    {
+        var item = new UploadQueueItemViewModel(localFolder, _driveTreeAccount!, target.Id, target.Path) { LocalDisplay = Display(localFolder) };
+        Queue.Add(item);
+        SaveQueue();
+        StatusText = $"Added to the queue: {item.Title}. Click Upload to start.";
+    }
+
+    /// <summary>The path from the local tree's folder on, e.g. "Pictures/Phone backup"; the full path for folders outside it.</summary>
+    private string Display(string path)
+    {
+        if (LocalFolder is not { } rootFolder)
+        {
+            return path;
+        }
+
+        var root = PathUtil.Normalize(rootFolder);
+        var name = Path.GetFileName(root) is { Length: > 0 } n ? n : root;
+        if (PathUtil.Comparer.Equals(path, root))
+        {
+            return name;
+        }
+
+        return PathUtil.IsInFolder(path, root)
+            ? $"{name}/{Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/')}"
+            : path;
+    }
+
+    private static bool Overlaps(string a, string b) =>
+        PathUtil.Comparer.Equals(a, b) || PathUtil.IsInFolder(a, b) || PathUtil.IsInFolder(b, a);
+
+    [RelayCommand(CanExecute = nameof(CanRemoveFromQueue))]
+    private void RemoveFromQueue()
+    {
+        Queue.Remove(SelectedQueueItem!);
+        SelectedQueueItem = null;
+        SaveQueue();
+    }
+
+    private bool CanRemoveFromQueue() => SelectedQueueItem is { IsRunning: false } && !IsBusy;
+
+    [RelayCommand(CanExecute = nameof(CanClearFinished))]
+    private void ClearFinished()
+    {
+        foreach (var item in Queue.Where(i => i.IsFinished).ToList())
+        {
+            Queue.Remove(item);
+        }
+    }
+
+    private bool CanClearFinished() => !IsBusy && Queue.Any(i => i.IsFinished);
 
     // ---- Check and upload ----------------------------------------------------------------
 
-    /// <summary>Reads both folders and shows how many files are new, without uploading anything.</summary>
+    /// <summary>Reads the folders of every queued item and shows how many files are new, without uploading anything.</summary>
     [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanStart))]
     private async Task CheckAsync(CancellationToken cancellationToken)
     {
         SetBusy(true);
+        ClearProblems();
         try
         {
-            await PlanAsync(cancellationToken);
+            var items = Pending();
+            int newFiles = 0;
+            long newBytes = 0;
+            foreach (var item in items)
+            {
+                if (await PlanAsync(item, cancellationToken) is not { } plan)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    continue;
+                }
+
+                newFiles += plan.ToUpload.Count;
+                newBytes += plan.BytesToUpload;
+                item.State = UploadQueueState.Checked;
+                item.StatusText = plan.ToUpload.Count == 0 ? "Everything is already in Google Drive." : Summary(plan);
+            }
+
+            SummaryText = $"{newFiles:N0} new files ({Formatting.FileSize(newBytes)}) in {items.Count:N0} folder(s).";
+            StatusText = newFiles == 0 ? "Nothing new to upload." : "Click Upload to upload the new files.";
         }
         finally
         {
@@ -151,121 +443,215 @@ public sealed partial class UploadViewModel : ObservableObject
         }
     }
 
-    /// <summary>Uploads the new files. After a cancel or an interruption, running it again continues where it stopped.</summary>
+    /// <summary>
+    /// Uploads the queued folders, one after the other. Each folder is checked just before it is
+    /// uploaded, so files an earlier folder already put in Google Drive are skipped. After a cancel
+    /// or an interruption, running it again continues where it stopped.
+    /// </summary>
     [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanStart))]
     private async Task StartAsync(CancellationToken cancellationToken)
     {
         SetBusy(true);
+        ClearProblems();
+        SummaryText = string.Empty;
+        int uploaded = 0, failed = 0, folders = 0;
+        string? stopped = null;
         try
         {
-            var plan = _plan ?? await PlanAsync(cancellationToken);
-            if (plan is null)
+            var items = Pending();
+            for (var index = 0; index < items.Count && stopped is null; index++)
             {
-                return;
-            }
-
-            if (plan.ToUpload.Count == 0)
-            {
-                StatusText = "Everything in this folder is already in Google Drive.";
-                return;
-            }
-
-            IsProgressIndeterminate = false;
-            ProgressMaximum = Math.Max(1, plan.BytesToUpload);
-            ProgressValue = 0;
-            StatusText = $"Uploading to {plan.Target.DisplayPath}/{plan.TopFolderName}…";
-            var step = ++_step;
-            var progress = new Progress<UploadProgress>(p =>
-            {
-                if (step == _step)
+                var item = items[index];
+                var prefix = items.Count > 1 ? $"Folder {index + 1} of {items.Count}: " : string.Empty;
+                var plan = await PlanAsync(item, cancellationToken, prefix);
+                if (plan is null)
                 {
-                    ShowProgress(p);
-                }
-            });
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        stopped = "Upload canceled. Click Upload to continue.";
+                    }
 
-            var report = await _uploader.RunAsync(plan, progress, cancellationToken);
-            _step++;
-            ShowReport(report);
-        }
-        catch (Exception ex)
-        {
-            _step++;
-            StatusText = $"The upload failed: {ex.Message}";
+                    continue;
+                }
+
+                folders++;
+                if (plan.ToUpload.Count == 0)
+                {
+                    Finish(item, "Done: everything is already in Google Drive.");
+                    continue;
+                }
+
+                item.State = UploadQueueState.Uploading;
+                item.StatusText = $"Uploading {plan.ToUpload.Count:N0} file(s)…";
+                IsProgressIndeterminate = false;
+                ProgressMaximum = Math.Max(1, plan.BytesToUpload);
+                ProgressValue = 0;
+                StatusText = $"{prefix}Uploading to {item.Destination}…";
+                var step = ++_step;
+                var progress = new Progress<UploadProgress>(p =>
+                {
+                    if (step == _step)
+                    {
+                        ShowProgress(p);
+                    }
+                });
+
+                UploadReport report;
+                try
+                {
+                    report = await _uploader.RunAsync(plan, progress, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _step++;
+                    Fail(item, $"The upload failed: {ex.Message}");
+                    failed++;
+                    continue;
+                }
+
+                _step++;
+                uploaded += report.UploadedCount;
+                failed += report.FailedCount;
+                foreach (var outcome in report.Outcomes.Where(o => o.Status == UploadOutcomeStatus.Failed))
+                {
+                    AddProblem($"{item.LocalName}/{outcome.Item.File.RelativePath}: {outcome.Reason}");
+                }
+
+                var done = $"{report.UploadedCount:N0} uploaded" +
+                           (report.FailedCount > 0 ? $", {report.FailedCount:N0} failed" : string.Empty) + ".";
+                if (report.WasCanceled)
+                {
+                    item.State = UploadQueueState.Waiting;
+                    item.StatusText = $"Canceled: {done} {report.NotStarted + report.FailedCount:N0} file(s) left.";
+                    stopped = "Upload canceled. Click Upload to continue.";
+                }
+                else if (report.StopReason is { } reason)
+                {
+                    Fail(item, $"Stopped: {done} {reason}");
+                    stopped = $"Upload stopped: {reason}";
+                }
+                else if (report.FailedCount > 0)
+                {
+                    Fail(item, $"{done} Click Upload to try the failed files again.");
+                }
+                else
+                {
+                    Finish(item, $"Done: {done}");
+                }
+            }
+
+            CurrentFileText = string.Empty;
+            StatusText = stopped ?? (folders == 0 && items.Count > 0
+                ? "No folder could be uploaded. See the queue for why."
+                : $"Upload finished: {uploaded:N0} uploaded" + (failed > 0 ? $", {failed:N0} failed." : "."));
         }
         finally
         {
-            // The next Start checks again, so it continues with whatever is left.
-            _plan = null;
+            SaveQueue();
             SetBusy(false);
         }
     }
 
-    private bool CanStart() =>
-        !IsBusy && !string.IsNullOrEmpty(LocalFolder) && DriveFolder is { } folder && IsCurrentAccount(folder) && _drive.CanUpload;
+    private bool CanStart() => !IsBusy && _drive.CanUpload && Queue.Any(i => !i.IsFinished);
 
-    private async Task<UploadPlan?> PlanAsync(CancellationToken cancellationToken)
+    /// <summary>The queued items that are not uploaded yet, for the connected account; items of other accounts are marked.</summary>
+    private List<UploadQueueItemViewModel> Pending()
     {
-        _plan = null;
-        Problems.Clear();
-        OnPropertyChanged(nameof(HasProblems));
-        SummaryText = string.Empty;
+        var account = _drive.Session.Account?.PermissionId;
+        var pending = new List<UploadQueueItemViewModel>();
+        foreach (var item in Queue.Where(i => !i.IsFinished))
+        {
+            if (item.AccountId == account)
+            {
+                pending.Add(item);
+            }
+            else
+            {
+                item.State = UploadQueueState.Failed;
+                item.StatusText = "This folder was queued for another Google account. Connect that account to upload it.";
+            }
+        }
+
+        return pending;
+    }
+
+    private async Task<UploadPlan?> PlanAsync(UploadQueueItemViewModel item, CancellationToken cancellationToken, string prefix = "")
+    {
         FilesLeftText = string.Empty;
         CurrentFileText = string.Empty;
         IsProgressIndeterminate = true;
-        StatusText = "Reading the folders…";
+        item.State = UploadQueueState.Checking;
+        item.StatusText = "Checking…";
+        StatusText = $"{prefix}Reading {item.LocalName}…";
         var step = ++_step;
         try
         {
             if (_drive.Session.Api is not { } api)
             {
-                StatusText = "Connect Google Drive first.";
+                Fail(item, "Connect Google Drive first.");
                 return null;
             }
 
-            var folder = DriveFolder!;
+            if (!Directory.Exists(item.LocalFolder))
+            {
+                Fail(item, "The folder on this computer no longer exists.");
+                return null;
+            }
+
             var status = new Progress<string>(text =>
             {
                 if (step == _step)
                 {
-                    StatusText = text;
+                    StatusText = prefix + text;
                 }
             });
             var plan = await _uploader.PlanAsync(
-                api, LocalFolder!, new DriveFolderTarget(folder.AccountId, folder.FolderId, folder.Path), status, cancellationToken);
+                api, item.LocalFolder, new DriveFolderTarget(item.AccountId, item.DriveFolderId, item.DrivePath), status, cancellationToken);
             _step++;
-            _plan = plan;
-
-            SummaryText = $"{plan.ToUpload.Count:N0} new files ({Formatting.FileSize(plan.BytesToUpload)}) · " +
-                          $"{plan.AlreadyOnDrive:N0} already in Google Drive · {plan.UploadedBefore:N0} uploaded before" +
-                          (plan.DuplicatesInFolder > 0 ? $" · {plan.DuplicatesInFolder:N0} identical copies skipped" : string.Empty);
             foreach (var problem in plan.Problems)
             {
-                AddProblem(problem);
+                AddProblem($"{item.LocalName}: {problem}");
             }
 
-            StatusText = plan.ToUpload.Count == 0
-                ? "Everything in this folder is already in Google Drive."
-                : plan.Resumed > 0
-                    ? $"Click Start upload to upload the new files. {plan.Resumed:N0} interrupted upload(s) continue where they stopped."
-                    : $"Click Start upload to upload the new files to {plan.Target.DisplayPath}/{plan.TopFolderName}.";
+            item.StatusText = Summary(plan);
             return plan;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             _step++;
+            item.State = UploadQueueState.Waiting;
+            item.StatusText = "Canceled.";
             StatusText = "Canceled.";
             return null;
         }
         catch (Exception ex)
         {
             _step++;
-            StatusText = $"The folders could not be read: {ex.Message}";
+            Fail(item, $"The folders could not be read: {ex.Message}");
             return null;
         }
         finally
         {
             IsProgressIndeterminate = false;
         }
+    }
+
+    private static string Summary(UploadPlan plan) =>
+        $"{plan.ToUpload.Count:N0} new files ({Formatting.FileSize(plan.BytesToUpload)}) · " +
+        $"{plan.AlreadyOnDrive:N0} already in Google Drive · {plan.UploadedBefore:N0} uploaded before" +
+        (plan.DuplicatesInFolder > 0 ? $" · {plan.DuplicatesInFolder:N0} identical copies skipped" : string.Empty) +
+        (plan.Resumed > 0 ? $" · {plan.Resumed:N0} interrupted upload(s) continue" : string.Empty);
+
+    private static void Finish(UploadQueueItemViewModel item, string text)
+    {
+        item.State = UploadQueueState.Done;
+        item.StatusText = text;
+    }
+
+    private static void Fail(UploadQueueItemViewModel item, string text)
+    {
+        item.State = UploadQueueState.Failed;
+        item.StatusText = text;
     }
 
     private void ShowProgress(UploadProgress p)
@@ -280,29 +666,15 @@ public sealed partial class UploadViewModel : ObservableObject
         CurrentFileText = p.CurrentFile ?? string.Empty;
     }
 
-    private void ShowReport(UploadReport report)
-    {
-        foreach (var failed in report.Outcomes.Where(o => o.Status == UploadOutcomeStatus.Failed))
-        {
-            AddProblem($"{failed.Item.File.RelativePath}: {failed.Reason}");
-        }
-
-        var done = $"{report.UploadedCount:N0} uploaded" +
-                   (report.FailedCount > 0 ? $", {report.FailedCount:N0} failed" : string.Empty) + ".";
-        var left = report.NotStarted + report.FailedCount;
-        StatusText = report switch
-        {
-            { WasCanceled: true } => $"Upload canceled: {done} {left:N0} file(s) left. Click Start upload to continue.",
-            { StopReason: { } reason } => $"Upload stopped: {done} {reason}",
-            _ when report.FailedCount > 0 => $"Upload finished: {done} Click Start upload to try the failed files again.",
-            _ => $"Upload finished: {done}",
-        };
-        CurrentFileText = string.Empty;
-    }
-
     private void AddProblem(string problem)
     {
         Problems.Add(problem);
+        OnPropertyChanged(nameof(HasProblems));
+    }
+
+    private void ClearProblems()
+    {
+        Problems.Clear();
         OnPropertyChanged(nameof(HasProblems));
     }
 
@@ -312,7 +684,54 @@ public sealed partial class UploadViewModel : ObservableObject
         _drive.SetAppBusy(busy, BusyPart);
     }
 
-    private bool IsCurrentAccount(DriveFolderChoice folder) => _drive.Session.Account?.PermissionId == folder.AccountId;
+    // ---- Saving the queue ------------------------------------------------------------------
+
+    private sealed record SavedItem(string Local, string Account, string FolderId, string DrivePath);
+
+    /// <summary>Folders not uploaded yet are remembered, so the queue survives a restart.</summary>
+    private void SaveQueue()
+    {
+        var saved = Queue.Where(i => !i.IsFinished)
+            .Select(i => new SavedItem(i.LocalFolder, i.AccountId, i.DriveFolderId, i.DrivePath))
+            .ToList();
+        _journal.SetSetting(QueueSetting, JsonSerializer.Serialize(saved));
+    }
+
+    private void LoadQueue()
+    {
+        if (_journal.GetSetting(QueueSetting) is not { Length: > 0 } json)
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var item in JsonSerializer.Deserialize<List<SavedItem>>(json) ?? [])
+            {
+                Queue.Add(new UploadQueueItemViewModel(item.Local, item.Account, item.FolderId, item.DrivePath) { LocalDisplay = Display(item.Local) });
+            }
+        }
+        catch (JsonException)
+        {
+            StatusText = "The saved upload queue could not be read, so it is empty. " + IdleText;
+        }
+    }
+
+    // ---- Connection changes ----------------------------------------------------------------
+
+    private IEnumerable<DriveUploadFolderViewModel> AllDriveFolders()
+    {
+        var stack = new Stack<DriveUploadFolderViewModel>(DriveFolders);
+        while (stack.Count > 0)
+        {
+            var folder = stack.Pop();
+            yield return folder;
+            foreach (var child in folder.Children)
+            {
+                stack.Push(child);
+            }
+        }
+    }
 
     private void OnDriveChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -321,10 +740,14 @@ public sealed partial class UploadViewModel : ObservableObject
         {
             OnPropertyChanged(nameof(ConnectionText));
             OnPropertyChanged(nameof(HasConnectionText));
-            OnPropertyChanged(nameof(DriveFolderText));
             CheckCommand.NotifyCanExecuteChanged();
             StartCommand.NotifyCanExecuteChanged();
-            ChooseDriveFolderCommand.NotifyCanExecuteChanged();
+            RefreshDriveCommand.NotifyCanExecuteChanged();
+            AddToQueueCommand.NotifyCanExecuteChanged();
+            if (_drive.Session.Account?.PermissionId != _driveTreeAccount)
+            {
+                _ = LoadDriveRootAsync();
+            }
         }
     }
 }

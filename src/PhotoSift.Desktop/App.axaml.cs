@@ -48,6 +48,7 @@ public partial class App : Application
             var (upload, uploadWarning) = OpenUpload(cache, driveViewModel, folderPicker);
             var sort = new SortViewModel(new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(), import?.Journal);
             _ = sort.InitializeAsync();
+            _ = upload?.InitializeAsync();
 
             window.DataContext = new MainWindowViewModel(
                 new DuplicateScanner(sources),

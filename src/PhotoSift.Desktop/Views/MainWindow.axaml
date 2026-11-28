@@ -353,55 +353,133 @@
             <views:DriveBar DataContext="{Binding Drive}" />
           </Panel>
           <DockPanel DataContext="{Binding Upload}" x:DataType="vm:UploadViewModel">
-            <StackPanel DockPanel.Dock="Top" Spacing="12">
-              <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding HasConnectionText}">
-                <TextBlock Text="{Binding ConnectionText}" TextWrapping="Wrap" FontWeight="SemiBold" />
-              </Border>
+            <Border DockPanel.Dock="Top" Background="#33FFA500" CornerRadius="4" Padding="8" Margin="0,0,0,12"
+                    IsVisible="{Binding HasConnectionText}">
+              <TextBlock Text="{Binding ConnectionText}" TextWrapping="Wrap" FontWeight="SemiBold" />
+            </Border>
 
-              <Border Classes="card">
-                <StackPanel Spacing="8">
-                  <TextBlock Classes="heading" Text="Upload from" />
-                  <DockPanel>
-                    <Button DockPanel.Dock="Right" Content="Change…" Command="{Binding ChangeLocalFolderCommand}" Margin="8,0,0,0" />
-                    <TextBlock Text="{Binding LocalFolder, TargetNullValue='No folder chosen'}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                  </DockPanel>
-                  <TextBlock TextWrapping="Wrap" Classes="muted"
-                             Text="Photos and videos in this folder and its subfolders. Tip: import from your phone and remove duplicates first." />
-                </StackPanel>
-              </Border>
-
-              <Border Classes="card">
-                <StackPanel Spacing="8">
-                  <TextBlock Classes="heading" Text="Upload to" />
-                  <DockPanel>
-                    <Button DockPanel.Dock="Right" Content="Choose…" Command="{Binding ChooseDriveFolderCommand}" Margin="8,0,0,0" />
-                    <TextBlock Text="{Binding DriveFolderText}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                  </DockPanel>
-                  <TextBlock TextWrapping="Wrap" Classes="muted"
-                             Text="The files keep their folders, in a folder named after the local folder. Files whose contents are already anywhere in this Google Drive folder are skipped. Nothing in Google Drive is changed or deleted." />
-                </StackPanel>
-              </Border>
-
+            <!-- Queue, progress and status -->
+            <Border DockPanel.Dock="Bottom" Classes="card" Margin="0,12,0,0">
               <StackPanel Spacing="6">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="Check" Command="{Binding CheckCommand}" />
-                  <Button Content="Start upload" Command="{Binding StartCommand}" Classes="accent" />
-                  <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
-                  <Button Content="Cancel" Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}" />
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                    <Button Content="Remove" Command="{Binding RemoveFromQueueCommand}"
+                            ToolTip.Tip="Removes the selected folder from the queue. Nothing is changed in Google Drive." />
+                    <Button Content="Clear finished" Command="{Binding ClearFinishedCommand}" />
+                    <Button Content="Check" Command="{Binding CheckCommand}"
+                            ToolTip.Tip="Counts the new files in each queued folder, without uploading anything." />
+                    <Button Content="Upload" Command="{Binding StartCommand}" Classes="accent" />
+                    <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
+                    <Button Content="Cancel" Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}" />
+                  </StackPanel>
+                  <TextBlock Classes="heading" Text="Upload queue" VerticalAlignment="Center" />
+                </DockPanel>
+                <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingAdd}">
+                  <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                      <Button Content="Cancel" Command="{Binding CancelAddCommand}" />
+                      <Button Content="Add anyway" Command="{Binding ConfirmAddCommand}" Classes="accent" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding AddWarningText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  </DockPanel>
+                </Border>
+                <Panel>
+                  <ListBox ItemsSource="{Binding Queue}" SelectedItem="{Binding SelectedQueueItem}" Height="104">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:UploadQueueItemViewModel">
+                        <StackPanel Spacing="2" ToolTip.Tip="{Binding LocalFolder}">
+                          <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                          <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Classes="muted" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                  <TextBlock Text="The queue is empty. Drag a folder from this computer onto a Google Drive folder." Classes="muted"
+                             Margin="12" IsHitTestVisible="False" IsVisible="{Binding !HasQueue}" TextWrapping="Wrap" />
+                </Panel>
+                <TextBlock Text="{Binding SummaryText}" FontWeight="SemiBold" TextWrapping="Wrap"
+                           IsVisible="{Binding SummaryText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <StackPanel Spacing="6" IsVisible="{Binding IsBusy}">
+                  <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
+                               IsIndeterminate="{Binding IsProgressIndeterminate}" />
+                  <TextBlock Text="{Binding FilesLeftText}" TextWrapping="Wrap"
+                             IsVisible="{Binding FilesLeftText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  <TextBlock Text="{Binding CurrentFileText}" TextWrapping="Wrap" Classes="muted"
+                             IsVisible="{Binding CurrentFileText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
-                <TextBlock Text="{Binding SummaryText}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
-                             IsIndeterminate="{Binding IsProgressIndeterminate}" />
-                <TextBlock Text="{Binding FilesLeftText}" TextWrapping="Wrap" />
-                <TextBlock Text="{Binding CurrentFileText}" TextWrapping="Wrap" Classes="muted" />
                 <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
+                <Expander Header="Problems" HorizontalAlignment="Stretch" IsVisible="{Binding HasProblems}" IsExpanded="True">
+                  <ListBox ItemsSource="{Binding Problems}" MaxHeight="160" />
+                </Expander>
               </StackPanel>
-            </StackPanel>
+            </Border>
 
-            <Expander Header="Problems" HorizontalAlignment="Stretch" Margin="0,12,0,0" IsVisible="{Binding HasProblems}"
-                      IsExpanded="True" VerticalAlignment="Top">
-              <ListBox ItemsSource="{Binding Problems}" MaxHeight="220" />
-            </Expander>
+            <!-- The two trees -->
+            <Grid ColumnDefinitions="*,12,*">
+              <Border Classes="card">
+                <DockPanel>
+                  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                      <Button Content="Refresh" Command="{Binding RefreshLocalCommand}" />
+                      <Button Content="Change…" Command="{Binding ChangeLocalFolderCommand}" />
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                      <TextBlock Classes="heading" Text="On this computer" />
+                      <TextBlock Classes="muted" Text="{Binding LocalFolder, TargetNullValue='No folder chosen'}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </DockPanel>
+                  <TextBlock DockPanel.Dock="Bottom" Classes="muted" TextWrapping="Wrap" Margin="0,8,0,0"
+                             Text="Drag a folder onto a Google Drive folder. Its photos and videos, with its subfolders, go into a folder with the same name there." />
+                  <TreeView x:Name="UploadLocalTree" ItemsSource="{Binding LocalFolders}" SelectedItem="{Binding SelectedLocalFolder}">
+                    <TreeView.Styles>
+                      <Style Selector="TreeViewItem" x:DataType="vm:LocalUploadFolderViewModel">
+                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                      </Style>
+                    </TreeView.Styles>
+                    <TreeView.ItemTemplate>
+                      <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:LocalUploadFolderViewModel">
+                        <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Path}" />
+                      </TreeDataTemplate>
+                    </TreeView.ItemTemplate>
+                  </TreeView>
+                </DockPanel>
+              </Border>
+
+              <Border Grid.Column="2" Classes="card">
+                <DockPanel>
+                  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                      <Button Content="Add to queue" Command="{Binding AddToQueueCommand}"
+                              ToolTip.Tip="Adds the selected folder on this computer to the queue, to go into the selected Google Drive folder." />
+                      <Button Content="Refresh" Command="{Binding RefreshDriveCommand}" />
+                    </StackPanel>
+                    <TextBlock Classes="heading" Text="Google Drive" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBlock DockPanel.Dock="Bottom" Classes="muted" TextWrapping="Wrap" Margin="0,8,0,0"
+                             Text="Files whose contents are already in the Google Drive folder are skipped. Nothing in Google Drive is changed or deleted." />
+                  <Panel>
+                    <TreeView x:Name="UploadDriveTree" ItemsSource="{Binding DriveFolders}" SelectedItem="{Binding SelectedDriveFolder}"
+                              DragDrop.AllowDrop="True">
+                      <TreeView.Styles>
+                        <Style Selector="TreeViewItem" x:DataType="vm:DriveUploadFolderViewModel">
+                          <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                        </Style>
+                      </TreeView.Styles>
+                      <TreeView.ItemTemplate>
+                        <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:DriveUploadFolderViewModel">
+                          <Border CornerRadius="3" Padding="4,1" Margin="-4,0"
+                                  Background="{Binding IsDropTarget, Converter={x:Static svc:DropTargetBrush.Converter}}">
+                            <TextBlock Text="{Binding Name}" Classes.muted="{Binding IsPlaceholder}" />
+                          </Border>
+                        </TreeDataTemplate>
+                      </TreeView.ItemTemplate>
+                    </TreeView>
+                    <TextBlock Text="{Binding DriveTreeText}" Classes="muted" Margin="12" TextWrapping="Wrap" IsHitTestVisible="False"
+                               VerticalAlignment="Bottom" />
+                  </Panel>
+                </DockPanel>
+              </Border>
+            </Grid>
           </DockPanel>
         </DockPanel>
       </TabItem>
@@ -424,11 +502,8 @@
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Content="Up" Command="{Binding UpCommand}" />
                 <Button Content="Open" Command="{Binding OpenCommand}" />
-                <Button Content="Add to folders to scan" Command="{Binding AddToScanCommand}" Classes="accent"
-                        IsVisible="{Binding IsAdding}" />
-                <Button Content="Add as master folder" Command="{Binding AddAsMasterCommand}" IsVisible="{Binding IsAdding}" />
-                <Button Content="{Binding ChooseLabel}" Command="{Binding ChooseFolderCommand}" Classes="accent"
-                        IsVisible="{Binding IsChoosing}" />
+                <Button Content="Add to folders to scan" Command="{Binding AddToScanCommand}" Classes="accent" />
+                <Button Content="Add as master folder" Command="{Binding AddAsMasterCommand}" />
               </StackPanel>
             </DockPanel>
           </StackPanel>
