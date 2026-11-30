@@ -46,7 +46,7 @@ The **Import from phone** tab copies photos and videos from an Android phone or 
 
 Copying never changes anything on the phone. Files imported before are skipped, and if the import is interrupted, clicking **Start copy** again continues where it stopped; a file whose copy was cut off is copied again, so no broken files are left behind.
 
-To free space on the phone afterwards, click **Find copied files** to see which files were copied, then **Remove copied files…**. Only files whose copy on the computer is checked (same MD5 as when it was copied, and unchanged on the phone) are removed, and you are asked first. **Files deleted from a phone cannot be restored**, since phones have no trash over USB; from a folder or memory card they go to the trash.
+To free space on the phone, tick **Remove from the phone after copying** before **Start copy**, or do it later: click **Find copied files** to see which files were copied, then **Remove copied files…**. Only files whose copy on the computer is checked (same MD5 as when it was copied, and unchanged on the phone) are removed, and you are asked first. **Files deleted from a phone cannot be restored**, since phones have no trash over USB; from a folder or memory card they go to the trash.
 
 ![The Import from phone tab after copying three new files from a phone](docs/images/import-from-phone.png)
 

@@ -259,6 +259,84 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.Empty(_phone.Paths);
     }
 
+    [Fact]
+    public async Task With_the_option_Start_copy_asks_then_copies_and_deletes_the_verified_files_from_the_phone()
+    {
+        using var vm = await PhoneTabAsync();
+        vm.RemoveAfterCopy = true;
+
+        await vm.StartCommand.ExecuteAsync(null);
+        Assert.True(vm.IsConfirmingCopy);
+        Assert.Contains("deleted from the phone", vm.CopyConfirmationText);
+        Assert.Contains("cannot be restored", vm.CopyConfirmationText);
+        Assert.False(File.Exists(Copy("IMG_1.jpg")));
+
+        vm.CancelCopyCommand.Execute(null);
+        Assert.Equal("Nothing was copied or removed.", vm.StatusText);
+        Assert.Equal(3, _phone.Paths.Count);
+
+        await vm.StartCommand.ExecuteAsync(null);
+        await vm.ConfirmCopyCommand.ExecuteAsync(null);
+
+        Assert.Equal("Import finished: 3 copied. 3 file(s) deleted from Pixel 8.", vm.StatusText);
+        Assert.True(File.Exists(Copy("IMG_1.jpg")));
+        Assert.Empty(_phone.Paths);
+    }
+
+    [Fact]
+    public async Task With_the_option_files_copied_earlier_are_deleted_too_and_new_unselected_files_are_kept()
+    {
+        await ImportAllAsync();
+        _phone.Add("DCIM/Camera/IMG_4.jpg", seed: 4, Taken.AddDays(1));
+        _phone.Add("DCIM/Camera/IMG_5.jpg", seed: 5, Taken.AddDays(2));
+        using var vm = await PhoneTabAsync();
+        vm.RemoveAfterCopy = true;
+        await vm.CheckCommand.ExecuteAsync(null);
+        vm.Files.Single(f => f.FileName == "IMG_4.jpg").IsSelected = false;
+
+        await vm.StartCommand.ExecuteAsync(null);
+        await vm.ConfirmCopyCommand.ExecuteAsync(null);
+
+        Assert.Equal("Import finished: 1 copied. 4 file(s) deleted from Pixel 8.", vm.StatusText);
+        Assert.Equal(["DCIM/Camera/IMG_4.jpg"], _phone.Paths);
+    }
+
+    [Fact]
+    public async Task With_the_option_and_nothing_new_the_copied_files_are_still_deleted()
+    {
+        await ImportAllAsync();
+        using var vm = await PhoneTabAsync();
+        vm.RemoveAfterCopy = true;
+
+        await vm.StartCommand.ExecuteAsync(null);
+        await vm.ConfirmCopyCommand.ExecuteAsync(null);
+
+        Assert.Equal("Everything on this source is already imported. 3 file(s) deleted from Pixel 8.", vm.StatusText);
+        Assert.Empty(_phone.Paths);
+    }
+
+    [Fact]
+    public async Task The_option_is_remembered_and_off_at_first()
+    {
+        using (var vm = await PhoneTabAsync())
+        {
+            Assert.False(vm.RemoveAfterCopy);
+            vm.RemoveAfterCopy = true;
+        }
+
+        using var again = await PhoneTabAsync();
+        Assert.True(again.RemoveAfterCopy);
+    }
+
+    private async Task<ImportViewModel> PhoneTabAsync()
+    {
+        var picker = new Picker { Next = [_temp.PathOf("Pictures")] };
+        var vm = new ImportViewModel(_importer, _journal, new OnePhone(_phone), picker, _remover);
+        await vm.ChangeDestinationCommand.ExecuteAsync(null);
+        await vm.RefreshPhonesCommand.ExecuteAsync(null);
+        return vm;
+    }
+
     /// <summary>An in-memory phone whose files can be deleted (for good, like a real phone).</summary>
     private sealed class MemoryPhone : IRemovableImportSource
     {
