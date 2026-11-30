@@ -442,6 +442,10 @@
               <StackPanel Spacing="6">
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                    <Button Content="Move uploaded to trash…" Command="{Binding CleanUpCommand}" IsVisible="{Binding CanRemoveAfterUpload}"
+                            ToolTip.Tip="For the selected queued folder (or the folders selected in the two trees): moves its photos and videos whose contents are in Google Drive to this computer's trash. You are asked first." />
+                    <Button Content="Cancel" Command="{Binding CleanUpCancelCommand}" IsVisible="{Binding CleanUpCommand.IsRunning}" />
+                    <Button Content="Cancel" Command="{Binding ConfirmCleanUpCancelCommand}" IsVisible="{Binding ConfirmCleanUpCommand.IsRunning}" />
                     <Button Content="Remove" Command="{Binding RemoveFromQueueCommand}"
                             ToolTip.Tip="Removes the selected folder from the queue. Nothing is changed in Google Drive." />
                     <Button Content="Clear finished" Command="{Binding ClearFinishedCommand}" />
@@ -451,13 +455,20 @@
                     <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
                     <Button Content="Cancel" Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}" />
                   </StackPanel>
-                  <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-                    <TextBlock Classes="heading" Text="Upload queue" VerticalAlignment="Center" />
-                    <CheckBox IsChecked="{Binding RemoveAfterUploadDefault}" IsVisible="{Binding CanRemoveAfterUpload}"
-                              Content="Move to trash after upload, for folders added from now on"
-                              ToolTip.Tip="Folders you add get &quot;Move to trash after upload&quot; ticked. You can change it for each folder in the queue." />
-                  </StackPanel>
+                  <TextBlock Classes="heading" Text="Upload queue" VerticalAlignment="Center" />
                 </DockPanel>
+                <CheckBox IsChecked="{Binding RemoveAfterUploadDefault}" IsVisible="{Binding CanRemoveAfterUpload}"
+                          Content="Move to trash after upload, for folders added from now on"
+                          ToolTip.Tip="Folders you add get &quot;Move to trash after upload&quot; ticked. You can change it for each folder in the queue." />
+                <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingCleanUp}">
+                  <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                      <Button Content="Cancel" Command="{Binding CancelCleanUpCommand}" />
+                      <Button Content="Move to trash" Command="{Binding ConfirmCleanUpCommand}" Classes="accent" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding CleanUpConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  </DockPanel>
+                </Border>
                 <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingUpload}">
                   <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">

@@ -372,6 +372,79 @@ public sealed class UploadViewModelTests : IDisposable
         Assert.Single(report.Kept);
     }
 
+    [Fact]
+    public async Task Uploaded_files_can_be_moved_to_the_trash_later_for_a_queued_folder()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        await upload.StartCommand.ExecuteAsync(null);
+        Assert.Empty(_trash.Trashed);
+
+        upload.SelectedQueueItem = upload.Queue[0];
+        await upload.CleanUpCommand.ExecuteAsync(null);
+        Assert.True(upload.IsConfirmingCleanUp);
+        Assert.StartsWith("Move 2 file(s) (8 KB) in \"Library/Pixel 8\" to this computer's trash?", upload.CleanUpConfirmationText);
+        Assert.Empty(_trash.Trashed);
+
+        upload.CancelCleanUpCommand.Execute(null);
+        Assert.Equal("Nothing was moved.", upload.StatusText);
+        Assert.Empty(_trash.Trashed);
+
+        await upload.CleanUpCommand.ExecuteAsync(null);
+        await upload.ConfirmCleanUpCommand.ExecuteAsync(null);
+
+        Assert.Equal("2 file(s) (8 KB) moved to this computer's trash.", upload.StatusText);
+        Assert.Equal(2, _trash.Trashed.Count);
+    }
+
+    [Fact]
+    public async Task Without_a_queued_folder_the_folders_selected_in_the_trees_are_used()
+    {
+        var (drive, upload) = await CreateAsync();
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        await upload.StartCommand.ExecuteAsync(null);
+
+        var again = await OpenAsync(drive); // after a restart the finished folder is no longer queued
+        Assert.Empty(again.Queue);
+        Assert.False(again.CleanUpCommand.CanExecute(null));
+        again.SelectedLocalFolder = Local(again, "Camera");
+        again.SelectedDriveFolder = Drive(again, "My Drive/Photos");
+        await again.CleanUpCommand.ExecuteAsync(null);
+        await again.ConfirmCleanUpCommand.ExecuteAsync(null);
+
+        Assert.Equal([_temp.PathOf("Library/Camera/IMG_3.jpg")], _trash.Trashed);
+    }
+
+    [Fact]
+    public async Task Nothing_is_moved_for_a_folder_that_is_not_in_Drive()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.SelectedLocalFolder = Local(upload, "Camera");
+        upload.SelectedDriveFolder = Drive(upload, "My Drive/Backup");
+
+        await upload.CleanUpCommand.ExecuteAsync(null);
+
+        Assert.False(upload.IsConfirmingCleanUp);
+        Assert.Equal("No photos or videos in \"Library/Camera\" are in My Drive/Backup, so nothing is moved.", upload.StatusText);
+        Assert.Contains(upload.Problems, p => p.Contains("IMG_3.jpg: it is not in Google Drive"));
+    }
+
+    [Fact]
+    public async Task A_file_changed_after_the_question_is_kept()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        await upload.StartCommand.ExecuteAsync(null);
+        upload.SelectedQueueItem = upload.Queue[0];
+        await upload.CleanUpCommand.ExecuteAsync(null);
+        _temp.WriteImage("Library/Pixel 8/DCIM/IMG_1.jpg", seed: 11);
+
+        await upload.ConfirmCleanUpCommand.ExecuteAsync(null);
+
+        Assert.Equal([_temp.PathOf("Library/Pixel 8/DCIM/IMG_2.jpg")], _trash.Trashed);
+        Assert.StartsWith("1 file(s) (4 KB) moved to this computer's trash, 1 kept", upload.StatusText);
+    }
+
     private sealed class FakePicker : IFolderPicker
     {
         public IReadOnlyList<string> Next { get; set; } = [];

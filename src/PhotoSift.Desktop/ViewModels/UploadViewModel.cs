@@ -77,11 +77,11 @@ public sealed partial class UploadViewModel : ObservableObject
     public partial string? LocalFolder { get; private set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand), nameof(CleanUpCommand))]
     public partial LocalUploadFolderViewModel? SelectedLocalFolder { get; set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand), nameof(CleanUpCommand))]
     public partial DriveUploadFolderViewModel? SelectedDriveFolder { get; set; }
 
     [ObservableProperty]
@@ -111,7 +111,7 @@ public sealed partial class UploadViewModel : ObservableObject
     public partial string UploadConfirmationText { get; private set; } = string.Empty;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RemoveFromQueueCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RemoveFromQueueCommand), nameof(CleanUpCommand))]
     public partial UploadQueueItemViewModel? SelectedQueueItem { get; set; }
 
     /// <summary>A folder dropped where it could be uploaded twice; the user confirms or cancels.</summary>
@@ -128,7 +128,8 @@ public sealed partial class UploadViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand), nameof(ChangeLocalFolderCommand),
-        nameof(RefreshLocalCommand), nameof(RefreshDriveCommand), nameof(RemoveFromQueueCommand), nameof(ClearFinishedCommand))]
+        nameof(RefreshLocalCommand), nameof(RefreshDriveCommand), nameof(RemoveFromQueueCommand), nameof(ClearFinishedCommand),
+        nameof(CleanUpCommand))]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     public partial bool IsBusy { get; private set; }
 
@@ -670,6 +671,167 @@ public sealed partial class UploadViewModel : ObservableObject
         }
     }
 
+    // ---- Moving uploaded files to the trash later -------------------------------------------
+
+    private (UploadPlan Plan, IReadOnlyList<PhotoSift.Core.Import.ImportItem> Files)? _cleanUp;
+
+    /// <summary>Asking before moving uploaded files to the trash; see <see cref="CleanUpConfirmationText"/>.</summary>
+    [ObservableProperty]
+    public partial bool IsConfirmingCleanUp { get; private set; }
+
+    [ObservableProperty]
+    public partial string CleanUpConfirmationText { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// For a folder uploaded without "Move to trash after upload": finds its local photos and videos
+    /// whose contents are in Google Drive and asks before moving them to the trash. Works on the
+    /// selected queued folder, or else on the folders selected in the two trees.
+    /// </summary>
+    [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanCleanUp))]
+    private async Task CleanUpAsync(CancellationToken cancellationToken)
+    {
+        if (CleanUpTarget() is not { } target || _drive.Session.Api is not { } api || _remover is null)
+        {
+            return;
+        }
+
+        CancelCleanUp();
+        SetBusy(true);
+        ClearProblems();
+        SummaryText = string.Empty;
+        IsProgressIndeterminate = true;
+        var step = ++_step;
+        var status = new Progress<string>(text =>
+        {
+            if (step == _step)
+            {
+                StatusText = text;
+            }
+        });
+        try
+        {
+            StatusText = "Reading the Google Drive folder…";
+            var plan = await _uploader.PlanAsync(
+                api, target.Local, new DriveFolderTarget(target.Account, target.FolderId, target.DrivePath), status, cancellationToken);
+            var check = await _remover.CheckAsync(plan, status, cancellationToken);
+            _step++;
+            foreach (var reason in check.Kept)
+            {
+                AddProblem($"{target.Name}/{reason}");
+            }
+
+            if (check.InDrive.Count == 0)
+            {
+                StatusText = $"No photos or videos in \"{target.Name}\" are in {target.DrivePath}, so nothing is moved.";
+                return;
+            }
+
+            _cleanUp = (plan, check.InDrive);
+            CleanUpConfirmationText =
+                $"Move {check.InDrive.Count:N0} file(s) ({Formatting.FileSize(check.Bytes)}) in \"{target.Name}\" to this computer's trash? " +
+                $"Their contents are in Google Drive ({target.DrivePath}). You can restore them from the trash." +
+                (check.Kept.Count > 0 ? $" {check.Kept.Count:N0} file(s) are kept (see Problems)." : string.Empty);
+            IsConfirmingCleanUp = true;
+            StatusText = "Nothing is moved until you click Move to trash.";
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _step++;
+            StatusText = "Canceled.";
+        }
+        catch (Exception ex)
+        {
+            _step++;
+            StatusText = $"The folders could not be read: {ex.Message}";
+        }
+        finally
+        {
+            IsProgressIndeterminate = false;
+            SetBusy(false);
+        }
+    }
+
+    private bool CanCleanUp() => _remover is not null && !IsBusy && _drive.IsConnected && CleanUpTarget() is not null;
+
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task ConfirmCleanUpAsync(CancellationToken cancellationToken)
+    {
+        if (_cleanUp is not { } cleanUp || _remover is null)
+        {
+            CancelCleanUp();
+            return;
+        }
+
+        IsConfirmingCleanUp = false;
+        _cleanUp = null;
+        SetBusy(true);
+        IsProgressIndeterminate = true;
+        var step = ++_step;
+        var status = new Progress<string>(text =>
+        {
+            if (step == _step)
+            {
+                StatusText = text;
+            }
+        });
+        try
+        {
+            var report = await _remover.MoveAsync(cleanUp.Plan, cleanUp.Files, status, cancellationToken);
+            _step++;
+            foreach (var reason in report.Kept)
+            {
+                AddProblem(reason);
+            }
+
+            StatusText = $"{report.Moved:N0} file(s) ({Formatting.FileSize(report.BytesMoved)}) moved to this computer's trash" +
+                         (report.Kept.Count > 0 ? $", {report.Kept.Count:N0} kept (see Problems)." : ".");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _step++;
+            StatusText = "Canceled. Files already moved are in the trash.";
+        }
+        catch (Exception ex)
+        {
+            _step++;
+            StatusText = $"The files could not be moved to the trash: {ex.Message}";
+        }
+        finally
+        {
+            IsProgressIndeterminate = false;
+            SetBusy(false);
+        }
+    }
+
+    [RelayCommand]
+    private void CancelCleanUp()
+    {
+        if (IsConfirmingCleanUp)
+        {
+            StatusText = "Nothing was moved.";
+        }
+
+        IsConfirmingCleanUp = false;
+        _cleanUp = null;
+    }
+
+    /// <summary>The selected queued folder (not while uploading), or else the folders selected in the two trees.</summary>
+    private (string Local, string Name, string Account, string FolderId, string DrivePath)? CleanUpTarget()
+    {
+        var account = _drive.Session.Account?.PermissionId;
+        if (SelectedQueueItem is { IsRunning: false } item)
+        {
+            return item.AccountId == account
+                ? (item.LocalFolder, item.LocalDisplay, item.AccountId, item.DriveFolderId, item.DrivePath)
+                : null;
+        }
+
+        return SelectedLocalFolder is { } local && SelectedDriveFolder is { IsPlaceholder: false } drive && account is not null &&
+               account == _driveTreeAccount
+            ? (PathUtil.Normalize(local.Path), Display(PathUtil.Normalize(local.Path)), account, drive.Id, drive.Path)
+            : null;
+    }
+
     private void Watch(UploadQueueItemViewModel item) => item.PropertyChanged += (_, e) =>
     {
         if (e.PropertyName == nameof(UploadQueueItemViewModel.RemoveAfterUpload))
@@ -874,6 +1036,7 @@ public sealed partial class UploadViewModel : ObservableObject
             StartCommand.NotifyCanExecuteChanged();
             RefreshDriveCommand.NotifyCanExecuteChanged();
             AddToQueueCommand.NotifyCanExecuteChanged();
+            CleanUpCommand.NotifyCanExecuteChanged();
             if (_drive.Session.Account?.PermissionId != _driveTreeAccount)
             {
                 _ = LoadDriveRootAsync();
