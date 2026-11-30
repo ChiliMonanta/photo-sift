@@ -61,12 +61,32 @@
             </Border>
 
             <StackPanel Spacing="6">
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="Check" Command="{Binding CheckCommand}" />
-                <Button Content="Start copy" Command="{Binding StartCommand}" Classes="accent" />
-                <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
-                <Button Content="Cancel" Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}" />
-              </StackPanel>
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                  <Button Content="Find copied files" Command="{Binding FindCopiedCommand}"
+                          ToolTip.Tip="Shows which files on the phone were copied to this computer and have a verified copy. Nothing is removed." />
+                  <Button Content="Remove copied files…" Command="{Binding RemoveCopiedCommand}"
+                          ToolTip.Tip="Removes the files whose copies on this computer are verified, to free space on the phone. You are asked first." />
+                  <Button Content="Cancel" Command="{Binding FindCopiedCancelCommand}" IsVisible="{Binding FindCopiedCommand.IsRunning}" />
+                  <Button Content="Cancel" Command="{Binding RemoveCopiedCancelCommand}" IsVisible="{Binding RemoveCopiedCommand.IsRunning}" />
+                  <Button Content="Cancel" Command="{Binding ConfirmRemovalCancelCommand}" IsVisible="{Binding ConfirmRemovalCommand.IsRunning}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Content="Check" Command="{Binding CheckCommand}" />
+                  <Button Content="Start copy" Command="{Binding StartCommand}" Classes="accent" />
+                  <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
+                  <Button Content="Cancel" Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}" />
+                </StackPanel>
+              </DockPanel>
+              <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingRemoval}">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                    <Button Content="Cancel" Command="{Binding CancelRemovalCommand}" />
+                    <Button Content="Remove" Command="{Binding ConfirmRemovalCommand}" Classes="accent" />
+                  </StackPanel>
+                  <TextBlock Text="{Binding RemovalConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
+              </Border>
               <TextBlock Text="{Binding SummaryText}" FontWeight="SemiBold" TextWrapping="Wrap" />
               <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
                            IsIndeterminate="{Binding IsProgressIndeterminate}" />

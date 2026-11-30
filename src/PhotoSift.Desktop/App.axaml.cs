@@ -89,7 +89,8 @@ public partial class App : Application
         try
         {
             var journal = new ImportJournal(ImportJournal.DefaultPath);
-            return (new ImportViewModel(new PhotoImporter(journal, cache), journal, PhoneProviderFactory.Create(), folderPicker), null);
+            return (new ImportViewModel(new PhotoImporter(journal, cache), journal, PhoneProviderFactory.Create(), folderPicker,
+                new CopiedFilesRemover(journal), TrashServiceFactory.Create()), null);
         }
         catch (Exception ex)
         {

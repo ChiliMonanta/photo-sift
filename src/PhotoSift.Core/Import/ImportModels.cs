@@ -11,7 +11,10 @@ public sealed record ImportItem(string Key, string RelativePath, long Size, Date
     public string FileName => RelativePath[(RelativePath.LastIndexOf('/') + 1)..];
 }
 
-/// <summary>A phone or folder to import from. Read-only: nothing on the source is ever changed.</summary>
+/// <summary>
+/// A phone or folder to import from. Importing only reads; files are removed only through
+/// <see cref="IRemovableImportSource"/>, after their copies are verified.
+/// </summary>
 public interface IImportSource : IDisposable
 {
     /// <summary>Stable identity of the source (e.g. manufacturer, model and serial number); keys the import journal.</summary>
@@ -28,6 +31,22 @@ public interface IImportSource : IDisposable
 
     /// <summary>Opens the file's contents for reading. Throws if the source no longer has it or stopped responding.</summary>
     Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// A source that files can be removed from after they were copied (the "Remove copied files" button).
+/// Only <see cref="CopiedFilesRemover"/> uses it, and only for files whose copies it verified.
+/// </summary>
+public interface IRemovableImportSource : IImportSource
+{
+    /// <summary>Null when files can be removed; otherwise why not.</summary>
+    string? RemoveUnavailableReason { get; }
+
+    /// <summary>True when removed files are gone for good (a phone has no trash over USB); false when they go to the OS trash.</summary>
+    bool RemovesPermanently { get; }
+
+    /// <summary>Removes one file. Throws if it could not be removed or is still there afterwards.</summary>
+    Task RemoveAsync(ImportItem item, CancellationToken cancellationToken);
 }
 
 /// <summary>A phone that is connected right now.</summary>
