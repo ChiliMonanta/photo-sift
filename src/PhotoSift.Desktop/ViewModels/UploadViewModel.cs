@@ -19,6 +19,7 @@ public sealed partial class UploadViewModel : ObservableObject
 {
     private const string LocalFolderSetting = "upload.localFolder";
     private const string QueueSetting = "upload.queue";
+    private const string RemoveAfterUploadSetting = "upload.removeAfterUpload";
     private const string BusyPart = "upload";
 
     private const string IdleText =
@@ -29,6 +30,8 @@ public sealed partial class UploadViewModel : ObservableObject
     private readonly UploadJournal _journal;
     private readonly GoogleDriveViewModel _drive;
     private readonly IFolderPicker _folderPicker;
+    private readonly UploadedFilesRemover? _remover;
+    private bool _uploadConfirmed;
     private (LocalUploadFolderViewModel Local, DriveUploadFolderViewModel Drive)? _pendingAdd;
     private string? _driveTreeAccount;
 
@@ -36,12 +39,17 @@ public sealed partial class UploadViewModel : ObservableObject
     // ignored then, so they cannot overwrite the final status.
     private int _step;
 
-    public UploadViewModel(DriveUploader uploader, UploadJournal journal, GoogleDriveViewModel drive, IFolderPicker folderPicker)
+    /// <param name="remover">Moves uploaded local files to the trash; without it, that option is not offered.</param>
+    public UploadViewModel(
+        DriveUploader uploader, UploadJournal journal, GoogleDriveViewModel drive, IFolderPicker folderPicker,
+        UploadedFilesRemover? remover = null)
     {
+        _remover = remover;
         _uploader = uploader;
         _journal = journal;
         _drive = drive;
         _folderPicker = folderPicker;
+        RemoveAfterUploadDefault = remover is not null && journal.GetSetting(RemoveAfterUploadSetting) == "true";
         LocalFolder = journal.GetSetting(LocalFolderSetting);
         LoadQueue();
         Queue.CollectionChanged += (_, _) =>
@@ -84,6 +92,23 @@ public sealed partial class UploadViewModel : ObservableObject
     public ObservableCollection<UploadQueueItemViewModel> Queue { get; } = [];
 
     public bool HasQueue => Queue.Count > 0;
+
+    /// <summary>Whether uploaded local files can be moved to the trash (the option is shown).</summary>
+    public bool CanRemoveAfterUpload => _remover is not null;
+
+    /// <summary>Whether folders dropped from now on have "Move to trash after upload" ticked; remembered.</summary>
+    [ObservableProperty]
+    public partial bool RemoveAfterUploadDefault { get; set; }
+
+    partial void OnRemoveAfterUploadDefaultChanged(bool value) =>
+        _journal.SetSetting(RemoveAfterUploadSetting, value ? "true" : "false");
+
+    /// <summary>Asking before an upload that moves local files to the trash afterwards.</summary>
+    [ObservableProperty]
+    public partial bool IsConfirmingUpload { get; private set; }
+
+    [ObservableProperty]
+    public partial string UploadConfirmationText { get; private set; } = string.Empty;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RemoveFromQueueCommand))]
@@ -353,7 +378,12 @@ public sealed partial class UploadViewModel : ObservableObject
 
     private void Add(string localFolder, DriveUploadFolderViewModel target)
     {
-        var item = new UploadQueueItemViewModel(localFolder, _driveTreeAccount!, target.Id, target.Path) { LocalDisplay = Display(localFolder) };
+        var item = new UploadQueueItemViewModel(localFolder, _driveTreeAccount!, target.Id, target.Path)
+        {
+            LocalDisplay = Display(localFolder),
+            RemoveAfterUpload = RemoveAfterUploadDefault && CanRemoveAfterUpload,
+        };
+        Watch(item);
         Queue.Add(item);
         SaveQueue();
         StatusText = $"Added to the queue: {item.Title}. Click Upload to start.";
@@ -451,6 +481,20 @@ public sealed partial class UploadViewModel : ObservableObject
     [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanStart))]
     private async Task StartAsync(CancellationToken cancellationToken)
     {
+        // Moving local files to the trash afterwards is asked for on every Upload click.
+        var removing = Pending(markOtherAccounts: false).Where(i => i.RemoveAfterUpload).ToList();
+        if (removing.Count > 0 && !_uploadConfirmed)
+        {
+            UploadConfirmationText =
+                $"After uploading, the photos and videos of {string.Join(", ", removing.Select(i => $"\"{i.LocalDisplay}\""))} " +
+                "whose contents are in Google Drive are moved to this computer's trash, where they can be restored. Continue?";
+            IsConfirmingUpload = true;
+            StatusText = "Nothing is uploaded or moved until you click Upload and move.";
+            return;
+        }
+
+        _uploadConfirmed = false;
+        IsConfirmingUpload = false;
         SetBusy(true);
         ClearProblems();
         SummaryText = string.Empty;
@@ -478,6 +522,7 @@ public sealed partial class UploadViewModel : ObservableObject
                 if (plan.ToUpload.Count == 0)
                 {
                     Finish(item, "Done: everything is already in Google Drive.");
+                    await RemoveUploadedAsync(item, plan, prefix, cancellationToken);
                     continue;
                 }
 
@@ -538,6 +583,12 @@ public sealed partial class UploadViewModel : ObservableObject
                 {
                     Finish(item, $"Done: {done}");
                 }
+
+                if (!report.WasCanceled)
+                {
+                    // Also after failures or a stop: what Drive confirmed is safe to move; the rest is kept.
+                    await RemoveUploadedAsync(item, plan, prefix, cancellationToken);
+                }
             }
 
             CurrentFileText = string.Empty;
@@ -554,8 +605,81 @@ public sealed partial class UploadViewModel : ObservableObject
 
     private bool CanStart() => !IsBusy && _drive.CanUpload && Queue.Any(i => !i.IsFinished);
 
+    [RelayCommand]
+    private async Task ConfirmUploadAsync()
+    {
+        IsConfirmingUpload = false;
+        _uploadConfirmed = true;
+        try
+        {
+            await StartCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            _uploadConfirmed = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelUpload()
+    {
+        IsConfirmingUpload = false;
+        StatusText = "Nothing was uploaded or moved.";
+    }
+
+    /// <summary>Moves the local files of <paramref name="item"/> whose contents Drive has to the trash, if the item asks for it.</summary>
+    private async Task RemoveUploadedAsync(UploadQueueItemViewModel item, UploadPlan plan, string prefix, CancellationToken cancellationToken)
+    {
+        if (!item.RemoveAfterUpload || _remover is null)
+        {
+            return;
+        }
+
+        IsProgressIndeterminate = true;
+        var step = ++_step;
+        var status = new Progress<string>(text =>
+        {
+            if (step == _step)
+            {
+                StatusText = prefix + text;
+            }
+        });
+        try
+        {
+            var report = await _remover.RemoveAsync(plan, status, cancellationToken);
+            foreach (var reason in report.Kept)
+            {
+                AddProblem($"{item.LocalName}/{reason}");
+            }
+
+            item.StatusText += $" {report.Moved:N0} file(s) ({Formatting.FileSize(report.BytesMoved)}) moved to this computer's trash" +
+                               (report.Kept.Count > 0 ? $", {report.Kept.Count:N0} kept (see Problems)." : ".");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            item.StatusText += " Moving the uploaded files to the trash was canceled.";
+        }
+        catch (Exception ex)
+        {
+            item.StatusText += $" The uploaded files could not be moved to the trash: {ex.Message}";
+        }
+        finally
+        {
+            _step++;
+            IsProgressIndeterminate = false;
+        }
+    }
+
+    private void Watch(UploadQueueItemViewModel item) => item.PropertyChanged += (_, e) =>
+    {
+        if (e.PropertyName == nameof(UploadQueueItemViewModel.RemoveAfterUpload))
+        {
+            SaveQueue();
+        }
+    };
+
     /// <summary>The queued items that are not uploaded yet, for the connected account; items of other accounts are marked.</summary>
-    private List<UploadQueueItemViewModel> Pending()
+    private List<UploadQueueItemViewModel> Pending(bool markOtherAccounts = true)
     {
         var account = _drive.Session.Account?.PermissionId;
         var pending = new List<UploadQueueItemViewModel>();
@@ -565,7 +689,7 @@ public sealed partial class UploadViewModel : ObservableObject
             {
                 pending.Add(item);
             }
-            else
+            else if (markOtherAccounts)
             {
                 item.State = UploadQueueState.Failed;
                 item.StatusText = "This folder was queued for another Google account. Connect that account to upload it.";
@@ -686,13 +810,13 @@ public sealed partial class UploadViewModel : ObservableObject
 
     // ---- Saving the queue ------------------------------------------------------------------
 
-    private sealed record SavedItem(string Local, string Account, string FolderId, string DrivePath);
+    private sealed record SavedItem(string Local, string Account, string FolderId, string DrivePath, bool RemoveAfterUpload = false);
 
     /// <summary>Folders not uploaded yet are remembered, so the queue survives a restart.</summary>
     private void SaveQueue()
     {
         var saved = Queue.Where(i => !i.IsFinished)
-            .Select(i => new SavedItem(i.LocalFolder, i.AccountId, i.DriveFolderId, i.DrivePath))
+            .Select(i => new SavedItem(i.LocalFolder, i.AccountId, i.DriveFolderId, i.DrivePath, i.RemoveAfterUpload))
             .ToList();
         _journal.SetSetting(QueueSetting, JsonSerializer.Serialize(saved));
     }
@@ -708,7 +832,13 @@ public sealed partial class UploadViewModel : ObservableObject
         {
             foreach (var item in JsonSerializer.Deserialize<List<SavedItem>>(json) ?? [])
             {
-                Queue.Add(new UploadQueueItemViewModel(item.Local, item.Account, item.FolderId, item.DrivePath) { LocalDisplay = Display(item.Local) });
+                var queued = new UploadQueueItemViewModel(item.Local, item.Account, item.FolderId, item.DrivePath)
+                {
+                    LocalDisplay = Display(item.Local),
+                    RemoveAfterUpload = item.RemoveAfterUpload && CanRemoveAfterUpload,
+                };
+                Watch(queued);
+                Queue.Add(queued);
             }
         }
         catch (JsonException)

@@ -51,6 +51,12 @@ public sealed class UploadPlan
     public int Resumed => ToUpload.Count(i => i.Resume is not null);
 
     internal DriveFolderTree Tree { get; init; } = new();
+
+    /// <summary>
+    /// Whether Drive has a file with these contents in the Drive folder (or its subfolders): read
+    /// before uploading, plus the uploads of this plan that Drive confirmed by MD5.
+    /// </summary>
+    public bool IsInDrive(string md5) => Tree.Md5s.Contains(md5);
 }
 
 public sealed record UploadProgress(
