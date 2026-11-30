@@ -1,0 +1,236 @@
+using PhotoSift.Core.Import;
+using PhotoSift.Desktop.Services;
+using PhotoSift.Desktop.ViewModels;
+
+namespace PhotoSift.Tests;
+
+public sealed class ImportSelectionTests
+{
+    private static readonly DateTime Start = new(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>IMG_0 is the oldest, one day apart.</summary>
+    private static List<ImportItem> Items(int count) =>
+        Enumerable.Range(0, count)
+            .Select(i => new ImportItem($"k{i}", $"DCIM/IMG_{i}.jpg", 100, Start.AddDays(i)))
+            .Reverse() // The order of the source does not matter.
+            .ToList();
+
+    private static string[] Names(IEnumerable<ImportItem> items) => items.Select(i => i.FileName).Order().ToArray();
+
+    [Fact]
+    public void Newest_picks_the_most_recent_files()
+    {
+        var picked = ImportSelection.Sample(Items(20), 10, ImportSampleKind.Newest);
+
+        Assert.Equal(["IMG_18.jpg", "IMG_19.jpg"], Names(picked));
+    }
+
+    [Fact]
+    public void Spread_over_time_picks_files_from_the_whole_period()
+    {
+        var picked = ImportSelection.Sample(Items(20), 25, ImportSampleKind.SpreadOverTime);
+
+        // The middle of five slices of four days each.
+        Assert.Equal(["IMG_10.jpg", "IMG_14.jpg", "IMG_18.jpg", "IMG_2.jpg", "IMG_6.jpg"], Names(picked));
+    }
+
+    [Theory]
+    [InlineData(ImportSampleKind.Newest)]
+    [InlineData(ImportSampleKind.SpreadOverTime)]
+    public void At_least_one_file_is_picked_and_the_count_is_rounded_up(ImportSampleKind kind)
+    {
+        Assert.Single(ImportSelection.Sample(Items(3), 5, kind));
+        Assert.Equal(3, ImportSelection.Sample(Items(21), 10, kind).Count);
+        Assert.Equal(21, ImportSelection.Sample(Items(21), 100, kind).Distinct().Count());
+        Assert.Empty(ImportSelection.Sample([], 10, kind));
+    }
+
+    [Fact]
+    public void Files_without_a_date_count_as_the_oldest()
+    {
+        List<ImportItem> items = [new("a", "a.jpg", 1, null), new("b", "b.jpg", 1, Start)];
+
+        Assert.Equal(["b.jpg"], Names(ImportSelection.Sample(items, 50, ImportSampleKind.Newest)));
+    }
+}
+
+public sealed class ImportFileSelectionViewModelTests : IDisposable
+{
+    private static readonly DateTime Start = new(2024, 6, 1, 12, 0, 0, DateTimeKind.Utc);
+
+    private readonly TempFolder _temp = new();
+    private readonly ImportJournal _journal;
+    private long? _freeSpace;
+    private readonly ImportViewModel _vm;
+
+    public ImportFileSelectionViewModelTests()
+    {
+        // IMG_0 is the oldest; each file is 4 KiB.
+        for (var i = 0; i < 10; i++)
+        {
+            var path = _temp.WriteImage($"Card/DCIM/IMG_{i}.jpg", seed: i);
+            File.SetLastWriteTimeUtc(path, Start.AddDays(i));
+        }
+
+        _journal = new ImportJournal(_temp.PathOf("journal.db"));
+        var picker = new FakePicker();
+        _vm = new ImportViewModel(new PhotoImporter(_journal, freeSpaceOf: _ => _freeSpace), _journal, new NoPhones(), picker);
+        picker.Next = [_temp.PathOf("Pictures")];
+        _vm.ChangeDestinationCommand.Execute(null);
+        picker.Next = [_temp.PathOf("Card")];
+        _vm.AddFolderSourceCommand.Execute(null);
+    }
+
+    public void Dispose()
+    {
+        _vm.Dispose();
+        _journal.Dispose();
+        _temp.Dispose();
+    }
+
+    private string[] Copied() =>
+        Directory.Exists(_temp.PathOf("Pictures/Card/DCIM"))
+            ? Directory.GetFiles(_temp.PathOf("Pictures/Card/DCIM")).Select(f => Path.GetFileName(f)).Order().ToArray()
+            : [];
+
+    [Fact]
+    public async Task Check_lists_the_new_files_newest_first_all_selected()
+    {
+        await _vm.CheckCommand.ExecuteAsync(null);
+
+        Assert.True(_vm.HasFiles);
+        Assert.Equal("IMG_9.jpg", _vm.Files[0].FileName);
+        Assert.Equal("DCIM", _vm.Files[0].Folder);
+        Assert.All(_vm.Files, f => Assert.True(f.IsSelected));
+        Assert.StartsWith("10 of 10 new files selected (", _vm.SelectionText);
+        Assert.Empty(Copied());
+    }
+
+    [Fact]
+    public async Task Only_the_checked_files_are_copied_and_the_others_stay_new()
+    {
+        await _vm.CheckCommand.ExecuteAsync(null);
+        _vm.SelectNoneCommand.Execute(null);
+        Assert.False(_vm.StartCommand.CanExecute(null));
+
+        _vm.Files.Single(f => f.FileName == "IMG_3.jpg").IsSelected = true;
+        _vm.Files.Single(f => f.FileName == "IMG_7.jpg").IsSelected = true;
+        Assert.StartsWith("2 of 10 new files selected", _vm.SelectionText);
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        Assert.Equal("Import finished: 2 copied.", _vm.StatusText);
+        Assert.Equal(["IMG_3.jpg", "IMG_7.jpg"], Copied());
+        Assert.False(_vm.HasFiles);
+
+        await _vm.CheckCommand.ExecuteAsync(null);
+        Assert.Equal(8, _vm.Files.Count);
+        Assert.StartsWith("8 new files", _vm.SummaryText);
+    }
+
+    [Fact]
+    public async Task A_percentage_selects_the_newest_files_or_files_spread_over_time()
+    {
+        await _vm.CheckCommand.ExecuteAsync(null);
+
+        _vm.SamplePercent = 25;
+        _vm.SampleKind = _vm.SampleKinds.Single(k => k.Kind == ImportSampleKind.Newest);
+        _vm.SelectSampleCommand.Execute(null);
+        Assert.Equal(["IMG_7.jpg", "IMG_8.jpg", "IMG_9.jpg"], _vm.Files.Where(f => f.IsSelected).Select(f => f.FileName).Order());
+
+        _vm.SampleKind = _vm.SampleKinds.Single(k => k.Kind == ImportSampleKind.SpreadOverTime);
+        _vm.SelectSampleCommand.Execute(null);
+        Assert.Equal(["IMG_1.jpg", "IMG_5.jpg", "IMG_8.jpg"], _vm.Files.Where(f => f.IsSelected).Select(f => f.FileName).Order());
+
+        await _vm.StartCommand.ExecuteAsync(null);
+        Assert.Equal(["IMG_1.jpg", "IMG_5.jpg", "IMG_8.jpg"], Copied());
+    }
+
+    [Fact]
+    public async Task When_all_files_do_not_fit_fewer_can_be_selected()
+    {
+        // Room for the margin and three files.
+        _freeSpace = PhotoImporter.FreeSpaceMargin + 3 * 4096;
+        await _vm.CheckCommand.ExecuteAsync(null);
+        Assert.StartsWith("Not enough free space", _vm.StatusText);
+        Assert.EndsWith("Select fewer files, or choose another destination.", _vm.StatusText);
+
+        await _vm.StartCommand.ExecuteAsync(null);
+        Assert.StartsWith("Not enough free space", _vm.StatusText);
+        Assert.Empty(Copied());
+        Assert.Equal(10, _vm.Files.Count);
+
+        _vm.SamplePercent = 25;
+        _vm.SelectSampleCommand.Execute(null);
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        Assert.Equal("Import finished: 3 copied.", _vm.StatusText);
+        Assert.Equal(3, Copied().Length);
+    }
+
+    [Fact]
+    public async Task A_late_progress_report_does_not_overwrite_the_final_status()
+    {
+        // Progress<T> posts its reports to the UI thread; here they run only after Check finished.
+        var context = new LateProgressContext();
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            await _vm.CheckCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        var final = _vm.StatusText;
+        Assert.StartsWith("Choose the files to copy", final);
+        Assert.NotEmpty(context.Deferred);
+        context.RunDeferred();
+        Assert.Equal(final, _vm.StatusText);
+    }
+
+    /// <summary>Runs posts at once, except progress reports, which are kept until <see cref="RunDeferred"/>.</summary>
+    private sealed class LateProgressContext : SynchronizationContext
+    {
+        public List<(SendOrPostCallback Callback, object? State)> Deferred { get; } = [];
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            if (d.Target is IProgress<int>)
+            {
+                Deferred.Add((d, state));
+            }
+            else
+            {
+                d(state);
+            }
+        }
+
+        public void RunDeferred()
+        {
+            foreach (var (callback, state) in Deferred)
+            {
+                callback(state);
+            }
+        }
+    }
+
+    private sealed class NoPhones : IPhoneProvider
+    {
+        public string? UnavailableReason => null;
+
+        public Task<IReadOnlyList<PhoneInfo>> GetPhonesAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<PhoneInfo>>([]);
+
+        public Task<IImportSource> OpenAsync(PhoneInfo phone, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class FakePicker : IFolderPicker
+    {
+        public IReadOnlyList<string> Next { get; set; } = [];
+
+        public Task<FolderPickResult> PickFoldersAsync(string title, bool allowMultiple) =>
+            Task.FromResult(new FolderPickResult(Next, 0));
+    }
+}
