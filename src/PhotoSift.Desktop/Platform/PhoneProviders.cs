@@ -34,7 +34,8 @@ public sealed class UnsupportedPhoneProvider : IPhoneProvider
 #if WINDOWS
 /// <summary>
 /// Android phones (in "File transfer" mode) and iPhones (unlocked, "Trust this computer") through
-/// Windows Portable Devices. Access is read-only.
+/// Windows Portable Devices. Access is read-only, except for removing copied files, which connects
+/// with write access only then.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class WindowsPhoneProvider : IPhoneProvider
@@ -98,9 +99,11 @@ public sealed class WindowsPhoneProvider : IPhoneProvider
 /// like an iPhone's "Internal Storage".
 /// </summary>
 [SupportedOSPlatform("windows")]
-internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IImportSource
+internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRemovableImportSource
 {
     private static readonly string[] MediaFolders = ["DCIM", "Pictures", "Movies"];
+
+    private bool _writable;
 
     // Manufacturer, model and serial number identify the phone across connections and USB ports.
     public string Id { get; } = "phone:" + string.Join("|",
@@ -123,6 +126,33 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IImp
         var file = await Task.Run(() => device.GetFileInfo(item.Key), cancellationToken).ConfigureAwait(false);
         return await file.OpenReadAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    public string? RemoveUnavailableReason => null;
+
+    /// <summary>Phones have no trash over USB: removed files are gone for good.</summary>
+    public bool RemovesPermanently => true;
+
+    public Task RemoveAsync(ImportItem item, CancellationToken cancellationToken) => Task.Run(() =>
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_writable)
+        {
+            // The import connects read-only; deleting needs write access, asked for only now.
+            if (device.IsConnected)
+            {
+                device.Disconnect();
+            }
+
+            device.Connect(MediaDeviceAccess.GenericRead | MediaDeviceAccess.GenericWrite, MediaDeviceShare.Default, false);
+            _writable = true;
+        }
+
+        device.DeleteFile(item.Key);
+        if (device.FileExists(item.Key))
+        {
+            throw new IOException("The phone did not delete the file.");
+        }
+    }, cancellationToken);
 
     public void Dispose()
     {

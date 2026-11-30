@@ -44,7 +44,9 @@ To try the packaging without releasing, run the Release workflow manually from t
 
 The **Import from phone** tab copies photos and videos from an Android phone or iPhone (Windows), or from any folder such as a memory card. Connect the phone with a USB cable and unlock it (Android: choose "File transfer"; iPhone: tap "Trust" and set Settings > Photos > Transfer to Mac or PC to "Keep Originals"), click **Refresh**, choose the phone, and click **Start copy**. To copy only some files, click **Check** first: it lists the new files with checkboxes, and you can tick files by hand or select a share of them (5–50 %, the newest or spread over time).
 
-Nothing on the phone is changed. Files imported before are skipped, and if the import is interrupted, clicking **Start copy** again continues where it stopped; a file whose copy was cut off is copied again, so no broken files are left behind.
+Copying never changes anything on the phone. Files imported before are skipped, and if the import is interrupted, clicking **Start copy** again continues where it stopped; a file whose copy was cut off is copied again, so no broken files are left behind.
+
+To free space on the phone afterwards, click **Find copied files** to see which files were copied, then **Remove copied files…**. Only files whose copy on the computer is checked (same MD5 as when it was copied, and unchanged on the phone) are removed, and you are asked first. **Files deleted from a phone cannot be restored**, since phones have no trash over USB; from a folder or memory card they go to the trash.
 
 ![The Import from phone tab after copying three new files from a phone](docs/images/import-from-phone.png)
 
