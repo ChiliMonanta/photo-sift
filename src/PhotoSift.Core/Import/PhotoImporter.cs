@@ -90,6 +90,25 @@ public sealed class PhotoImporter(
         };
     }
 
+    /// <summary>
+    /// The same plan, but copying only <paramref name="selected"/> (files of the plan; others are
+    /// ignored). The destination is checked again, since fewer files may fit where all did not.
+    /// </summary>
+    public ImportPlan Narrow(ImportPlan plan, IEnumerable<ImportItem> selected)
+    {
+        var keep = selected.Select(i => i.RelativePath).ToHashSet(StringComparer.Ordinal);
+        var toCopy = plan.ToCopy.Where(i => keep.Contains(i.RelativePath)).ToList();
+        return new ImportPlan
+        {
+            Source = plan.Source,
+            DestinationRoot = plan.DestinationRoot,
+            ToCopy = toCopy,
+            AlreadyImported = plan.AlreadyImported,
+            Interrupted = plan.Interrupted,
+            Problem = CheckDestination(plan.Source, plan.DestinationRoot, toCopy.Sum(i => i.Size)),
+        };
+    }
+
     public async Task<ImportReport> RunAsync(
         ImportPlan plan, IProgress<ImportProgress>? progress = null, CancellationToken cancellationToken = default)
     {

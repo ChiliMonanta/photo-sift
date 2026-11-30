@@ -23,12 +23,20 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     private readonly IFolderPicker _folderPicker;
     private ImportPlan? _plan;
 
+    // Progress callbacks are posted to the UI thread and can arrive after a step finished; they are
+    // ignored then, so they cannot overwrite the final status.
+    private int _step;
+
+    // Set while many files are selected at once, so the counts are updated once at the end.
+    private bool _bulkSelecting;
+
     public ImportViewModel(PhotoImporter importer, ImportJournal journal, IPhoneProvider phones, IFolderPicker folderPicker)
     {
         _importer = importer;
         _journal = journal;
         _phones = phones;
         _folderPicker = folderPicker;
+        SampleKind = SampleKinds[0];
         DestinationFolder = journal.GetSetting(DestinationSetting)
                             ?? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures, Environment.SpecialFolderOption.Create);
     }
@@ -38,6 +46,30 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     public ObservableCollection<ImportSourceOption> Sources { get; } = [];
 
     public ObservableCollection<string> Problems { get; } = [];
+
+    /// <summary>The new files found by Check, newest first; only the selected ones are copied.</summary>
+    public ObservableCollection<ImportFileViewModel> Files { get; } = [];
+
+    public bool HasFiles => Files.Count > 0;
+
+    public int SelectedCount => Files.Count(f => f.IsSelected);
+
+    public string SelectionText => $"{SelectedCount:N0} of {Files.Count:N0} new files selected " +
+                                   $"({Formatting.FileSize(Files.Where(f => f.IsSelected).Sum(f => f.Item.Size))})";
+
+    public IReadOnlyList<int> SamplePercents { get; } = [5, 10, 25, 50];
+
+    [ObservableProperty]
+    public partial int SamplePercent { get; set; } = 10;
+
+    public IReadOnlyList<ImportSampleOption> SampleKinds { get; } =
+    [
+        new("newest", ImportSampleKind.Newest),
+        new("spread over time", ImportSampleKind.SpreadOverTime),
+    ];
+
+    [ObservableProperty]
+    public partial ImportSampleOption SampleKind { get; set; }
 
     public string? PhonesUnavailableReason => _phones.UnavailableReason;
 
@@ -51,7 +83,8 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand), nameof(RefreshPhonesCommand),
-        nameof(AddFolderSourceCommand), nameof(ChangeDestinationCommand))]
+        nameof(AddFolderSourceCommand), nameof(ChangeDestinationCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
+        nameof(SelectSampleCommand))]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     public partial bool IsBusy { get; private set; }
 
@@ -186,28 +219,61 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     private async Task StartAsync(CancellationToken cancellationToken)
     {
         IsBusy = true;
+        var started = false;
         try
         {
-            var plan = _plan ?? await PlanAsync(cancellationToken);
-            if (plan is null || plan.Problem is not null)
+            var checkedPlan = _plan ?? await PlanAsync(cancellationToken);
+            if (checkedPlan is null)
             {
                 return;
             }
 
-            if (plan.ToCopy.Count == 0)
+            if (checkedPlan.ToCopy.Count == 0)
             {
-                StatusText = "Everything on this source is already imported.";
+                StatusText = checkedPlan.Problem ?? "Everything on this source is already imported.";
                 return;
             }
 
+            var selected = Files.Where(f => f.IsSelected).Select(f => f.Item).ToList();
+            if (selected.Count == 0)
+            {
+                StatusText = "Select the files to copy.";
+                return;
+            }
+
+            // Fewer files may fit where all did not, so the destination is checked again.
+            var plan = selected.Count == checkedPlan.ToCopy.Count ? checkedPlan : _importer.Narrow(checkedPlan, selected);
+            if (plan.Problem is { } problem)
+            {
+                StatusText = problem;
+                return;
+            }
+
+            started = true;
             IsCopying = true;
             IsProgressIndeterminate = false;
             ProgressMaximum = Math.Max(1, plan.BytesToCopy);
             ProgressValue = 0;
             StatusText = $"Copying to {Path.Combine(plan.DestinationRoot, PhotoImporter.SafeName(plan.Source.DisplayName))}…";
-            var progress = new Progress<ImportProgress>(ShowProgress);
+            var step = ++_step;
+            var progress = new Progress<ImportProgress>(p =>
+            {
+                if (step == _step)
+                {
+                    ShowProgress(p);
+                }
+            });
 
-            var report = await _importer.RunAsync(plan, progress, cancellationToken);
+            ImportReport report;
+            try
+            {
+                report = await _importer.RunAsync(plan, progress, cancellationToken);
+            }
+            finally
+            {
+                _step++;
+            }
+
             ShowReport(report);
         }
         catch (Exception ex)
@@ -216,14 +282,90 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            // The next Start plans again, so it continues with whatever is left.
-            ResetPlan();
+            // After a copy, the next Start plans again, so it continues with whatever is left. Before
+            // one (e.g. not enough space for the selection), the list and selection stay to be changed.
+            if (started || _plan?.ToCopy.Count == 0)
+            {
+                ResetPlan();
+            }
+
             IsCopying = false;
             IsBusy = false;
         }
     }
 
-    private bool CanStart() => SelectedSource is not null && !string.IsNullOrEmpty(DestinationFolder) && !IsBusy;
+    private bool CanStart() => SelectedSource is not null && !string.IsNullOrEmpty(DestinationFolder) && !IsBusy &&
+                               (Files.Count == 0 || SelectedCount > 0);
+
+    // ---- Choosing files ------------------------------------------------------------------
+
+    [RelayCommand(CanExecute = nameof(CanSelect))]
+    private void SelectAll() => Select(_ => true);
+
+    [RelayCommand(CanExecute = nameof(CanSelect))]
+    private void SelectNone() => Select(_ => false);
+
+    /// <summary>Selects <see cref="SamplePercent"/> % of the files (newest, or spread over time), and nothing else.</summary>
+    [RelayCommand(CanExecute = nameof(CanSelect))]
+    private void SelectSample()
+    {
+        var sample = ImportSelection.Sample(Files.Select(f => f.Item).ToList(), SamplePercent, SampleKind.Kind)
+            .Select(i => i.RelativePath)
+            .ToHashSet(StringComparer.Ordinal);
+        Select(f => sample.Contains(f.Item.RelativePath));
+    }
+
+    private bool CanSelect() => !IsBusy && Files.Count > 0;
+
+    private void Select(Func<ImportFileViewModel, bool> selected)
+    {
+        _bulkSelecting = true;
+        try
+        {
+            foreach (var file in Files)
+            {
+                file.IsSelected = selected(file);
+            }
+        }
+        finally
+        {
+            _bulkSelecting = false;
+        }
+
+        OnSelectionChanged(null);
+    }
+
+    private void OnSelectionChanged(ImportFileViewModel? file)
+    {
+        if (_bulkSelecting)
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(SelectedCount));
+        OnPropertyChanged(nameof(SelectionText));
+        StartCommand.NotifyCanExecuteChanged();
+    }
+
+    private void ShowFiles(IReadOnlyList<ImportItem> items)
+    {
+        Files.Clear();
+        foreach (var item in items.OrderByDescending(i => i.ModifiedUtc ?? DateTime.MinValue).ThenBy(i => i.RelativePath, StringComparer.Ordinal))
+        {
+            Files.Add(new ImportFileViewModel(item, OnSelectionChanged));
+        }
+
+        OnFilesChanged();
+    }
+
+    private void OnFilesChanged()
+    {
+        OnPropertyChanged(nameof(HasFiles));
+        SelectAllCommand.NotifyCanExecuteChanged();
+        SelectNoneCommand.NotifyCanExecuteChanged();
+        SelectSampleCommand.NotifyCanExecuteChanged();
+        OnSelectionChanged(null);
+    }
 
     private async Task<ImportPlan?> PlanAsync(CancellationToken cancellationToken)
     {
@@ -242,10 +384,27 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             source = SelectedSource!.Phone is { } phone
                 ? await _phones.OpenAsync(phone, cancellationToken)
                 : new FolderImportSource(SelectedSource.Folder!);
-            var found = new Progress<int>(n => StatusText = $"Reading the list of photos and videos… {n:N0} found");
-            var plan = await _importer.PlanAsync(source, DestinationFolder, found, cancellationToken);
+            var step = ++_step;
+            var found = new Progress<int>(n =>
+            {
+                if (step == _step)
+                {
+                    StatusText = $"Reading the list of photos and videos… {n:N0} found";
+                }
+            });
+            ImportPlan plan;
+            try
+            {
+                plan = await _importer.PlanAsync(source, DestinationFolder, found, cancellationToken);
+            }
+            finally
+            {
+                _step++;
+            }
+
             _plan = plan;
             source = null; // owned by the plan now
+            ShowFiles(plan.ToCopy);
 
             SummaryText = $"{plan.ToCopy.Count:N0} new files ({Formatting.FileSize(plan.BytesToCopy)}) · " +
                           $"{plan.AlreadyImported:N0} already imported";
@@ -254,9 +413,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                 AddProblem($"The copy of {interrupted} was interrupted last time. The incomplete copy was removed; it is copied again.");
             }
 
-            StatusText = plan.Problem ?? (plan.ToCopy.Count == 0
-                ? "Everything on this source is already imported."
-                : "Click Start copy to copy the new files.");
+            StatusText = plan.Problem is { } problem
+                ? plan.ToCopy.Count > 0 && problem.StartsWith("Not enough free space", StringComparison.Ordinal)
+                    ? $"{problem} Select fewer files, or choose another destination."
+                    : problem
+                : plan.ToCopy.Count == 0
+                    ? "Everything on this source is already imported."
+                    : "Choose the files to copy below, then click Start copy. All new files are selected at first.";
             return plan;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -320,6 +483,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     {
         _plan?.Source.Dispose();
         _plan = null;
+        if (Files.Count > 0)
+        {
+            Files.Clear();
+            OnFilesChanged();
+        }
     }
 
     public void Dispose() => ResetPlan();
