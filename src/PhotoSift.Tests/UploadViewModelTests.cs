@@ -16,6 +16,7 @@ public sealed class UploadViewModelTests : IDisposable
     private readonly FakeTokenStore _store = new();
     private readonly UploadJournal _journal;
     private readonly FakePicker _picker = new();
+    private readonly FakeTrashService _trash = new();
 
     public UploadViewModelTests()
     {
@@ -54,7 +55,7 @@ public sealed class UploadViewModelTests : IDisposable
 
     private async Task<UploadViewModel> OpenAsync(GoogleDriveViewModel drive)
     {
-        var upload = new UploadViewModel(new DriveUploader(_journal), _journal, drive, _picker);
+        var upload = new UploadViewModel(new DriveUploader(_journal), _journal, drive, _picker, new UploadedFilesRemover(_trash));
         await upload.InitializeAsync();
         return upload;
     }
@@ -268,6 +269,107 @@ public sealed class UploadViewModelTests : IDisposable
         Assert.Equal("Connect Google Drive above to upload.", upload.ConnectionText);
         Assert.Empty(upload.DriveFolders);
         Assert.Equal("Connect Google Drive to see its folders.", upload.DriveTreeText);
+    }
+
+    // ---- Moving uploaded files to the trash ---------------------------------------------------
+
+    [Fact]
+    public async Task Uploaded_files_are_moved_to_the_trash_after_asking_when_the_folder_asks_for_it()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.RemoveAfterUploadDefault = true;
+        _temp.WriteBytes("Library/Pixel 8/notes.txt", [1, 2, 3]);
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.RemoveAfterUploadDefault = false;
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"));
+        Assert.Equal([true, false], upload.Queue.Select(i => i.RemoveAfterUpload));
+
+        await upload.StartCommand.ExecuteAsync(null);
+        Assert.True(upload.IsConfirmingUpload);
+        Assert.Contains("\"Library/Pixel 8\"", upload.UploadConfirmationText);
+        Assert.DoesNotContain("Camera", upload.UploadConfirmationText);
+        Assert.Empty(_api.StartedUploads);
+
+        upload.CancelUploadCommand.Execute(null);
+        Assert.False(upload.IsConfirmingUpload);
+        Assert.Empty(_api.StartedUploads);
+
+        await upload.StartCommand.ExecuteAsync(null);
+        await upload.ConfirmUploadCommand.ExecuteAsync(null);
+
+        Assert.Equal("Upload finished: 3 uploaded.", upload.StatusText);
+        Assert.Equal(
+            [_temp.PathOf("Library/Pixel 8/DCIM/IMG_1.jpg"), _temp.PathOf("Library/Pixel 8/DCIM/IMG_2.jpg")],
+            _trash.Trashed.Order());
+        Assert.EndsWith("2 file(s) (8 KB) moved to this computer's trash.", upload.Queue[0].StatusText);
+        Assert.True(File.Exists(_temp.PathOf("Library/Pixel 8/notes.txt")));
+        Assert.True(File.Exists(_temp.PathOf("Library/Camera/IMG_3.jpg")));
+    }
+
+    [Fact]
+    public async Task A_file_that_failed_to_upload_is_kept()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.RemoveAfterUploadDefault = true;
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        _api.CorruptUploads = true; // Drive reports another MD5: the upload fails verification
+
+        await upload.StartCommand.ExecuteAsync(null);
+        await upload.ConfirmUploadCommand.ExecuteAsync(null);
+
+        Assert.Empty(_trash.Trashed);
+        Assert.True(File.Exists(_temp.PathOf("Library/Camera/IMG_3.jpg")));
+        Assert.Contains(upload.Problems, p => p.Contains("IMG_3.jpg: it is not in Google Drive"));
+    }
+
+    [Fact]
+    public async Task Files_already_in_Drive_are_moved_too()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        await upload.StartCommand.ExecuteAsync(null);
+        Assert.Empty(_trash.Trashed);
+
+        upload.ClearFinishedCommand.Execute(null);
+        upload.RemoveAfterUploadDefault = true;
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        upload.CancelAddCommand.Execute(null); // not asked: the earlier item was cleared
+        Assert.Single(upload.Queue);
+        await upload.StartCommand.ExecuteAsync(null);
+        await upload.ConfirmUploadCommand.ExecuteAsync(null);
+
+        Assert.Equal([_temp.PathOf("Library/Camera/IMG_3.jpg")], _trash.Trashed);
+        Assert.Single(_api.StartedUploads);
+    }
+
+    [Fact]
+    public async Task The_option_is_remembered_with_the_queue()
+    {
+        var (drive, upload) = await CreateAsync();
+        upload.RemoveAfterUploadDefault = true;
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"));
+        upload.Queue[1].RemoveAfterUpload = false;
+
+        var again = await OpenAsync(drive);
+
+        Assert.True(again.RemoveAfterUploadDefault);
+        Assert.Equal([true, false], again.Queue.Select(i => i.RemoveAfterUpload));
+    }
+
+    [Fact]
+    public async Task A_file_changed_after_the_upload_is_kept()
+    {
+        var plan = await new DriveUploader(_journal).PlanAsync(
+            _api, _temp.PathOf("Library/Camera"), new("12345", _api.Find("Photos")!.Id, "My Drive/Photos"));
+        await new DriveUploader(_journal).RunAsync(plan);
+        _temp.WriteImage("Library/Camera/IMG_3.jpg", seed: 33);
+
+        var report = await new UploadedFilesRemover(_trash).RemoveAsync(plan);
+
+        Assert.Equal(0, report.Moved);
+        Assert.Empty(_trash.Trashed);
+        Assert.Single(report.Kept);
     }
 
     private sealed class FakePicker : IFolderPicker

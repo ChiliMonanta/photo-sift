@@ -104,7 +104,8 @@ public partial class App : Application
         try
         {
             var journal = new UploadJournal(UploadJournal.DefaultPath);
-            return (new UploadViewModel(new DriveUploader(journal, hashCache: cache), journal, drive, folderPicker), null);
+            return (new UploadViewModel(new DriveUploader(journal, hashCache: cache), journal, drive, folderPicker,
+                new UploadedFilesRemover(TrashServiceFactory.Create())), null);
         }
         catch (Exception ex)
         {

@@ -282,7 +282,11 @@ public sealed class DriveUploader(
 
             journal.MarkDone(plan.JournalKey, item, uploaded.Id);
             folder.FileNames.Add(uploaded.Name);
-            plan.Tree.Md5s.Add(item.Md5);
+            if (uploaded.Md5Checksum is not null)
+            {
+                // Only contents Drive confirmed by MD5 count as in Drive (e.g. for removing local files).
+                plan.Tree.Md5s.Add(item.Md5);
+            }
             return new UploadOutcome(item, UploadOutcomeStatus.Uploaded, drivePath, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpRequestException

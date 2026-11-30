@@ -451,8 +451,22 @@
                     <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
                     <Button Content="Cancel" Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}" />
                   </StackPanel>
-                  <TextBlock Classes="heading" Text="Upload queue" VerticalAlignment="Center" />
+                  <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                    <TextBlock Classes="heading" Text="Upload queue" VerticalAlignment="Center" />
+                    <CheckBox IsChecked="{Binding RemoveAfterUploadDefault}" IsVisible="{Binding CanRemoveAfterUpload}"
+                              Content="Move to trash after upload, for folders added from now on"
+                              ToolTip.Tip="Folders you add get &quot;Move to trash after upload&quot; ticked. You can change it for each folder in the queue." />
+                  </StackPanel>
                 </DockPanel>
+                <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingUpload}">
+                  <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                      <Button Content="Cancel" Command="{Binding CancelUploadCommand}" />
+                      <Button Content="Upload and move" Command="{Binding ConfirmUploadCommand}" Classes="accent" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding UploadConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  </DockPanel>
+                </Border>
                 <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingAdd}">
                   <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
@@ -466,10 +480,16 @@
                   <ListBox ItemsSource="{Binding Queue}" SelectedItem="{Binding SelectedQueueItem}" Height="104">
                     <ListBox.ItemTemplate>
                       <DataTemplate x:DataType="vm:UploadQueueItemViewModel">
-                        <StackPanel Spacing="2" ToolTip.Tip="{Binding LocalFolder}">
-                          <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold" />
-                          <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Classes="muted" />
-                        </StackPanel>
+                        <DockPanel>
+                          <CheckBox DockPanel.Dock="Right" IsChecked="{Binding RemoveAfterUpload}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                    Content="Move to trash after upload" IsEnabled="{Binding !IsRunning}"
+                                    IsVisible="{Binding $parent[ListBox].((vm:UploadViewModel)DataContext).CanRemoveAfterUpload, FallbackValue=False}"
+                                    ToolTip.Tip="After uploading, the photos and videos of this folder whose contents are in Google Drive are moved to this computer's trash. You are asked first." />
+                          <StackPanel Spacing="2" ToolTip.Tip="{Binding LocalFolder}">
+                            <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Classes="muted" />
+                          </StackPanel>
+                        </DockPanel>
                       </DataTemplate>
                     </ListBox.ItemTemplate>
                   </ListBox>

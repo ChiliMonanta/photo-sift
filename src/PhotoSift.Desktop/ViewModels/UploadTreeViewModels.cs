@@ -132,6 +132,10 @@ public sealed partial class UploadQueueItemViewModel(string localFolder, string 
     [ObservableProperty]
     public partial string StatusText { get; set; } = "Waiting. Click Upload to start.";
 
+    /// <summary>After uploading, move the local files whose contents are in Google Drive to this computer's trash.</summary>
+    [ObservableProperty]
+    public partial bool RemoveAfterUpload { get; set; }
+
     public bool IsFinished => State == UploadQueueState.Done;
 
     public bool IsRunning => State is UploadQueueState.Checking or UploadQueueState.Uploading;
