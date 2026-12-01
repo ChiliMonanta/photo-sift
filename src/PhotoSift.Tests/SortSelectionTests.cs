@@ -129,28 +129,19 @@ public sealed class SortSelectionTests : IDisposable
     }
 
     [Fact]
-    public async Task Delete_asks_and_then_moves_the_selected_photos_to_the_trash()
+    public async Task Delete_moves_the_selected_photos_to_the_trash_without_asking()
     {
         await OpenAsync();
         Assert.False(_vm.DeletePhotosCommand.CanExecute(null));
         _vm.ClickPhoto(Photo(2), ctrl: false, shift: false);
         _vm.ClickPhoto(Photo(3), ctrl: false, shift: true);
 
-        _vm.DeletePhotosCommand.Execute(null);
-        Assert.True(_vm.IsConfirmingPhotoDelete);
-        Assert.Equal("Move 2 photos and videos to the trash? You can restore them from the trash.", _vm.PhotoDeleteConfirmationText);
-
-        _vm.CancelPhotoDeleteCommand.Execute(null);
-        Assert.False(_vm.IsConfirmingPhotoDelete);
-        Assert.Empty(_trash.Trashed);
-
-        _vm.DeletePhotosCommand.Execute(null);
-        await _vm.ConfirmPhotoDeleteCommand.ExecuteAsync(null);
+        await _vm.DeletePhotosCommand.ExecuteAsync(null);
 
         Assert.Equal([_temp.PathOf("Photos/Inbox/IMG_2.jpg"), _temp.PathOf("Photos/Inbox/IMG_3.jpg")], _trash.Trashed.Order());
         Assert.Equal(6, _vm.Photos.Count);
         Assert.Equal("Inbox (6)", _vm.SelectedFolder!.Label);
-        Assert.Equal("Moved 2 photo(s) to the trash.", _vm.StatusText);
+        Assert.Equal("Moved 2 photos and videos to the trash. You can restore them from the trash.", _vm.StatusText);
         Assert.Equal("IMG_4.jpg", _vm.FocusedPhoto?.FileName); // the focus stays at the same place
     }
 
@@ -159,15 +150,15 @@ public sealed class SortSelectionTests : IDisposable
     {
         await OpenAsync();
         _vm.ClickPhoto(Photo(1), ctrl: false, shift: false);
-        _vm.DeletePhotosCommand.Execute(null);
-        Assert.Equal("Move \"IMG_1.jpg\" to the trash? You can restore it from the trash.", _vm.PhotoDeleteConfirmationText);
+        _vm.ClickPhoto(Photo(2), ctrl: true, shift: false);
         _temp.WriteImage("Photos/Inbox/IMG_1.jpg", seed: 99, length: 5000);
 
-        await _vm.ConfirmPhotoDeleteCommand.ExecuteAsync(null);
+        await _vm.DeletePhotosCommand.ExecuteAsync(null);
 
-        Assert.Empty(_trash.Trashed);
-        Assert.Equal(8, _vm.Photos.Count);
+        Assert.Equal([_temp.PathOf("Photos/Inbox/IMG_2.jpg")], _trash.Trashed);
+        Assert.Equal(7, _vm.Photos.Count);
         Assert.Contains(_vm.Problems, p => p.Contains("changed since it was shown"));
+        Assert.Equal("Moved \"IMG_2.jpg\" to the trash. You can restore it from the trash. 1 could not be moved; see Problems.", _vm.StatusText);
     }
 
     [Fact]

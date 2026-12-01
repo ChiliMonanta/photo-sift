@@ -31,7 +31,6 @@ public sealed partial class SortViewModel : ObservableObject
     // Set while many photos are selected at once, so the counts are updated once at the end.
     private bool _bulkSelecting;
 
-    private List<SortPhotoViewModel>? _photosToDelete;
 
     public SortViewModel(PhotoSorter sorter, IFolderPicker folderPicker, ThumbnailLoader thumbnails, ISettingsStore? settings = null)
     {
@@ -84,8 +83,7 @@ public sealed partial class SortViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ChangeLibraryCommand), nameof(RefreshCommand), nameof(CreateFolderCommand),
         nameof(MoveCommand), nameof(UndoCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
-        nameof(RenameFolderCommand), nameof(DeleteFolderCommand), nameof(ConfirmDeleteCommand), nameof(DeletePhotosCommand),
-        nameof(ConfirmPhotoDeleteCommand))]
+        nameof(RenameFolderCommand), nameof(DeleteFolderCommand), nameof(ConfirmDeleteCommand), nameof(DeletePhotosCommand))]
     public partial bool IsBusy { get; private set; }
 
     /// <summary>The photo with the keyboard focus (a frame); arrow keys move it.</summary>
@@ -104,13 +102,6 @@ public sealed partial class SortViewModel : ObservableObject
             newValue.IsFocused = true;
         }
     }
-
-    /// <summary>Asking before moving the selected photos to the trash.</summary>
-    [ObservableProperty]
-    public partial bool IsConfirmingPhotoDelete { get; private set; }
-
-    [ObservableProperty]
-    public partial string PhotoDeleteConfirmationText { get; private set; } = string.Empty;
 
     [ObservableProperty]
     public partial string StatusText { get; private set; } =
@@ -216,7 +207,6 @@ public sealed partial class SortViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanDeleteFolder))]
     private async Task DeleteFolderAsync()
     {
-        CancelPhotoDelete();
         var folder = SelectedFolder!;
         try
         {
@@ -430,26 +420,14 @@ public sealed partial class SortViewModel : ObservableObject
 
     // ---- Deleting photos -----------------------------------------------------------------
 
-    /// <summary>Asks before moving the selected photos (the Delete key) to the trash.</summary>
+    /// <summary>
+    /// The Delete key: moves the selected photos to the OS trash at once, without asking, like
+    /// File Explorer. They can be restored from the trash; nothing is deleted permanently.
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanDeletePhotos))]
-    private void DeletePhotos()
+    private async Task DeletePhotosAsync()
     {
-        FolderToDelete = null;
-        _photosToDelete = Photos.Where(p => p.IsSelected).ToList();
-        var count = _photosToDelete.Count;
-        PhotoDeleteConfirmationText = count == 1
-            ? $"Move \"{_photosToDelete[0].FileName}\" to the trash? You can restore it from the trash."
-            : $"Move {count:N0} photos and videos to the trash? You can restore them from the trash.";
-        IsConfirmingPhotoDelete = true;
-    }
-
-    private bool CanDeletePhotos() => !IsBusy && SelectedCount > 0 && _sorter.CanMoveToTrash;
-
-    [RelayCommand(CanExecute = nameof(IsIdle))]
-    private async Task ConfirmPhotoDeleteAsync()
-    {
-        var photos = _photosToDelete ?? [];
-        CancelPhotoDelete();
+        var photos = Photos.Where(p => p.IsSelected).ToList();
         if (photos.Count == 0 || SelectedFolder is not { } folder)
         {
             return;
@@ -470,7 +448,10 @@ public sealed partial class SortViewModel : ObservableObject
                 AddProblem($"{problem.Path}: {problem.Reason}");
             }
 
-            StatusText = $"Moved {trashed.Count:N0} photo(s) to the trash." +
+            StatusText = (trashed.Count == 1
+                             ? $"Moved \"{photos.First(p => trashed.Contains(p.Path)).FileName}\" to the trash."
+                             : $"Moved {trashed.Count:N0} photos and videos to the trash.") +
+                         (trashed.Count switch { 0 => string.Empty, 1 => " You can restore it from the trash.", _ => " You can restore them from the trash." }) +
                          (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty);
         }
         catch (Exception ex)
@@ -484,12 +465,7 @@ public sealed partial class SortViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
-    private void CancelPhotoDelete()
-    {
-        _photosToDelete = null;
-        IsConfirmingPhotoDelete = false;
-    }
+    private bool CanDeletePhotos() => !IsBusy && SelectedCount > 0 && _sorter.CanMoveToTrash;
 
     /// <summary>Removes photos from the grid; a removed focus goes to the next remaining photo (or else the previous one).</summary>
     private void RemovePhotos(IReadOnlyCollection<SortPhotoViewModel> removed, int focusIndex)
@@ -710,7 +686,6 @@ public sealed partial class SortViewModel : ObservableObject
     private async Task LoadPhotosAsync(SortFolderViewModel? folder)
     {
         var load = ++_photoLoad;
-        CancelPhotoDelete();
         FocusedPhoto = null;
         _anchor = null;
         Photos.Clear();

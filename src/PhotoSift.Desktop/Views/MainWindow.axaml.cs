@@ -145,6 +145,7 @@ public partial class MainWindow : Window
         }
         else if (e.Key == Key.Delete && sort.DeletePhotosCommand.CanExecute(null))
         {
+            // Like File Explorer: to the trash at once, without asking.
             sort.DeletePhotosCommand.Execute(null);
         }
         else
