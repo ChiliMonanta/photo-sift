@@ -57,6 +57,7 @@ public partial class MainWindow : Window
         {
             if (Sort is { } sort)
             {
+                sort.FocusTreeRequested += () => FocusSelectedFolder();
                 sort.PropertyChanged += (_, e) =>
                 {
                     if (e.PropertyName == nameof(SortViewModel.EditingFolder) && sort.EditingFolder is { } folder)
@@ -167,6 +168,10 @@ public partial class MainWindow : Window
         else if (e.Key == Key.Delete && sort.DeleteFolderCommand.CanExecute(null))
         {
             sort.DeleteFolderCommand.Execute(null);
+        }
+        else if (e.Key == Key.Escape && sort.IsConfirmingDelete)
+        {
+            sort.CancelDeleteCommand.Execute(null);
         }
         else if (IsNewFolderGesture(e) && sort.NewFolderCommand.CanExecute(null))
         {

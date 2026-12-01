@@ -313,6 +313,74 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal(8, _vm.Photos.Count);
     }
 
+    // ---- Deleting folders: what is selected and focused afterwards --------------------------
+
+    private SortFolderViewModel FolderNamed(string displayPath) => _vm.AllFolders.Single(f => f.DisplayPath == displayPath);
+
+    private async Task DeleteFolderAsync(string displayPath)
+    {
+        _vm.SelectedFolder = FolderNamed(displayPath);
+        await _vm.DeleteFolderCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsConfirmingDelete);
+        await _vm.ConfirmDeleteCommand.ExecuteAsync(null);
+    }
+
+    [Fact]
+    public async Task After_deleting_a_folder_the_one_above_it_is_selected_and_open_folders_stay_open()
+    {
+        Directory.CreateDirectory(_temp.PathOf("Photos/Trips/2024/Rome"));
+        Directory.CreateDirectory(_temp.PathOf("Photos/Trips/2024/Paris"));
+        Directory.CreateDirectory(_temp.PathOf("Photos/Work"));
+        await OpenAsync();
+        _vm.ExpandAllCommand.Execute(null);
+        var focusRequests = 0;
+        _vm.FocusTreeRequested += () => focusRequests++;
+
+        // Rows: Photos, Inbox, Trips, 2024, Paris, Rome, Work. Above Work is Rome (inside open folders).
+        await DeleteFolderAsync("Photos/Work");
+        Assert.Equal("Photos/Trips/2024/Rome", _vm.SelectedFolder?.DisplayPath);
+        Assert.True(FolderNamed("Photos/Trips").IsExpanded);
+        Assert.True(FolderNamed("Photos/Trips/2024").IsExpanded);
+        Assert.Equal(1, focusRequests);
+
+        // The first folder in its parent: its parent is above it.
+        await DeleteFolderAsync("Photos/Trips/2024/Paris");
+        Assert.Equal("Photos/Trips/2024", _vm.SelectedFolder?.DisplayPath);
+        Assert.Equal(2, focusRequests);
+    }
+
+    [Fact]
+    public async Task Cancelling_the_delete_question_gives_the_focus_back_to_the_tree()
+    {
+        await OpenAsync();
+        var focusRequests = 0;
+        _vm.FocusTreeRequested += () => focusRequests++;
+        await _vm.DeleteFolderCommand.ExecuteAsync(null);
+
+        _vm.CancelDeleteCommand.Execute(null);
+
+        Assert.False(_vm.IsConfirmingDelete);
+        Assert.Equal(1, focusRequests);
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox")));
+    }
+
+    [Fact]
+    public async Task Open_folders_stay_open_after_a_rename()
+    {
+        Directory.CreateDirectory(_temp.PathOf("Photos/Trips/2024/Rome"));
+        await OpenAsync();
+        _vm.ExpandAllCommand.Execute(null);
+
+        _vm.SelectedFolder = FolderNamed("Photos/Trips");
+        _vm.RenameFolderCommand.Execute(null);
+        _vm.EditingFolder!.EditName = "Travel";
+        Assert.True(await _vm.CommitEditAsync());
+
+        Assert.True(FolderNamed("Photos/Travel").IsExpanded);
+        Assert.True(FolderNamed("Photos/Travel/2024").IsExpanded);
+        Assert.Equal("Photos/Travel", _vm.SelectedFolder?.DisplayPath);
+    }
+
     private sealed class Picker : IFolderPicker
     {
         public IReadOnlyList<string> Next { get; set; } = [];
