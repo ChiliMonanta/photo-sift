@@ -220,7 +220,7 @@ public sealed partial class SortViewModel : ObservableObject
                 var path = _sorter.RenameFolder(folder.Path, name);
                 EndEdit(folder);
                 _lastMove = null; // its paths may be inside the renamed folder
-                await LoadTreeAsync(path, keepStatus: true);
+                await LoadTreeAsync(path, keepStatus: true, renamed: (folder.Path, path));
                 StatusText = $"Renamed \"{folder.Name}\" to \"{name}\".";
             }
 
@@ -330,6 +330,7 @@ public sealed partial class SortViewModel : ObservableObject
         }
 
         FolderToDelete = null;
+        var above = RowAbove(folder);
         IsBusy = true;
         try
         {
@@ -354,11 +355,46 @@ public sealed partial class SortViewModel : ObservableObject
             IsBusy = false;
         }
 
-        await LoadTreeAsync(Directory.Exists(folder.Path) ? folder.Path : folder.Parent?.Path, keepStatus: true);
+        // The folder above the deleted one is selected, as in File Explorer, and the tree keeps
+        // its open folders; the keyboard focus goes back to the tree.
+        await LoadTreeAsync(Directory.Exists(folder.Path) ? folder.Path : above?.Path ?? folder.Parent?.Path, keepStatus: true);
+        FocusTreeRequested?.Invoke();
     }
 
     [RelayCommand]
-    private void CancelDelete() => FolderToDelete = null;
+    private void CancelDelete()
+    {
+        var wasAsking = FolderToDelete is not null;
+        FolderToDelete = null;
+        if (wasAsking)
+        {
+            FocusTreeRequested?.Invoke();
+        }
+    }
+
+    /// <summary>Raised when the keyboard focus should go back to the selected folder in the tree (e.g. after the delete question).</summary>
+    public event Action? FocusTreeRequested;
+
+    /// <summary>The folder shown directly above <paramref name="folder"/> in the tree (inside open folders), or null for the top.</summary>
+    private SortFolderViewModel? RowAbove(SortFolderViewModel folder)
+    {
+        var rows = new List<SortFolderViewModel>();
+        void Add(IEnumerable<SortFolderViewModel> folders)
+        {
+            foreach (var f in folders.Where(f => !f.IsNew))
+            {
+                rows.Add(f);
+                if (f.IsExpanded)
+                {
+                    Add(f.Children);
+                }
+            }
+        }
+
+        Add(Folders);
+        var index = rows.IndexOf(folder);
+        return index > 0 ? rows[index - 1] : null;
+    }
 
     private void AskToDelete(SortFolderViewModel folder, FolderContents contents, bool changed)
     {
@@ -693,7 +729,8 @@ public sealed partial class SortViewModel : ObservableObject
 
     // ---- Loading ---------------------------------------------------------------------------
 
-    private async Task LoadTreeAsync(string? selectPath, bool keepStatus = false)
+    /// <param name="renamed">A folder renamed just before: its open state (and its subfolders') moves to the new path.</param>
+    private async Task LoadTreeAsync(string? selectPath, bool keepStatus = false, (string From, string To)? renamed = null)
     {
         if (LibraryFolder is not { } library)
         {
@@ -701,6 +738,13 @@ public sealed partial class SortViewModel : ObservableObject
         }
 
         CancelEdit();
+
+        // Folders that are open now stay open after reading the tree again.
+        var expanded = AllFolders.Where(f => f.IsExpanded)
+            .Select(f => renamed is { } r && (PathUtil.Comparer.Equals(f.Path, r.From) || PathUtil.IsInFolder(f.Path, r.From))
+                ? r.To + f.Path[r.From.Length..]
+                : f.Path)
+            .ToHashSet(PathUtil.Comparer);
 
         IsBusy = true;
         if (!keepStatus)
@@ -717,6 +761,11 @@ public sealed partial class SortViewModel : ObservableObject
             Folders.Add(root);
             root.IsExpanded = true;
             RebuildAllFolders();
+            foreach (var folder in AllFolders.Where(f => expanded.Contains(f.Path)))
+            {
+                folder.IsExpanded = true;
+            }
+
             foreach (var problem in problems)
             {
                 AddProblem(problem);
