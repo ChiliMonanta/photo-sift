@@ -48,6 +48,14 @@ public partial class MainWindow : Window
         SortFolderTree.AddHandler(KeyDownEvent, OnFolderTreeKeyDown);
         SortFolderTree.AddHandler(LostFocusEvent, OnFolderNameLostFocus);
         SortFolderTree.AddHandler(PointerPressedEvent, OnFolderTreePointerPressed, RoutingStrategies.Tunnel);
+        DeleteFolderQuestion.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape && Sort is { IsConfirmingDelete: true } sort)
+            {
+                sort.CancelDeleteCommand.Execute(null);
+                e.Handled = true;
+            }
+        });
         if (OperatingSystem.IsMacOS())
         {
             RenameFolderMenuItem.InputGesture = new KeyGesture(Key.Enter); // as in Finder
@@ -63,6 +71,11 @@ public partial class MainWindow : Window
                     if (e.PropertyName == nameof(SortViewModel.EditingFolder) && sort.EditingFolder is { } folder)
                     {
                         Dispatcher.UIThread.Post(() => FocusFolderName(folder), DispatcherPriority.Loaded);
+                    }
+                    else if (e.PropertyName == nameof(SortViewModel.IsConfirmingDelete) && sort.IsConfirmingDelete)
+                    {
+                        // The question's Delete folder button gets the focus, so Enter confirms.
+                        Dispatcher.UIThread.Post(() => ConfirmDeleteFolderButton.Focus(), DispatcherPriority.Loaded);
                     }
                 };
             }
