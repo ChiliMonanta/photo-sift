@@ -25,6 +25,14 @@ public sealed partial class SortViewModel : ObservableObject
     private FolderContents? _contentsToDelete;
     private int _photoLoad;
 
+    // Where a Shift selection starts: the photo last clicked or toggled.
+    private SortPhotoViewModel? _anchor;
+
+    // Set while many photos are selected at once, so the counts are updated once at the end.
+    private bool _bulkSelecting;
+
+    private List<SortPhotoViewModel>? _photosToDelete;
+
     public SortViewModel(PhotoSorter sorter, IFolderPicker folderPicker, ThumbnailLoader thumbnails, ISettingsStore? settings = null)
     {
         _sorter = sorter;
@@ -76,8 +84,33 @@ public sealed partial class SortViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ChangeLibraryCommand), nameof(RefreshCommand), nameof(CreateFolderCommand),
         nameof(MoveCommand), nameof(UndoCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
-        nameof(RenameFolderCommand), nameof(DeleteFolderCommand), nameof(ConfirmDeleteCommand))]
+        nameof(RenameFolderCommand), nameof(DeleteFolderCommand), nameof(ConfirmDeleteCommand), nameof(DeletePhotosCommand),
+        nameof(ConfirmPhotoDeleteCommand))]
     public partial bool IsBusy { get; private set; }
+
+    /// <summary>The photo with the keyboard focus (a frame); arrow keys move it.</summary>
+    [ObservableProperty]
+    public partial SortPhotoViewModel? FocusedPhoto { get; private set; }
+
+    partial void OnFocusedPhotoChanged(SortPhotoViewModel? oldValue, SortPhotoViewModel? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.IsFocused = false;
+        }
+
+        if (newValue is not null)
+        {
+            newValue.IsFocused = true;
+        }
+    }
+
+    /// <summary>Asking before moving the selected photos to the trash.</summary>
+    [ObservableProperty]
+    public partial bool IsConfirmingPhotoDelete { get; private set; }
+
+    [ObservableProperty]
+    public partial string PhotoDeleteConfirmationText { get; private set; } = string.Empty;
 
     [ObservableProperty]
     public partial string StatusText { get; private set; } =
@@ -183,6 +216,7 @@ public sealed partial class SortViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanDeleteFolder))]
     private async Task DeleteFolderAsync()
     {
+        CancelPhotoDelete();
         var folder = SelectedFolder!;
         try
         {
@@ -265,20 +299,216 @@ public sealed partial class SortViewModel : ObservableObject
     // ---- Selecting and moving ----------------------------------------------------------
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private void SelectAll()
+    private void SelectAll() => Select(_ => true);
+
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private void SelectNone() => Select(_ => false);
+
+    /// <summary>
+    /// A click on a photo, as in file managers: only it is selected; with Ctrl it is added or
+    /// removed; with Shift, the photos from the last clicked one to it are selected (with Ctrl+Shift
+    /// they are added to the selection).
+    /// </summary>
+    public void ClickPhoto(SortPhotoViewModel photo, bool ctrl, bool shift)
     {
-        foreach (var photo in Photos)
+        if (shift)
         {
-            photo.IsSelected = true;
+            SelectRange(_anchor ?? photo, photo, keepOthers: ctrl);
+        }
+        else if (ctrl)
+        {
+            photo.IsSelected = !photo.IsSelected;
+            _anchor = photo;
+        }
+        else
+        {
+            Select(p => ReferenceEquals(p, photo));
+            _anchor = photo;
+        }
+
+        FocusedPhoto = photo;
+    }
+
+    /// <summary>A click on a photo's checkbox: adds or removes it, keeping the others.</summary>
+    public void TogglePhoto(SortPhotoViewModel photo)
+    {
+        photo.IsSelected = !photo.IsSelected;
+        _anchor = photo;
+        FocusedPhoto = photo;
+    }
+
+    /// <summary>
+    /// Moves the focus by <paramref name="delta"/> photos (e.g. one row is the number of columns).
+    /// Without modifiers the focused photo becomes the only selected one; with Shift the selection
+    /// runs from the anchor to it; with Ctrl only the focus moves (Space then toggles).
+    /// </summary>
+    /// <returns>The index of the focused photo, or -1 when there are no photos.</returns>
+    public int MoveFocus(int delta, bool ctrl, bool shift)
+    {
+        if (Photos.Count == 0)
+        {
+            return -1;
+        }
+
+        var current = FocusedPhoto is { } focused ? Photos.IndexOf(focused) : -1;
+        var index = current < 0 ? 0 : (int)Math.Clamp((long)current + delta, 0, Photos.Count - 1);
+        var photo = Photos[index];
+        if (shift)
+        {
+            SelectRange(_anchor ?? FocusedPhoto ?? photo, photo, keepOthers: ctrl);
+        }
+        else if (!ctrl)
+        {
+            Select(p => ReferenceEquals(p, photo));
+            _anchor = photo;
+        }
+
+        FocusedPhoto = photo;
+        return index;
+    }
+
+    /// <summary>Space: adds or removes the focused photo.</summary>
+    public void ToggleFocusedPhoto()
+    {
+        if (FocusedPhoto is { } photo)
+        {
+            TogglePhoto(photo);
         }
     }
 
-    [RelayCommand(CanExecute = nameof(IsIdle))]
-    private void SelectNone()
+    private void SelectRange(SortPhotoViewModel from, SortPhotoViewModel to, bool keepOthers)
     {
-        foreach (var photo in Photos)
+        var a = Photos.IndexOf(from);
+        var b = Photos.IndexOf(to);
+        if (a < 0)
         {
-            photo.IsSelected = false;
+            a = b;
+        }
+
+        var (first, last) = a <= b ? (a, b) : (b, a);
+        _bulkSelecting = true;
+        try
+        {
+            for (var i = 0; i < Photos.Count; i++)
+            {
+                if (i >= first && i <= last)
+                {
+                    Photos[i].IsSelected = true;
+                }
+                else if (!keepOthers)
+                {
+                    Photos[i].IsSelected = false;
+                }
+            }
+        }
+        finally
+        {
+            _bulkSelecting = false;
+        }
+
+        _anchor = Photos[a];
+        UpdateSelection();
+    }
+
+    private void Select(Func<SortPhotoViewModel, bool> selected)
+    {
+        _bulkSelecting = true;
+        try
+        {
+            foreach (var photo in Photos)
+            {
+                photo.IsSelected = selected(photo);
+            }
+        }
+        finally
+        {
+            _bulkSelecting = false;
+        }
+
+        UpdateSelection();
+    }
+
+    // ---- Deleting photos -----------------------------------------------------------------
+
+    /// <summary>Asks before moving the selected photos (the Delete key) to the trash.</summary>
+    [RelayCommand(CanExecute = nameof(CanDeletePhotos))]
+    private void DeletePhotos()
+    {
+        FolderToDelete = null;
+        _photosToDelete = Photos.Where(p => p.IsSelected).ToList();
+        var count = _photosToDelete.Count;
+        PhotoDeleteConfirmationText = count == 1
+            ? $"Move \"{_photosToDelete[0].FileName}\" to the trash? You can restore it from the trash."
+            : $"Move {count:N0} photos and videos to the trash? You can restore them from the trash.";
+        IsConfirmingPhotoDelete = true;
+    }
+
+    private bool CanDeletePhotos() => !IsBusy && SelectedCount > 0 && _sorter.CanMoveToTrash;
+
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private async Task ConfirmPhotoDeleteAsync()
+    {
+        var photos = _photosToDelete ?? [];
+        CancelPhotoDelete();
+        if (photos.Count == 0 || SelectedFolder is not { } folder)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        Problems.Clear();
+        OnPropertyChanged(nameof(HasProblems));
+        try
+        {
+            var focusIndex = FocusedPhoto is { } focused ? Photos.IndexOf(focused) : -1;
+            var report = await _sorter.MoveFilesToTrashAsync(photos.Select(p => new ShownFile(p.Path, p.Size, p.LastWriteUtc)).ToList());
+            var trashed = report.Trashed.ToHashSet(PathUtil.Comparer);
+            RemovePhotos(photos.Where(p => trashed.Contains(p.Path)).ToList(), focusIndex);
+            folder.PhotoCount -= trashed.Count;
+            foreach (var problem in report.Problems)
+            {
+                AddProblem($"{problem.Path}: {problem.Reason}");
+            }
+
+            StatusText = $"Moved {trashed.Count:N0} photo(s) to the trash." +
+                         (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"The photos could not be moved to the trash: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+            UpdateSelection();
+        }
+    }
+
+    [RelayCommand]
+    private void CancelPhotoDelete()
+    {
+        _photosToDelete = null;
+        IsConfirmingPhotoDelete = false;
+    }
+
+    /// <summary>Removes photos from the grid; a removed focus goes to the next remaining photo (or else the previous one).</summary>
+    private void RemovePhotos(IReadOnlyCollection<SortPhotoViewModel> removed, int focusIndex)
+    {
+        if (FocusedPhoto is { } focused && removed.Contains(focused))
+        {
+            var gone = removed.ToHashSet();
+            FocusedPhoto = Photos.Skip(focusIndex + 1).FirstOrDefault(p => !gone.Contains(p))
+                           ?? Photos.Take(Math.Max(0, focusIndex)).LastOrDefault(p => !gone.Contains(p));
+        }
+
+        foreach (var photo in removed)
+        {
+            Photos.Remove(photo);
+        }
+
+        if (_anchor is { } anchor && removed.Contains(anchor))
+        {
+            _anchor = FocusedPhoto;
         }
     }
 
@@ -298,12 +528,11 @@ public sealed partial class SortViewModel : ObservableObject
     {
         if (!pressed.IsSelected)
         {
-            foreach (var photo in Photos)
-            {
-                photo.IsSelected = ReferenceEquals(photo, pressed);
-            }
+            Select(p => ReferenceEquals(p, pressed));
+            _anchor = pressed;
         }
 
+        FocusedPhoto = pressed;
         return Photos.Where(p => p.IsSelected).ToList();
     }
 
@@ -341,10 +570,8 @@ public sealed partial class SortViewModel : ObservableObject
             var report = await Task.Run(() => _sorter.Move(selected.Select(p => p.Path).ToList(), target.Path));
             _lastMove = report.Moved.Count > 0 ? report : null;
             var movedPaths = report.Moved.Select(m => m.From).ToHashSet(PathUtil.Comparer);
-            foreach (var photo in selected.Where(p => movedPaths.Contains(p.Path)))
-            {
-                Photos.Remove(photo);
-            }
+            var focusIndex = FocusedPhoto is { } focused ? Photos.IndexOf(focused) : -1;
+            RemovePhotos(selected.Where(p => movedPaths.Contains(p.Path)).ToList(), focusIndex);
 
             source.PhotoCount -= report.Moved.Count;
             target.PhotoCount += report.Moved.Count;
@@ -483,6 +710,9 @@ public sealed partial class SortViewModel : ObservableObject
     private async Task LoadPhotosAsync(SortFolderViewModel? folder)
     {
         var load = ++_photoLoad;
+        CancelPhotoDelete();
+        FocusedPhoto = null;
+        _anchor = null;
         Photos.Clear();
         UpdateSelection();
         if (folder is null)
@@ -495,7 +725,7 @@ public sealed partial class SortViewModel : ObservableObject
             var files = await Task.Run(() => new DirectoryInfo(folder.Path).EnumerateFiles()
                 .Where(f => f.LinkTarget is null && !f.Attributes.HasFlag(FileAttributes.Hidden) && MediaFormats.IsSupported(f.Name))
                 .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase)
-                .Select(f => f.FullName)
+                .Select(f => new ShownFile(f.FullName, f.Length, f.LastWriteTimeUtc))
                 .ToList());
             if (load != _photoLoad)
             {
@@ -504,10 +734,10 @@ public sealed partial class SortViewModel : ObservableObject
 
             foreach (var file in files)
             {
-                var photo = new SortPhotoViewModel(file, _thumbnails);
+                var photo = new SortPhotoViewModel(file.Path, _thumbnails) { Size = file.Size, LastWriteUtc = file.LastWriteUtc };
                 photo.PropertyChanged += (_, e) =>
                 {
-                    if (e.PropertyName == nameof(SortPhotoViewModel.IsSelected))
+                    if (e.PropertyName == nameof(SortPhotoViewModel.IsSelected) && !_bulkSelecting)
                     {
                         UpdateSelection();
                     }
@@ -533,6 +763,7 @@ public sealed partial class SortViewModel : ObservableObject
             ? SelectedFolder is null ? string.Empty : "No photos or videos in this folder."
             : $"{selected:N0} of {Photos.Count:N0} selected";
         MoveCommand.NotifyCanExecuteChanged();
+        DeletePhotosCommand.NotifyCanExecuteChanged();
     }
 
     private void ShowProblems(MoveReport report)
@@ -631,8 +862,17 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     public string FileName { get; } = System.IO.Path.GetFileName(path);
 
+    /// <summary>Size and date when the folder was read; a file that changed since is not moved to the trash.</summary>
+    public long Size { get; init; }
+
+    public DateTime LastWriteUtc { get; init; }
+
     [ObservableProperty]
     public partial bool IsSelected { get; set; }
+
+    /// <summary>Has the keyboard focus (shown with a frame).</summary>
+    [ObservableProperty]
+    public partial bool IsFocused { get; set; }
 
     public Bitmap? Thumbnail
     {
@@ -655,9 +895,6 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     [ObservableProperty]
     public partial string ThumbnailStatus { get; private set; } = "Loading…";
-
-    [RelayCommand]
-    private void Toggle() => IsSelected = !IsSelected;
 
     private async Task LoadThumbnailAsync()
     {

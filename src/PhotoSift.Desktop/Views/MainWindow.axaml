@@ -9,6 +9,23 @@
         Width="1100" Height="760" MinWidth="720" MinHeight="480">
 
   <Window.Styles>
+    <!-- Photo tiles in Sort photos: a light accent when selected, a frame when focused -->
+    <Style Selector="Border.photoTile">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.photoTile:pointerover">
+      <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListLowBrush}" />
+    </Style>
+    <Style Selector="Border.photoTile.selected">
+      <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
+    </Style>
+    <Style Selector="Border.photoTile.selected:pointerover">
+      <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentMediumBrush}" />
+    </Style>
+    <Style Selector="Border.photoTile.focused">
+      <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
+    </Style>
     <Style Selector="TextBlock.muted">
       <Setter Property="Opacity" Value="0.7" />
     </Style>
@@ -308,12 +325,21 @@
                 <TextBlock Classes="heading" Text="Photo folder" />
                 <TextBlock Text="{Binding LibraryFolder, TargetNullValue='No folder chosen'}" TextWrapping="Wrap" />
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="Drag photos onto a folder to move them there. Drag a selected photo to move all selected photos." />
+                           Text="Click a photo to select it; Ctrl+click or its checkbox adds more, Shift+click a range. Drag selected photos onto a folder to move them, or press Delete to move them to the trash." />
               </StackPanel>
             </DockPanel>
           </Border>
 
           <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,12,0,0">
+            <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingPhotoDelete}">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                  <Button Content="Cancel" Command="{Binding CancelPhotoDeleteCommand}" />
+                  <Button Content="Move to trash" Command="{Binding ConfirmPhotoDeleteCommand}" Classes="accent" />
+                </StackPanel>
+                <TextBlock Text="{Binding PhotoDeleteConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
             <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingDelete}">
               <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
@@ -394,6 +420,8 @@
                     </ComboBox.ItemTemplate>
                   </ComboBox>
                 </DockPanel>
+                <!-- Focusable, so the arrow keys, Space, Ctrl+A, Esc and Delete work on the photos -->
+                <Border x:Name="SortPhotoArea" Focusable="True" Background="Transparent" FocusAdorner="{x:Null}">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                   <ItemsRepeater x:Name="SortPhotoGrid" ItemsSource="{Binding Photos}">
                     <ItemsRepeater.Layout>
@@ -401,24 +429,32 @@
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                       <DataTemplate x:DataType="vm:SortPhotoViewModel">
-                        <ToggleButton IsChecked="{Binding IsSelected}" Padding="4" Width="156" Height="176"
-                                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                                      ToolTip.Tip="{Binding Path}">
-                          <DockPanel>
-                            <TextBlock DockPanel.Dock="Bottom" Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
-                                       FontSize="12" Margin="2,4,2,0" />
-                            <Panel Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
-                              <Image Source="{Binding Thumbnail}" Stretch="Uniform" IsVisible="{Binding HasThumbnail}" />
-                              <TextBlock Text="{Binding ThumbnailStatus}" IsVisible="{Binding !HasThumbnail}" TextWrapping="Wrap"
-                                         TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                         Margin="6" Classes="muted" />
-                            </Panel>
-                          </DockPanel>
-                        </ToggleButton>
+                        <Border Classes="photoTile" Classes.selected="{Binding IsSelected}" Classes.focused="{Binding IsFocused}"
+                                Width="156" Height="176" Padding="4" CornerRadius="4" BorderThickness="2" ToolTip.Tip="{Binding Path}">
+                          <Panel>
+                            <DockPanel>
+                              <TextBlock DockPanel.Dock="Bottom" Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
+                                         FontSize="12" Margin="2,4,2,0" />
+                              <Panel Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
+                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" IsVisible="{Binding HasThumbnail}" />
+                                <TextBlock Text="{Binding ThumbnailStatus}" IsVisible="{Binding !HasThumbnail}" TextWrapping="Wrap"
+                                           TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Margin="6" Classes="muted" />
+                              </Panel>
+                            </DockPanel>
+                            <!-- Clicking here adds or removes the photo, keeping the others (like Ctrl+click) -->
+                            <Border Tag="check" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="2" Padding="3,2"
+                                    CornerRadius="3" Background="#C0FFFFFF" ToolTip.Tip="Add to or remove from the selection">
+                              <CheckBox IsChecked="{Binding IsSelected, Mode=OneWay}" IsHitTestVisible="False" Focusable="False"
+                                        MinWidth="0" MinHeight="0" Padding="0" />
+                            </Border>
+                          </Panel>
+                        </Border>
                       </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                   </ItemsRepeater>
                 </ScrollViewer>
+                </Border>
               </DockPanel>
             </Border>
           </Grid>
