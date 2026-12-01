@@ -335,7 +335,7 @@
               <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
                   <Button Content="Cancel" Command="{Binding CancelDeleteCommand}" />
-                  <Button Content="Move to trash" Command="{Binding ConfirmDeleteCommand}" Classes="accent" />
+                  <Button Content="Delete folder" Command="{Binding ConfirmDeleteCommand}" Classes="accent" />
                 </StackPanel>
                 <TextBlock Text="{Binding DeleteConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
               </DockPanel>
@@ -357,14 +357,14 @@
                       <KeyBinding Gesture="Enter" Command="{Binding CreateFolderCommand}" />
                     </TextBox.KeyBindings>
                   </TextBox>
-                  <StackPanel Orientation="Horizontal" Spacing="6">
+                  <WrapPanel ItemSpacing="6" LineSpacing="6">
                     <Button Content="New folder" Command="{Binding CreateFolderCommand}"
                             ToolTip.Tip="Creates a folder with this name in the selected folder." />
-                    <Button Content="Rename" Command="{Binding RenameFolderCommand}"
+                    <Button Content="Rename folder" Command="{Binding RenameFolderCommand}"
                             ToolTip.Tip="Gives the selected folder this name." />
-                    <Button Content="Delete…" Command="{Binding DeleteFolderCommand}"
-                            ToolTip.Tip="Moves the selected folder, with everything in it, to the trash." />
-                  </StackPanel>
+                    <Button Content="Delete folder…" Command="{Binding DeleteFolderCommand}"
+                            ToolTip.Tip="Moves the whole selected folder, with all photos and subfolders in it, to the trash. You are asked first. To delete photos, select them and press Delete or click Move to trash." />
+                  </WrapPanel>
                 </StackPanel>
                 <TreeView x:Name="SortFolderTree" ItemsSource="{Binding Folders}" SelectedItem="{Binding SelectedFolder}"
                           DragDrop.AllowDrop="True">
@@ -392,6 +392,8 @@
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Button Content="Select all" Command="{Binding SelectAllCommand}" />
                     <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
+                    <Button Content="Move to trash" Command="{Binding DeletePhotosCommand}" Margin="8,0,0,0"
+                            ToolTip.Tip="Moves the selected photos and videos to the trash, where they can be restored (also the Delete key)." />
                   </StackPanel>
                   <StackPanel Spacing="2">
                     <TextBlock Classes="heading" Text="{Binding SelectedFolder.DisplayPath, FallbackValue=''}" TextWrapping="Wrap" />
