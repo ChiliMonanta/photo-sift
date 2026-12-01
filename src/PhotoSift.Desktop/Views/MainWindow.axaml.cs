@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PhotoSift.Desktop.ViewModels;
 
@@ -42,6 +43,30 @@ public partial class MainWindow : Window
         SortFolderTree.AddHandler(DragDrop.DragLeaveEvent, OnFolderDragLeave);
         SortFolderTree.AddHandler(DragDrop.DropEvent, OnFolderDrop);
 
+        // Typing folder names in the tree, and its keys and right-click menu.
+        SortFolderTree.AddHandler(KeyDownEvent, OnFolderNameKeyDown, RoutingStrategies.Tunnel);
+        SortFolderTree.AddHandler(KeyDownEvent, OnFolderTreeKeyDown);
+        SortFolderTree.AddHandler(LostFocusEvent, OnFolderNameLostFocus);
+        SortFolderTree.AddHandler(PointerPressedEvent, OnFolderTreePointerPressed, RoutingStrategies.Tunnel);
+        if (OperatingSystem.IsMacOS())
+        {
+            RenameFolderMenuItem.InputGesture = new KeyGesture(Key.Enter); // as in Finder
+        }
+
+        DataContextChanged += (_, _) =>
+        {
+            if (Sort is { } sort)
+            {
+                sort.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(SortViewModel.EditingFolder) && sort.EditingFolder is { } folder)
+                    {
+                        Dispatcher.UIThread.Post(() => FocusFolderName(folder), DispatcherPriority.Loaded);
+                    }
+                };
+            }
+        };
+
         UploadLocalTree.AddHandler(PointerPressedEvent, OnLocalFolderPointerPressed, RoutingStrategies.Tunnel);
         UploadLocalTree.AddHandler(PointerMovedEvent, OnLocalFolderPointerMoved, RoutingStrategies.Tunnel);
         UploadLocalTree.AddHandler(PointerReleasedEvent, (_, _) => _pressed = null, RoutingStrategies.Tunnel);
@@ -52,6 +77,113 @@ public partial class MainWindow : Window
     }
 
     private SortViewModel? Sort => (DataContext as MainWindowViewModel)?.Sort;
+
+    /// <summary>Puts the cursor in the name box of the folder being edited, with the name selected.</summary>
+    private void FocusFolderName(SortFolderViewModel folder)
+    {
+        if (SortFolderTree.GetVisualDescendants().OfType<TextBox>()
+                .FirstOrDefault(t => t.Classes.Contains("folderName") && ReferenceEquals(t.DataContext, folder)) is { } box)
+        {
+            box.Focus();
+            box.SelectAll();
+        }
+    }
+
+    /// <summary>Gives the keyboard focus back to the selected folder's row, so F2, Delete and the arrows work on.</summary>
+    private void FocusSelectedFolder()
+    {
+        if (Sort?.SelectedFolder is { } folder && SortFolderTree.TreeContainerFromItem(folder) is InputElement row)
+        {
+            row.Focus();
+        }
+        else
+        {
+            SortFolderTree.Focus();
+        }
+    }
+
+    private static bool IsFolderNameBox(object? source) =>
+        (source as Visual)?.GetSelfAndVisualAncestors().OfType<TextBox>().Any(t => t.Classes.Contains("folderName")) == true;
+
+    /// <summary>In the name box: Enter saves, Esc cancels.</summary>
+    private async void OnFolderNameKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Sort is not { } sort || !IsFolderNameBox(e.Source))
+        {
+            return;
+        }
+
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            if (!await sort.CommitEditAsync() && sort.EditingFolder is { } folder)
+            {
+                FocusFolderName(folder); // the problem is shown under the name; keep typing
+            }
+            else
+            {
+                FocusSelectedFolder();
+            }
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            sort.CancelEdit();
+            FocusSelectedFolder();
+        }
+    }
+
+    /// <summary>Clicking elsewhere saves the name, as in File Explorer.</summary>
+    private async void OnFolderNameLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (Sort is { EditingFolder: { } folder } sort && IsFolderNameBox(e.Source) &&
+            (e.Source as Control)?.DataContext == folder)
+        {
+            await sort.CommitOrCancelEditAsync();
+        }
+    }
+
+    /// <summary>On a folder: F2 (Enter on macOS) renames, Delete asks to delete it, Ctrl+Shift+N makes a new folder.</summary>
+    private void OnFolderTreeKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Sort is not { IsBusy: false } sort || IsFolderNameBox(e.Source))
+        {
+            return;
+        }
+
+        var rename = OperatingSystem.IsMacOS() ? e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None : e.Key == Key.F2;
+        if (rename && sort.RenameFolderCommand.CanExecute(null))
+        {
+            sort.RenameFolderCommand.Execute(null);
+        }
+        else if (e.Key == Key.Delete && sort.DeleteFolderCommand.CanExecute(null))
+        {
+            sort.DeleteFolderCommand.Execute(null);
+        }
+        else if (IsNewFolderGesture(e) && sort.NewFolderCommand.CanExecute(null))
+        {
+            sort.NewFolderCommand.Execute(null);
+        }
+        else
+        {
+            return;
+        }
+
+        e.Handled = true;
+    }
+
+    private static bool IsNewFolderGesture(KeyEventArgs e) =>
+        e.Key == Key.N && e.KeyModifiers.HasFlag(KeyModifiers.Shift) && IsCtrl(e.KeyModifiers);
+
+    /// <summary>A right-click selects the folder under the pointer, so the menu acts on it.</summary>
+    private void OnFolderTreePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(SortFolderTree).Properties.IsRightButtonPressed && Sort is { } sort &&
+            ItemAt<SortFolderViewModel>(e.Source) is { IsNew: false } folder)
+        {
+            sort.SelectedFolder = folder;
+        }
+    }
 
     private UploadViewModel? Upload => (DataContext as MainWindowViewModel)?.Upload;
 
@@ -138,6 +270,10 @@ public partial class MainWindow : Window
         else if (e.Key == Key.A && ctrl)
         {
             sort.SelectAllCommand.Execute(null);
+        }
+        else if (IsNewFolderGesture(e) && sort.NewFolderCommand.CanExecute(null))
+        {
+            sort.NewFolderCommand.Execute(null);
         }
         else if (e.Key == Key.Escape)
         {

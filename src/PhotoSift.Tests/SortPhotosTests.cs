@@ -232,8 +232,9 @@ public sealed class SortViewModelTests : IDisposable
         Assert.Equal(["IMG_1.jpg", "IMG_2.jpg", "VID_1.mp4"], vm.Photos.Select(p => p.FileName));
 
         vm.SelectedFolder = Folder(vm, "Photos/Trips");
-        vm.NewFolderName = "Rome";
-        vm.CreateFolderCommand.Execute(null);
+        vm.NewFolderCommand.Execute(null);
+        vm.EditingFolder!.EditName = "Rome";
+        Assert.True(await vm.CommitEditAsync());
         var rome = Folder(vm, "Photos/Trips/Rome");
         Assert.True(Directory.Exists(rome.Path));
         Assert.Same(rome, vm.MoveTarget);
@@ -264,14 +265,18 @@ public sealed class SortViewModelTests : IDisposable
     public async Task Invalid_or_existing_folder_names_are_explained()
     {
         var vm = await OpenAsync();
+        vm.SelectedFolder = vm.Folders[0];
+        vm.NewFolderCommand.Execute(null);
+        var row = vm.EditingFolder!;
 
-        vm.NewFolderName = "a?b";
-        vm.CreateFolderCommand.Execute(null);
-        Assert.Contains("cannot contain", vm.StatusText);
+        row.EditName = "a?b";
+        Assert.False(await vm.CommitEditAsync());
+        Assert.Contains("cannot contain", row.EditProblem);
 
-        vm.NewFolderName = "Trips";
-        vm.CreateFolderCommand.Execute(null);
-        Assert.Contains("already exists", vm.StatusText);
+        row.EditName = "Trips";
+        Assert.False(await vm.CommitEditAsync());
+        Assert.Contains("already exists", row.EditProblem);
+        Assert.True(row.IsEditing); // still editable
     }
 
     [Fact]
@@ -343,11 +348,13 @@ public sealed class SortViewModelTests : IDisposable
     {
         var vm = await OpenAsync();
         vm.SelectedFolder = vm.Folders[0];
-        vm.NewFolderName = "Other";
         Assert.False(vm.RenameFolderCommand.CanExecute(null));
 
         vm.SelectedFolder = Folder(vm, "Photos/Trips");
-        await vm.RenameFolderCommand.ExecuteAsync(null);
+        vm.RenameFolderCommand.Execute(null);
+        Assert.Equal("Trips", vm.EditingFolder!.EditName);
+        vm.EditingFolder.EditName = "Other";
+        Assert.True(await vm.CommitEditAsync());
 
         Assert.True(Directory.Exists(_temp.PathOf("Photos/Other")));
         Assert.Equal("Photos/Other", vm.SelectedFolder?.DisplayPath);
