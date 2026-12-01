@@ -46,8 +46,10 @@ public partial class App : Application
             var folderPicker = new FolderPicker(window);
             var (import, importWarning) = OpenImport(cache, folderPicker);
             var (upload, uploadWarning) = OpenUpload(cache, driveViewModel, folderPicker);
-            var sort = new SortViewModel(new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(), import?.Journal,
-                uri => window.Launcher.LaunchUriAsync(uri));
+            var systemThumbnails = SystemThumbnailsFactory.Create();
+            var sort = new SortViewModel(
+                new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(system: systemThumbnails), import?.Journal,
+                uri => window.Launcher.LaunchUriAsync(uri), new FileLauncher(window));
             _ = sort.InitializeAsync();
             _ = upload?.InitializeAsync();
 
@@ -55,7 +57,7 @@ public partial class App : Application
                 new DuplicateScanner(sources),
                 new SafeDeleter(sources),
                 folderPicker,
-                new ThumbnailLoader(sources),
+                new ThumbnailLoader(sources, system: systemThumbnails),
                 cacheWarning ?? importWarning ?? uploadWarning,
                 driveViewModel,
                 import,

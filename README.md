@@ -22,7 +22,7 @@ The same photo often ends up in several places: an old laptop, a phone backup, a
 
 ### 🗂️ Sort into folders
 
-Browse your photos as thumbnails and drag them into folders, or select them and press **Ctrl+1 … 9** to send them to your favorite folders. It works like File Explorer: click, Ctrl+click and Shift+click to select, arrow keys to move, Delete to send photos to the trash, and **Undo** if you moved something by mistake. An info bar shows when and where each photo was taken, with which camera, and opens the place on a map. Create, rename and move folders right in the folder tree.
+Browse your photos as thumbnails and drag them into folders, or select them and press **Ctrl+1 … 9** to send them to your favorite folders. It works like File Explorer: click, Ctrl+click and Shift+click to select, arrow keys to move, Delete to send photos to the trash, and **Undo** if you moved something by mistake. Videos show a preview frame, and double-clicking a photo or video opens it in your usual app. An info bar shows when and where each photo was taken, with which camera, and opens the place on a map. Create, rename and move folders right in the folder tree.
 
 ### ☁️ Back up to Google Drive
 

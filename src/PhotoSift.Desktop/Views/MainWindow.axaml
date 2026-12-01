@@ -373,7 +373,7 @@
                 <TextBlock Classes="heading" Text="Photo folder" />
                 <TextBlock Text="{Binding LibraryFolder, TargetNullValue='No folder chosen'}" TextWrapping="Wrap" />
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="Click a photo to select it; Ctrl+click or its checkbox adds more, Shift+click a range. Drag selected photos onto a folder to move them, or press Delete to move them to the trash." />
+                           Text="Click a photo to select it; Ctrl+click or its checkbox adds more, Shift+click a range. Double-click to open a photo or play a video. Drag selected photos onto a folder to move them, or press Delete to move them to the trash." />
               </StackPanel>
             </DockPanel>
           </Border>
@@ -537,7 +537,7 @@
                     <SelectableTextBlock Text="{Binding InfoText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                   </DockPanel>
                 </Border>
-                <!-- Focusable, so the arrow keys, Space, Ctrl+A, Esc and Delete work on the photos -->
+                <!-- Focusable, so the arrow keys, Space, Enter, Ctrl+A, Esc and Delete work on the photos -->
                 <Border x:Name="SortPhotoArea" Focusable="True" Background="Transparent" FocusAdorner="{x:Null}">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                   <ItemsRepeater x:Name="SortPhotoGrid" ItemsSource="{Binding Photos}">
@@ -557,6 +557,12 @@
                                 <TextBlock Text="{Binding ThumbnailStatus}" IsVisible="{Binding !HasThumbnail}" TextWrapping="Wrap"
                                            TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center"
                                            Margin="6" Classes="muted" />
+                                <!-- A video: a play symbol in the corner; double-click plays it -->
+                                <Border IsVisible="{Binding IsVideo}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="4"
+                                        Width="26" Height="26" CornerRadius="13" Background="#B0000000" IsHitTestVisible="False">
+                                  <Path Data="M0,0 L9,5.5 L0,11 Z" Fill="White" Margin="2,0,0,0"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
                               </Panel>
                             </DockPanel>
                             <!-- Clicking here adds or removes the photo, keeping the others (like Ctrl+click) -->

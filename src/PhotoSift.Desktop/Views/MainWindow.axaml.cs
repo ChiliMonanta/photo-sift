@@ -420,6 +420,13 @@ public partial class MainWindow : Window
             _pressedOnCheck = (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Control>().Any(c => Equals(c.Tag, "check")) == true;
             SortPhotoArea.Focus();
             e.Handled = true;
+
+            // A double-click opens it in the system's app (the first click already selected it).
+            if (e.ClickCount == 2 && !_pressedOnCheck && Sort is { } sort)
+            {
+                _pressed = null;
+                _ = sort.OpenPhotoAsync(photo);
+            }
         }
     }
 
@@ -444,7 +451,7 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    /// <summary>Arrow keys, Home and End move the focus; Space toggles; Ctrl+A, Esc and Delete as in file managers.</summary>
+    /// <summary>Arrow keys, Home and End move the focus; Space toggles; Enter opens; Ctrl+A, Esc and Delete as in file managers.</summary>
     private void OnPhotoKeyDown(object? sender, KeyEventArgs e)
     {
         if (Sort is not { IsBusy: false } sort)
@@ -479,6 +486,10 @@ public partial class MainWindow : Window
         else if (e.Key == Key.Space)
         {
             sort.ToggleFocusedPhoto();
+        }
+        else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
+        {
+            _ = sort.OpenPhotoAsync(sort.FocusedPhoto);
         }
         else if (e.Key == Key.A && ctrl)
         {
