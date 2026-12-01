@@ -243,6 +243,34 @@ public sealed class SortSelectionTests : IDisposable
     }
 
     [Fact]
+    public async Task Esc_does_not_save_when_hiding_the_name_box_moves_the_focus()
+    {
+        await OpenAsync();
+        var inbox = _vm.SelectedFolder!;
+
+        // The window saves when the name box loses the focus, which happens as soon as it is hidden.
+        void SaveWhenHidden(SortFolderViewModel row) => row.PropertyChanged += async (_, e) =>
+        {
+            if (e.PropertyName == nameof(SortFolderViewModel.IsEditing) && !row.IsEditing)
+            {
+                await _vm.CommitOrCancelEditAsync();
+            }
+        };
+
+        _vm.NewFolderCommand.Execute(null);
+        SaveWhenHidden(_vm.EditingFolder!);
+        _vm.CancelEdit();
+        Assert.Empty(Directory.GetDirectories(_temp.PathOf("Photos/Inbox")));
+
+        _vm.RenameFolderCommand.Execute(null);
+        SaveWhenHidden(inbox);
+        inbox.EditName = "Typed";
+        _vm.CancelEdit();
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox")));
+        Assert.False(Directory.Exists(_temp.PathOf("Photos/Typed")));
+    }
+
+    [Fact]
     public async Task The_suggested_name_is_free()
     {
         Directory.CreateDirectory(_temp.PathOf("Photos/Inbox/New folder"));
