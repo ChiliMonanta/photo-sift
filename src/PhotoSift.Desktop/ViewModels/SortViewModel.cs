@@ -257,16 +257,18 @@ public sealed partial class SortViewModel : ObservableObject
 
     private void EndEdit(SortFolderViewModel folder)
     {
+        // First end the edit, then hide the name box: hiding it moves the keyboard focus away,
+        // and losing the focus must not save a name that was just cancelled (Esc).
+        if (ReferenceEquals(EditingFolder, folder))
+        {
+            EditingFolder = null;
+        }
+
         folder.IsEditing = false;
         folder.EditProblem = null;
         if (folder.IsNew)
         {
             folder.Parent?.Children.Remove(folder);
-        }
-
-        if (ReferenceEquals(EditingFolder, folder))
-        {
-            EditingFolder = null;
         }
     }
 

@@ -158,7 +158,7 @@ public partial class MainWindow : Window
     /// <summary>Clicking elsewhere saves the name, as in File Explorer.</summary>
     private async void OnFolderNameLostFocus(object? sender, RoutedEventArgs e)
     {
-        if (Sort is { EditingFolder: { } folder } sort && IsFolderNameBox(e.Source) &&
+        if (Sort is { EditingFolder: { IsEditing: true } folder } sort && IsFolderNameBox(e.Source) &&
             (e.Source as Control)?.DataContext == folder)
         {
             await sort.CommitOrCancelEditAsync();
