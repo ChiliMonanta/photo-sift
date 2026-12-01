@@ -7,10 +7,19 @@ namespace PhotoSift.Desktop.Services;
 
 public sealed record ThumbnailResult(Bitmap? Bitmap, string? Problem);
 
+/// <summary>The operating system's own previews, as its file manager shows them (e.g. a frame from a video).</summary>
+public interface ISystemThumbnails
+{
+    /// <summary>A preview at most <paramref name="size"/> pixels wide and high, or null when the system has none for this file.</summary>
+    Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default);
+}
+
 /// <summary>
 /// Loads one small thumbnail per duplicate group, as cheaply as possible:
 /// <list type="number">
 /// <item>decoded from a local copy, when there is one in a format the built-in decoder reads;</item>
+/// <item>otherwise the operating system's own preview of a local copy, as its file manager shows it
+/// (a frame from a video; HEIC where the system reads it);</item>
 /// <item>otherwise downloaded from a source that provides previews (Google Drive), which also
 /// covers HEIC/HEIF and RAW. At most <c>maxRemoteConcurrency</c> downloads run at once, and
 /// downloaded thumbnails are kept in memory by content hash, so scanning again does not download them again.</item>
@@ -22,7 +31,8 @@ public sealed class ThumbnailLoader(
     int maxConcurrency = 3,
     int width = 192,
     int maxRemoteConcurrency = 2,
-    int maxCachedRemote = 500)
+    int maxCachedRemote = 500,
+    ISystemThumbnails? system = null)
 {
     private static readonly HashSet<string> DecodableExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -51,11 +61,6 @@ public sealed class ThumbnailLoader(
     private async Task<ThumbnailResult> LoadLocalAsync(IReadOnlyList<string> paths)
     {
         var decodable = paths.Where(p => DecodableExtensions.Contains(Path.GetExtension(p))).ToList();
-        if (decodable.Count == 0)
-        {
-            return new ThumbnailResult(null, "Preview is not available for this format.");
-        }
-
         string? lastProblem = null;
         foreach (var path in decodable)
         {
@@ -80,7 +85,26 @@ public sealed class ThumbnailLoader(
             }
         }
 
-        return new ThumbnailResult(null, lastProblem);
+        // Formats PhotoSift cannot decode itself, such as videos: ask the operating system.
+        if (system is not null)
+        {
+            foreach (var path in paths.Except(decodable))
+            {
+                try
+                {
+                    if (await system.GetAsync(path, width).ConfigureAwait(false) is { } bitmap)
+                    {
+                        return new ThumbnailResult(bitmap, null);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lastProblem = $"Preview could not be generated: {ex.Message}";
+                }
+            }
+        }
+
+        return new ThumbnailResult(null, lastProblem ?? (decodable.Count == 0 ? "Preview is not available for this format." : null));
     }
 
     /// <summary>Returns null when no copy comes from a source that provides previews.</summary>

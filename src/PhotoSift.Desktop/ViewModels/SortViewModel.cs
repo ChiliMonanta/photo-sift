@@ -21,6 +21,7 @@ public sealed partial class SortViewModel : ObservableObject
     private readonly IFolderPicker _folderPicker;
     private readonly ThumbnailLoader _thumbnails;
     private readonly ISettingsStore? _settings;
+    private readonly IFileLauncher? _launcher;
     private MoveReport? _lastMove;
     private FolderContents? _contentsToDelete;
     private int _photoLoad;
@@ -33,14 +34,16 @@ public sealed partial class SortViewModel : ObservableObject
 
 
     /// <param name="openLink">Opens a web link in the browser (the Map link in the info bar).</param>
+    /// <param name="launcher">Opens a photo or video in the app the operating system uses for it (double-click, Enter).</param>
     public SortViewModel(PhotoSorter sorter, IFolderPicker folderPicker, ThumbnailLoader thumbnails, ISettingsStore? settings = null,
-        Func<Uri, Task<bool>>? openLink = null)
+        Func<Uri, Task<bool>>? openLink = null, IFileLauncher? launcher = null)
     {
         _sorter = sorter;
         _folderPicker = folderPicker;
         _thumbnails = thumbnails;
         _settings = settings;
         _openLink = openLink;
+        _launcher = launcher;
         LibraryFolder = settings?.GetSetting(LibrarySetting);
         ShowInfo = settings?.GetSetting(InfoSetting) != "off";
         LoadFavorites();
@@ -517,6 +520,42 @@ public sealed partial class SortViewModel : ObservableObject
 
         FocusedPhoto = photo;
         return index;
+    }
+
+    /// <summary>
+    /// Double-click or Enter: opens the photo or video in the app the system uses for it, such as
+    /// the video player. Problems are shown in the status line.
+    /// </summary>
+    public async Task OpenPhotoAsync(SortPhotoViewModel? photo)
+    {
+        if (photo is null || _launcher is null)
+        {
+            return;
+        }
+
+        if (!File.Exists(photo.Path))
+        {
+            StatusText = $"\"{photo.FileName}\" is no longer there. Click Refresh to read the folder again.";
+            return;
+        }
+
+        bool opened;
+        string? problem = null;
+        try
+        {
+            opened = await _launcher.OpenAsync(photo.Path);
+        }
+        catch (Exception ex)
+        {
+            opened = false;
+            problem = ex.Message;
+        }
+
+        if (!opened)
+        {
+            StatusText = $"\"{photo.FileName}\" could not be opened" +
+                         (problem is null ? ". Is there an app set for this file type?" : $": {problem}");
+        }
     }
 
     /// <summary>Space: adds or removes the focused photo.</summary>
@@ -1149,6 +1188,9 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     public string FileName { get; } = System.IO.Path.GetFileName(path);
 
+    /// <summary>A video, shown with a play symbol; double-click plays it in the system's player.</summary>
+    public bool IsVideo { get; } = MediaFormats.IsVideo(path);
+
     /// <summary>Size and date when the folder was read; a file that changed since is not moved to the trash.</summary>
     public long Size { get; init; }
 
@@ -1200,10 +1242,9 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     private async Task LoadThumbnailAsync()
     {
-        var result = MediaFormats.IsVideo(Path)
-            ? new ThumbnailResult(null, "Video")
-            : await thumbnails.LoadFileAsync(Path);
-        ThumbnailStatus = result.Bitmap is null ? result.Problem ?? "No preview" : string.Empty;
+        // Videos get a frame from the operating system's preview, as in its file manager, when it has one.
+        var result = await thumbnails.LoadFileAsync(Path);
+        ThumbnailStatus = result.Bitmap is not null ? string.Empty : IsVideo ? "Video" : result.Problem ?? "No preview";
         HasThumbnail = result.Bitmap is not null;
         Thumbnail = result.Bitmap;
     }
