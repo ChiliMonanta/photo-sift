@@ -409,6 +409,59 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal("Photos/Travel", _vm.SelectedFolder?.DisplayPath);
     }
 
+    // ---- Dragging folders ---------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_dropped_folder_moves_into_the_target_and_stays_selected()
+    {
+        Directory.CreateDirectory(_temp.PathOf("Photos/Trips/2024"));
+        await OpenAsync();
+        _vm.ExpandAllCommand.Execute(null);
+        var focusRequests = 0;
+        _vm.FocusTreeRequested += () => focusRequests++;
+        var inbox = FolderNamed("Photos/Inbox");
+        var year = FolderNamed("Photos/Trips/2024");
+
+        Assert.True(_vm.CanDropFolderOn(inbox, year));
+        _vm.ShowFolderDropTarget(inbox, year);
+        Assert.True(year.IsDropTarget);
+
+        await _vm.DropFolderAsync(inbox, year);
+
+        Assert.True(File.Exists(_temp.PathOf("Photos/Trips/2024/Inbox/IMG_0.jpg")));
+        Assert.False(Directory.Exists(_temp.PathOf("Photos/Inbox")));
+        Assert.Equal("Photos/Trips/2024/Inbox", _vm.SelectedFolder?.DisplayPath);
+        Assert.Equal(8, FolderNamed("Photos/Trips/2024/Inbox").PhotoCount);
+        Assert.True(FolderNamed("Photos/Trips").IsExpanded);
+        Assert.True(FolderNamed("Photos/Trips/2024").IsExpanded);
+        Assert.False(FolderNamed("Photos/Trips/2024").IsDropTarget);
+        Assert.Equal("Moved \"Inbox\" into \"Photos/Trips/2024\".", _vm.StatusText);
+        Assert.Equal(1, focusRequests);
+
+        // And back out, onto the photo folder.
+        await _vm.DropFolderAsync(FolderNamed("Photos/Trips/2024/Inbox"), _vm.Folders[0]);
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox")));
+    }
+
+    [Fact]
+    public async Task Folders_cannot_be_dropped_into_themselves_and_the_photo_folder_cannot_be_dragged()
+    {
+        Directory.CreateDirectory(_temp.PathOf("Photos/Inbox/Sub"));
+        await OpenAsync();
+        var root = _vm.Folders[0];
+        var inbox = FolderNamed("Photos/Inbox");
+        var sub = FolderNamed("Photos/Inbox/Sub");
+
+        Assert.False(_vm.CanDropFolderOn(inbox, inbox));
+        Assert.False(_vm.CanDropFolderOn(inbox, sub));
+        Assert.False(_vm.CanDropFolderOn(inbox, root)); // already there
+        Assert.False(_vm.CanDropFolderOn(root, inbox));
+
+        await _vm.DropFolderAsync(inbox, sub);
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox/Sub")));
+        Assert.StartsWith("\"Inbox\" was not moved: A folder cannot be moved into itself", _vm.StatusText);
+    }
+
     private sealed class Picker : IFolderPicker
     {
         public IReadOnlyList<string> Next { get; set; } = [];
