@@ -16,6 +16,13 @@ public partial class MainWindow : Window
     /// <summary>A local folder dragged from the Upload tab's tree onto a Google Drive folder.</summary>
     private static readonly DataFormat<DraggedFolder> FolderFormat = DataFormat.CreateInProcessFormat<DraggedFolder>("PhotoSift.Folder");
 
+    /// <summary>A folder dragged within the Sort photos tree.</summary>
+    private static readonly DataFormat<DraggedSortFolder> SortFolderFormat =
+        DataFormat.CreateInProcessFormat<DraggedSortFolder>("PhotoSift.SortFolder");
+
+    /// <summary>How long a dragged item must stay over a closed folder before it opens.</summary>
+    private static readonly TimeSpan HoverToOpen = TimeSpan.FromMilliseconds(700);
+
     /// <summary>How far the pointer must move before a press becomes a drag.</summary>
     private const double DragThreshold = 6;
 
@@ -27,6 +34,11 @@ public partial class MainWindow : Window
     private Point _pressedAt;
     private SortPhotoViewModel? _pressedPhoto;
     private bool _pressedOnCheck;
+    private PointerPressedEventArgs? _folderPressed;
+    private Point _folderPressedAt;
+    private SortFolderViewModel? _pressedSortFolder;
+    private SortFolderViewModel? _hoverFolder;
+    private DateTime _hoverSince;
     private LocalUploadFolderViewModel? _pressedFolder;
 
     public MainWindow()
@@ -48,6 +60,8 @@ public partial class MainWindow : Window
         SortFolderTree.AddHandler(KeyDownEvent, OnFolderTreeKeyDown);
         SortFolderTree.AddHandler(LostFocusEvent, OnFolderNameLostFocus);
         SortFolderTree.AddHandler(PointerPressedEvent, OnFolderTreePointerPressed, RoutingStrategies.Tunnel);
+        SortFolderTree.AddHandler(PointerMovedEvent, OnFolderTreePointerMoved, RoutingStrategies.Tunnel);
+        SortFolderTree.AddHandler(PointerReleasedEvent, (_, _) => _folderPressed = null, RoutingStrategies.Tunnel);
         DeleteFolderQuestion.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.Escape && Sort is { IsConfirmingDelete: true } sort)
@@ -201,13 +215,67 @@ public partial class MainWindow : Window
     private static bool IsNewFolderGesture(KeyEventArgs e) =>
         e.Key == Key.N && e.KeyModifiers.HasFlag(KeyModifiers.Shift) && IsCtrl(e.KeyModifiers);
 
-    /// <summary>A right-click selects the folder under the pointer, so the menu acts on it.</summary>
+    /// <summary>A right-click selects the folder under the pointer, so the menu acts on it; a left press may start a drag.</summary>
     private void OnFolderTreePointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.GetCurrentPoint(SortFolderTree).Properties.IsRightButtonPressed && Sort is { } sort &&
-            ItemAt<SortFolderViewModel>(e.Source) is { IsNew: false } folder)
+        _folderPressed = null;
+        var point = e.GetCurrentPoint(SortFolderTree).Properties;
+        if (Sort is not { } sort || IsFolderNameBox(e.Source) || ItemAt<SortFolderViewModel>(e.Source) is not { IsNew: false } folder)
+        {
+            return;
+        }
+
+        if (point.IsRightButtonPressed)
         {
             sort.SelectedFolder = folder;
+        }
+        else if (point.IsLeftButtonPressed && folder.Parent is not null)
+        {
+            _folderPressed = e;
+            _folderPressedAt = e.GetPosition(SortFolderTree);
+            _pressedSortFolder = folder;
+        }
+    }
+
+    /// <summary>Dragging a folder moves it into the folder it is dropped on.</summary>
+    private async void OnFolderTreePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_folderPressed is not { } pressed || _pressedSortFolder is not { } folder || Sort is not { } sort)
+        {
+            return;
+        }
+
+        var delta = e.GetPosition(SortFolderTree) - _folderPressedAt;
+        if (Math.Abs(delta.X) < DragThreshold && Math.Abs(delta.Y) < DragThreshold)
+        {
+            return;
+        }
+
+        _folderPressed = null;
+        var data = new DataTransfer();
+        data.Add(DataTransferItem.Create(SortFolderFormat, new DraggedSortFolder(folder)));
+        try
+        {
+            await DragDrop.DoDragDropAsync(pressed, data, DragDropEffects.Move);
+        }
+        finally
+        {
+            sort.ShowFolderDropTarget(null, null);
+            _hoverFolder = null;
+        }
+    }
+
+    /// <summary>Opens a closed folder when a dragged item stays over it for a moment, as in File Explorer.</summary>
+    private void OpenOnHover(SortFolderViewModel? target)
+    {
+        if (!ReferenceEquals(target, _hoverFolder))
+        {
+            _hoverFolder = target;
+            _hoverSince = DateTime.UtcNow;
+        }
+        else if (target is { IsExpanded: false, Children.Count: > 0 } && DateTime.UtcNow - _hoverSince >= HoverToOpen)
+        {
+            target.IsExpanded = true;
         }
     }
 
@@ -352,18 +420,40 @@ public partial class MainWindow : Window
     private void OnFolderDragOver(object? sender, DragEventArgs e)
     {
         var target = FolderAt(e);
-        var canDrop = e.DataTransfer.Contains(PhotosFormat) && Sort?.CanDropOn(target) == true;
+        OpenOnHover(target);
+        bool canDrop;
+        if (e.DataTransfer.TryGetValue(SortFolderFormat) is { } dragged)
+        {
+            canDrop = Sort?.CanDropFolderOn(dragged.Folder, target) == true;
+            Sort?.ShowFolderDropTarget(dragged.Folder, target);
+        }
+        else
+        {
+            canDrop = e.DataTransfer.Contains(PhotosFormat) && Sort?.CanDropOn(target) == true;
+            Sort?.ShowDropTarget(canDrop ? target : null);
+        }
+
         e.DragEffects = canDrop ? DragDropEffects.Move : DragDropEffects.None;
-        Sort?.ShowDropTarget(canDrop ? target : null);
         e.Handled = true;
     }
 
-    private void OnFolderDragLeave(object? sender, DragEventArgs e) => Sort?.ShowDropTarget(null);
+    private void OnFolderDragLeave(object? sender, DragEventArgs e)
+    {
+        _hoverFolder = null;
+        Sort?.ShowDropTarget(null);
+        Sort?.ShowFolderDropTarget(null, null);
+    }
 
     private async void OnFolderDrop(object? sender, DragEventArgs e)
     {
         e.Handled = true;
-        if (Sort is { } sort && FolderAt(e) is { } target && e.DataTransfer.TryGetValue(PhotosFormat) is { } dragged)
+        _hoverFolder = null;
+        if (Sort is { } folderSort && FolderAt(e) is { } folderTarget && e.DataTransfer.TryGetValue(SortFolderFormat) is { } draggedFolder)
+        {
+            e.DragEffects = DragDropEffects.Move;
+            await folderSort.DropFolderAsync(draggedFolder.Folder, folderTarget);
+        }
+        else if (Sort is { } sort && FolderAt(e) is { } target && e.DataTransfer.TryGetValue(PhotosFormat) is { } dragged)
         {
             e.DragEffects = DragDropEffects.Move;
             await sort.DropAsync(target, dragged.Photos);
@@ -448,6 +538,8 @@ public partial class MainWindow : Window
     /// <summary>The item of the tree item under the pointer.</summary>
     private static T? ItemAt<T>(object? source) where T : class =>
         (source as Visual)?.GetSelfAndVisualAncestors().OfType<TreeViewItem>().FirstOrDefault()?.DataContext as T;
+
+    private sealed record DraggedSortFolder(SortFolderViewModel Folder);
 
     private sealed record DraggedFolder(LocalUploadFolderViewModel Folder);
 

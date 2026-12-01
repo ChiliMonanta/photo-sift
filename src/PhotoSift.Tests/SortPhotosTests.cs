@@ -166,6 +166,41 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.Equal("hash-a", cache.TryGet(_temp.PathOf("Rome/a.jpg"), info.Length, info.LastWriteTimeUtc));
     }
 
+    [Fact]
+    public void A_folder_moves_with_everything_in_it_and_its_cached_hashes_follow()
+    {
+        var cache = new MemoryHashCache();
+        var a = _temp.WriteImage("Photos/Rome/2024/a.jpg", seed: 1);
+        _temp.WriteBytes("Photos/Rome/notes.txt", [1]);
+        Directory.CreateDirectory(_temp.PathOf("Photos/Trips"));
+        var info = new FileInfo(a);
+        cache.Set(a, info.Length, info.LastWriteTimeUtc, "hash-a");
+
+        var moved = new PhotoSorter(cache).MoveFolder(_temp.PathOf("Photos/Rome"), _temp.PathOf("Photos/Trips"));
+
+        Assert.Equal(_temp.PathOf("Photos/Trips/Rome"), moved);
+        Assert.False(Directory.Exists(_temp.PathOf("Photos/Rome")));
+        Assert.True(File.Exists(_temp.PathOf("Photos/Trips/Rome/2024/a.jpg")));
+        Assert.True(File.Exists(_temp.PathOf("Photos/Trips/Rome/notes.txt")));
+        Assert.Equal("hash-a", cache.TryGet(_temp.PathOf("Photos/Trips/Rome/2024/a.jpg"), info.Length, info.LastWriteTimeUtc));
+    }
+
+    [Fact]
+    public void A_folder_is_not_moved_into_itself_where_it_is_or_onto_a_taken_name()
+    {
+        Directory.CreateDirectory(_temp.PathOf("Photos/Rome/2024"));
+        Directory.CreateDirectory(_temp.PathOf("Photos/Trips/Rome"));
+        string Why(string folder, string parent) => PhotoSorter.WhyFolderCannotMove(_temp.PathOf(folder), _temp.PathOf(parent))!;
+
+        Assert.Contains("into itself", Why("Photos/Rome", "Photos/Rome"));
+        Assert.Contains("into itself", Why("Photos/Rome", "Photos/Rome/2024"));
+        Assert.Equal("The folder is already there.", Why("Photos/Rome", "Photos"));
+        Assert.Contains("already exists there", Why("Photos/Rome", "Photos/Trips"));
+        Assert.Null(PhotoSorter.WhyFolderCannotMove(_temp.PathOf("Photos/Rome/2024"), _temp.PathOf("Photos")));
+        Assert.Throws<IOException>(() => _sorter.MoveFolder(_temp.PathOf("Photos/Rome"), _temp.PathOf("Photos/Trips")));
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/Rome/2024")));
+    }
+
     private sealed class MemoryHashCache : IHashCache
     {
         private readonly Dictionary<string, (long, DateTime, string)> _entries = [];

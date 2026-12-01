@@ -663,6 +663,65 @@ public sealed partial class SortViewModel : ObservableObject
         }
     }
 
+    // ---- Dragging folders in the tree ------------------------------------------------------
+
+    /// <summary>Whether <paramref name="folder"/> can be dropped on <paramref name="target"/> (moved into it).</summary>
+    public bool CanDropFolderOn(SortFolderViewModel? folder, SortFolderViewModel? target) =>
+        !IsBusy && EditingFolder is null && folder is { Parent: not null, IsNew: false } && target is { IsNew: false } &&
+        PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) is null;
+
+    /// <summary>Marks the folder a dragged folder would be moved into (null when it is over no allowed folder).</summary>
+    public void ShowFolderDropTarget(SortFolderViewModel? folder, SortFolderViewModel? target)
+    {
+        var allowed = CanDropFolderOn(folder, target);
+        foreach (var f in AllFolders)
+        {
+            f.IsDropTarget = allowed && ReferenceEquals(f, target);
+        }
+    }
+
+    /// <summary>
+    /// Moves a dropped folder, with everything in it, into <paramref name="target"/>, as in File
+    /// Explorer (no question: nothing is overwritten, and it can be dragged back). The moved folder
+    /// stays selected and open folders stay open.
+    /// </summary>
+    public async Task DropFolderAsync(SortFolderViewModel folder, SortFolderViewModel target)
+    {
+        ShowFolderDropTarget(null, null);
+        if (IsBusy || EditingFolder is not null || folder.Parent is null || folder.IsNew || target.IsNew)
+        {
+            return;
+        }
+
+        if (PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) is { } problem)
+        {
+            StatusText = $"\"{folder.Name}\" was not moved: {problem}";
+            return;
+        }
+
+        string moved;
+        IsBusy = true;
+        try
+        {
+            moved = await Task.Run(() => _sorter.MoveFolder(folder.Path, target.Path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusText = $"\"{folder.Name}\" was not moved: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
+        _lastMove = null; // its paths may be inside the moved folder
+        target.IsExpanded = true;
+        await LoadTreeAsync(moved, keepStatus: true, renamed: (folder.Path, moved));
+        StatusText = $"Moved \"{folder.Name}\" into \"{target.DisplayPath}\".";
+        FocusTreeRequested?.Invoke();
+    }
+
     /// <summary>Moves dropped photos into <paramref name="target"/>.</summary>
     public async Task DropAsync(SortFolderViewModel target, IReadOnlyList<SortPhotoViewModel> photos)
     {

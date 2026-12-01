@@ -134,6 +134,86 @@ public sealed class PhotoSorter(IHashCache? hashCache = null, ITrashService? tra
         return destination;
     }
 
+    /// <summary>
+    /// Why <paramref name="folder"/> cannot be moved into <paramref name="newParent"/>, or null when it can:
+    /// not into itself or one of its subfolders, not where it already is, not to another drive, and
+    /// not when the name is taken there (nothing is ever overwritten or merged).
+    /// </summary>
+    public static string? WhyFolderCannotMove(string folder, string newParent)
+    {
+        folder = PathUtil.Normalize(folder);
+        newParent = PathUtil.Normalize(newParent);
+        var name = Path.GetFileName(folder);
+        if (PathUtil.Comparer.Equals(folder, newParent) || PathUtil.IsInFolder(newParent, folder))
+        {
+            return "A folder cannot be moved into itself or into one of its own folders.";
+        }
+
+        if (Path.GetDirectoryName(folder) is not { } parent || PathUtil.Comparer.Equals(parent, newParent))
+        {
+            return "The folder is already there.";
+        }
+
+        if (!string.Equals(Path.GetPathRoot(folder), Path.GetPathRoot(newParent), StringComparison.OrdinalIgnoreCase))
+        {
+            return "Folders are only moved within the same drive.";
+        }
+
+        var destination = Path.Combine(newParent, name);
+        return Directory.Exists(destination) || File.Exists(destination)
+            ? $"\"{name}\" already exists there. Rename one of them first."
+            : null;
+    }
+
+    /// <summary>
+    /// Moves a folder, with everything in it, into <paramref name="newParent"/> (a rename on the same
+    /// drive, so nothing is copied). Throws <see cref="IOException"/> with the reason when it cannot.
+    /// Cached hashes follow the files.
+    /// </summary>
+    public string MoveFolder(string folder, string newParent)
+    {
+        if (WhyFolderCannotMove(folder, newParent) is { } problem)
+        {
+            throw new IOException(problem);
+        }
+
+        folder = PathUtil.Normalize(folder);
+        var destination = Path.Combine(PathUtil.Normalize(newParent), Path.GetFileName(folder));
+        var cached = new List<(string Relative, long Size, DateTime Modified, string Hash)>();
+        if (hashCache is not null)
+        {
+            try
+            {
+                foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true }))
+                {
+                    if (hashCache.TryGet(file.FullName, file.Length, file.LastWriteTimeUtc) is { } hash)
+                    {
+                        cached.Add((Path.GetRelativePath(folder, file.FullName), file.Length, file.LastWriteTimeUtc, hash));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The cache is only an optimization.
+            }
+        }
+
+        Directory.Move(folder, destination);
+        foreach (var (relative, size, modified, hash) in cached)
+        {
+            try
+            {
+                hashCache!.Set(Path.Combine(destination, relative), size, modified, hash);
+            }
+            catch (Exception)
+            {
+                // The cache is only an optimization.
+            }
+        }
+
+        return destination;
+    }
+
     /// <summary>Counts what a folder contains, so the user knows what a delete moves to the trash.</summary>
     public static FolderContents CountContents(string folder)
     {
