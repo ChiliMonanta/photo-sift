@@ -12,6 +12,11 @@ public sealed record MoveProblem(string Path, string Reason);
 
 public sealed record MoveReport(IReadOnlyList<MovedFile> Moved, IReadOnlyList<MoveProblem> Problems);
 
+/// <summary>A file as it was when it was shown to the user.</summary>
+public sealed record ShownFile(string Path, long Size, DateTime LastWriteUtc);
+
+public sealed record TrashReport(IReadOnlyList<string> Trashed, IReadOnlyList<MoveProblem> Problems);
+
 /// <summary>What a folder contains, including its subfolders.</summary>
 /// <param name="Photos">Photos and videos.</param>
 /// <param name="OtherFiles">All other files, including hidden ones.</param>
@@ -172,6 +177,58 @@ public sealed class PhotoSorter(IHashCache? hashCache = null, ITrashService? tra
             throw new IOException("The folder is still there; it could not be moved to the trash.");
         }
     }
+
+    /// <summary>
+    /// Moves files to the OS trash, where they can be restored. A file that changed since it was
+    /// shown (size or date), or is gone, is kept and reported; so is one the trash did not take.
+    /// </summary>
+    public async Task<TrashReport> MoveFilesToTrashAsync(IEnumerable<ShownFile> files, CancellationToken cancellationToken = default)
+    {
+        if (trash is null)
+        {
+            throw new InvalidOperationException("Moving to the trash is not available.");
+        }
+
+        var trashed = new List<string>();
+        var problems = new List<MoveProblem>();
+        foreach (var file in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var info = new FileInfo(file.Path);
+            if (!info.Exists)
+            {
+                problems.Add(new MoveProblem(file.Path, "The file is no longer there."));
+                continue;
+            }
+
+            if (info.Length != file.Size || info.LastWriteTimeUtc != file.LastWriteUtc)
+            {
+                problems.Add(new MoveProblem(file.Path, "The file changed since it was shown, so it is kept. Click Refresh and try again."));
+                continue;
+            }
+
+            try
+            {
+                await trash.MoveToTrashAsync(file.Path, cancellationToken).ConfigureAwait(false);
+                if (File.Exists(file.Path))
+                {
+                    problems.Add(new MoveProblem(file.Path, "The file is still there; it could not be moved to the trash."));
+                    continue;
+                }
+
+                trashed.Add(file.Path);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                problems.Add(new MoveProblem(file.Path, ex.Message));
+            }
+        }
+
+        return new TrashReport(trashed, problems);
+    }
+
+    /// <summary>Whether files and folders can be moved to the trash.</summary>
+    public bool CanMoveToTrash => trash is not null;
 
     /// <summary>Moves files into <paramref name="targetFolder"/>. Files that cannot be moved are reported, the rest are moved.</summary>
     public MoveReport Move(IEnumerable<string> files, string targetFolder, CancellationToken cancellationToken = default)

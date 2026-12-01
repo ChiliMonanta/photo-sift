@@ -54,6 +54,8 @@ To free space on the phone, tick **Remove from the phone after copying** before 
 
 The **Sort photos** tab shows the folders in your photo folder and the photos in the selected folder. Create a folder, then drag photos onto it (or select photos, choose the folder under **Move selected to**, and click **Move**). Nothing is overwritten (a taken name gets a number), files are only moved within the same drive, and **Undo last move** puts the photos back. Folders can also be renamed, and deleted (after a question, to the trash).
 
+Select photos as in File Explorer: click, **Ctrl**+click to add, **Shift**+click for a range, or tick the checkbox in a photo's corner. The arrow keys move between photos (a frame shows which one), **Space** adds or removes it, **Ctrl+A** selects all, and **Delete** moves the selected photos to the trash after a question.
+
 ## Google Drive (in development)
 
 PhotoSift can scan folders in your own My Drive, read-only, together with local folders, and upload photos to Drive (Windows only for now). Click **Connect Google Drive…**, sign in in your browser, then **Browse Google Drive…** to add Drive folders to scan or as master folders. Hashes come from Drive's metadata, so no photos are downloaded. Drive copies are never moved to the trash in this version, but they count as kept copies when you delete local duplicates.

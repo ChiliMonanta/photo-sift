@@ -18,9 +18,14 @@ public partial class MainWindow : Window
     /// <summary>How far the pointer must move before a press becomes a drag.</summary>
     private const double DragThreshold = 6;
 
+    // The photo grid's tiles: width and spacing (see UniformGridLayout in MainWindow.axaml).
+    private const double TileWidth = 156;
+    private const double TileSpacing = 8;
+
     private PointerPressedEventArgs? _pressed;
     private Point _pressedAt;
     private SortPhotoViewModel? _pressedPhoto;
+    private bool _pressedOnCheck;
     private LocalUploadFolderViewModel? _pressedFolder;
 
     public MainWindow()
@@ -30,7 +35,8 @@ public partial class MainWindow : Window
         // Tunnel, so the photo tiles (toggle buttons) still see their clicks.
         SortPhotoGrid.AddHandler(PointerPressedEvent, OnPhotoPointerPressed, RoutingStrategies.Tunnel);
         SortPhotoGrid.AddHandler(PointerMovedEvent, OnPhotoPointerMoved, RoutingStrategies.Tunnel);
-        SortPhotoGrid.AddHandler(PointerReleasedEvent, (_, _) => _pressed = null, RoutingStrategies.Tunnel);
+        SortPhotoGrid.AddHandler(PointerReleasedEvent, OnPhotoPointerReleased, RoutingStrategies.Tunnel);
+        SortPhotoArea.AddHandler(KeyDownEvent, OnPhotoKeyDown);
 
         SortFolderTree.AddHandler(DragDrop.DragOverEvent, OnFolderDragOver);
         SortFolderTree.AddHandler(DragDrop.DragLeaveEvent, OnFolderDragLeave);
@@ -66,8 +72,92 @@ public partial class MainWindow : Window
             _pressed = e;
             _pressedAt = e.GetPosition(SortPhotoGrid);
             _pressedPhoto = photo;
+            _pressedOnCheck = (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Control>().Any(c => Equals(c.Tag, "check")) == true;
+            SortPhotoArea.Focus();
+            e.Handled = true;
         }
     }
+
+    /// <summary>A press and release without a drag is a click: select as in file managers.</summary>
+    private void OnPhotoPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_pressed is null || _pressedPhoto is not { } photo || Sort is not { } sort)
+        {
+            return;
+        }
+
+        _pressed = null;
+        if (_pressedOnCheck)
+        {
+            sort.TogglePhoto(photo);
+        }
+        else
+        {
+            sort.ClickPhoto(photo, IsCtrl(e.KeyModifiers), e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        }
+
+        e.Handled = true;
+    }
+
+    /// <summary>Arrow keys, Home and End move the focus; Space toggles; Ctrl+A, Esc and Delete as in file managers.</summary>
+    private void OnPhotoKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Sort is not { IsBusy: false } sort)
+        {
+            return;
+        }
+
+        var ctrl = IsCtrl(e.KeyModifiers);
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        var columns = Math.Max(1, (int)((SortPhotoGrid.Bounds.Width + TileSpacing) / (TileWidth + TileSpacing)));
+        int? delta = e.Key switch
+        {
+            Key.Left => -1,
+            Key.Right => 1,
+            Key.Up => -columns,
+            Key.Down => columns,
+            Key.PageUp => -columns * 3,
+            Key.PageDown => columns * 3,
+            Key.Home => int.MinValue / 2,
+            Key.End => int.MaxValue / 2,
+            _ => null,
+        };
+
+        if (delta is { } d)
+        {
+            var index = sort.MoveFocus(d, ctrl, shift);
+            if (index >= 0)
+            {
+                SortPhotoGrid.GetOrCreateElement(index).BringIntoView();
+            }
+        }
+        else if (e.Key == Key.Space)
+        {
+            sort.ToggleFocusedPhoto();
+        }
+        else if (e.Key == Key.A && ctrl)
+        {
+            sort.SelectAllCommand.Execute(null);
+        }
+        else if (e.Key == Key.Escape)
+        {
+            sort.SelectNoneCommand.Execute(null);
+        }
+        else if (e.Key == Key.Delete && sort.DeletePhotosCommand.CanExecute(null))
+        {
+            sort.DeletePhotosCommand.Execute(null);
+        }
+        else
+        {
+            return;
+        }
+
+        e.Handled = true;
+    }
+
+    /// <summary>Ctrl, or Cmd on macOS.</summary>
+    private static bool IsCtrl(KeyModifiers modifiers) =>
+        modifiers.HasFlag(KeyModifiers.Control) || (OperatingSystem.IsMacOS() && modifiers.HasFlag(KeyModifiers.Meta));
 
     private async void OnPhotoPointerMoved(object? sender, PointerEventArgs e)
     {
