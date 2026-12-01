@@ -340,11 +340,12 @@
           </Border>
 
           <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,12,0,0">
-            <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingDelete}">
+            <!-- Delete folder gets the focus: Delete, then Enter deletes; Esc cancels -->
+            <Border x:Name="DeleteFolderQuestion" Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingDelete}">
               <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
                   <Button Content="Cancel" Command="{Binding CancelDeleteCommand}" />
-                  <Button Content="Delete folder" Command="{Binding ConfirmDeleteCommand}" Classes="accent" />
+                  <Button x:Name="ConfirmDeleteFolderButton" Content="Delete folder" Command="{Binding ConfirmDeleteCommand}" Classes="accent" />
                 </StackPanel>
                 <TextBlock Text="{Binding DeleteConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
               </DockPanel>
