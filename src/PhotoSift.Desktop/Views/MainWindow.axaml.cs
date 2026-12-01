@@ -89,17 +89,25 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Gives the keyboard focus back to the selected folder's row, so F2, Delete and the arrows work on.</summary>
-    private void FocusSelectedFolder()
+    /// <summary>
+    /// Gives the keyboard focus back to the selected folder's row, so F2, Delete and the arrow keys
+    /// keep working. After a rename the tree is read again and its rows are new, so this waits until
+    /// they exist (a few layout passes at most).
+    /// </summary>
+    private void FocusSelectedFolder(int attempts = 10)
     {
-        if (Sort?.SelectedFolder is { } folder && SortFolderTree.TreeContainerFromItem(folder) is InputElement row)
+        Dispatcher.UIThread.Post(() =>
         {
-            row.Focus();
-        }
-        else
-        {
-            SortFolderTree.Focus();
-        }
+            if (Sort?.SelectedFolder is { } folder && SortFolderTree.TreeContainerFromItem(folder) is Control row)
+            {
+                row.Focus();
+                row.BringIntoView();
+            }
+            else if (attempts > 1)
+            {
+                FocusSelectedFolder(attempts - 1);
+            }
+        }, DispatcherPriority.Loaded);
     }
 
     private static bool IsFolderNameBox(object? source) =>
