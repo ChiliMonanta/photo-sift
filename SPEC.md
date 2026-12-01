@@ -224,7 +224,7 @@ Uploads photos and videos from a folder on the computer to a Google Drive folder
 
 Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicates**). The first version is manual; automatic sorting (e.g. by date, place, or event) builds on it later.
 
-* **Photo folder:** the user chooses a local folder (remembered). The tab shows its folders as a tree, with the number of photos and videos directly in each folder. Hidden and system folders and symbolic links are skipped. **Refresh** reads the folders again.
+* **Photo folder:** the user chooses a local folder (remembered). The tab shows its folders as a tree, with the number of photos and videos directly in each folder. Hidden and system folders and symbolic links are skipped. Above the tree, small buttons (as in VS Code's Explorer) expand all folders (**+**), collapse all folders except the photo folder (**−**), and **Refresh** (⟳) reads the folders and photos again.
 * **Photos:** selecting a folder shows its photos and videos (the same formats as phone import) as a grid of previews. Previews load only for the photos shown, from local files; formats the app cannot decode, and videos, show a placeholder with the file name. Photos are selected as in file managers:
   * A click selects only that photo; **Ctrl**+click (Cmd on macOS) adds or removes it; **Shift**+click selects the range from the last clicked photo (Ctrl+Shift adds the range). Each tile also has a checkbox in its corner that adds or removes the photo, like Ctrl+click, for users who do not know the keys.
   * Selected photos have an accent background; the photo with the keyboard focus has a frame. Clicking a photo gives the grid the keyboard focus.

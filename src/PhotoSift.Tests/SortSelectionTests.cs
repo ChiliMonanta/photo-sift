@@ -178,6 +178,24 @@ public sealed class SortSelectionTests : IDisposable
         Assert.False(vm.DeletePhotosCommand.CanExecute(null));
     }
 
+    [Fact]
+    public async Task Plus_expands_all_folders_and_minus_collapses_all_but_the_photo_folder()
+    {
+        Directory.CreateDirectory(_temp.PathOf("Photos/Trips/2024/Rome"));
+        await OpenAsync();
+        var trips = _vm.AllFolders.Single(f => f.Name == "Trips");
+        var year = _vm.AllFolders.Single(f => f.Name == "2024");
+
+        _vm.ExpandAllCommand.Execute(null);
+        Assert.True(trips.IsExpanded);
+        Assert.True(year.IsExpanded);
+
+        _vm.CollapseAllCommand.Execute(null);
+        Assert.True(_vm.Folders.Single().IsExpanded);
+        Assert.False(trips.IsExpanded);
+        Assert.False(year.IsExpanded);
+    }
+
     private sealed class Picker : IFolderPicker
     {
         public IReadOnlyList<string> Next { get; set; } = [];
