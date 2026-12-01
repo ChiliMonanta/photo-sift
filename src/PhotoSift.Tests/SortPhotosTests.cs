@@ -366,7 +366,7 @@ public sealed class SortViewModelTests : IDisposable
         await vm.DeleteFolderCommand.ExecuteAsync(null);
         Assert.True(vm.IsConfirmingDelete);
         Assert.Equal(
-            "Move \"Photos/Inbox\" to the trash, with 3 photo(s) and video(s), 1 other file(s)? You can restore it from the trash.",
+            "Delete the whole folder \"Photos/Inbox\", with 3 photo(s) and video(s), 1 other file(s)? It is moved to the trash, where you can restore it.",
             vm.DeleteConfirmationText);
         vm.CancelDeleteCommand.Execute(null);
         Assert.Empty(trash.Trashed);
@@ -390,13 +390,13 @@ public sealed class SortViewModelTests : IDisposable
         vm.SelectedFolder = Folder(vm, "Photos/Trips");
 
         await vm.DeleteFolderCommand.ExecuteAsync(null);
-        Assert.Equal("Move the empty folder \"Photos/Trips\" to the trash?", vm.DeleteConfirmationText);
+        Assert.Equal("Delete the empty folder \"Photos/Trips\"? It is moved to the trash.", vm.DeleteConfirmationText);
         _temp.WriteImage("Photos/Trips/new.jpg", seed: 5);
         await vm.ConfirmDeleteCommand.ExecuteAsync(null);
 
         Assert.Empty(trash.Trashed);
         Assert.True(vm.IsConfirmingDelete);
-        Assert.StartsWith("The folder changed. Move \"Photos/Trips\" to the trash, with 1 photo(s)", vm.DeleteConfirmationText);
+        Assert.StartsWith("The folder changed. Delete the whole folder \"Photos/Trips\", with 1 photo(s)", vm.DeleteConfirmationText);
     }
 
     [Fact]

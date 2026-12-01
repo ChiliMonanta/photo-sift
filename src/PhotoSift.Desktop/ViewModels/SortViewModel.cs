@@ -265,8 +265,8 @@ public sealed partial class SortViewModel : ObservableObject
         _contentsToDelete = contents;
         DeleteConfirmationText = (changed ? "The folder changed. " : string.Empty) +
                                  (contents.IsEmpty && contents.Subfolders == 0
-                                     ? $"Move the empty folder \"{folder.DisplayPath}\" to the trash?"
-                                     : $"Move \"{folder.DisplayPath}\" to the trash, with {Describe(contents)}? You can restore it from the trash.");
+                                     ? $"Delete the empty folder \"{folder.DisplayPath}\"? It is moved to the trash."
+                                     : $"Delete the whole folder \"{folder.DisplayPath}\", with {Describe(contents)}? It is moved to the trash, where you can restore it.");
         FolderToDelete = folder;
     }
 
