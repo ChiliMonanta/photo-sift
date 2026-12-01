@@ -10,7 +10,8 @@
 
 ## Safety and reliability
 - Never permanently delete user files. Deletion must move files to the operating system's trash and require explicit user confirmation.
-  - The one exception, approved by the project owner: **Remove copied files** on the Import tab deletes files from a phone permanently (phones have no trash over USB). It must stay limited to files whose copy on the computer is verified (journal MD5 of the copy, file unchanged on the phone), and must always ask first, saying that the deletion is permanent.
+  - Approved by the project owner, like File Explorer: in **Sort photos**, the Delete key moves the selected photos to the OS trash without asking. They must still only go to the trash (never permanently), and files that changed since they were shown are kept.
+  - The one exception to trash-only, approved by the project owner: **Remove copied files** on the Import tab deletes files from a phone permanently (phones have no trash over USB). It must stay limited to files whose copy on the computer is verified (journal MD5 of the copy, file unchanged on the phone), and must always ask first, saying that the deletion is permanent.
 - Revalidate a file against its scanned hash before moving it to the trash. Skip changed, missing, or unreadable files and report why.
 - Do not allow deletion from canceled or incomplete scans.
 - Test file operations only with temporary/generated test images, never with a user's personal photo library.
