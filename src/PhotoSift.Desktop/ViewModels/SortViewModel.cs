@@ -58,7 +58,7 @@ public sealed partial class SortViewModel : ObservableObject
     public partial string? LibraryFolder { get; private set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(CreateFolderCommand), nameof(MoveCommand), nameof(RenameFolderCommand),
+    [NotifyCanExecuteChangedFor(nameof(NewFolderCommand), nameof(MoveCommand), nameof(RenameFolderCommand),
         nameof(DeleteFolderCommand))]
     public partial SortFolderViewModel? SelectedFolder { get; set; }
 
@@ -66,9 +66,10 @@ public sealed partial class SortViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(MoveCommand))]
     public partial SortFolderViewModel? MoveTarget { get; set; }
 
+    /// <summary>The folder whose name is being typed in the tree (a new one, or one being renamed), or null.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(CreateFolderCommand), nameof(RenameFolderCommand))]
-    public partial string NewFolderName { get; set; } = string.Empty;
+    [NotifyCanExecuteChangedFor(nameof(NewFolderCommand), nameof(RenameFolderCommand), nameof(DeleteFolderCommand))]
+    public partial SortFolderViewModel? EditingFolder { get; private set; }
 
     /// <summary>The folder waiting for the user to confirm moving it to the trash, or null.</summary>
     [ObservableProperty]
@@ -81,7 +82,7 @@ public sealed partial class SortViewModel : ObservableObject
     public partial string DeleteConfirmationText { get; private set; } = string.Empty;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ChangeLibraryCommand), nameof(RefreshCommand), nameof(CreateFolderCommand),
+    [NotifyCanExecuteChangedFor(nameof(ChangeLibraryCommand), nameof(RefreshCommand), nameof(NewFolderCommand),
         nameof(MoveCommand), nameof(UndoCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
         nameof(RenameFolderCommand), nameof(DeleteFolderCommand), nameof(ConfirmDeleteCommand), nameof(DeletePhotosCommand))]
     public partial bool IsBusy { get; private set; }
@@ -138,70 +139,169 @@ public sealed partial class SortViewModel : ObservableObject
     /// <summary>Loads the remembered library at startup.</summary>
     public Task InitializeAsync() => LibraryFolder is null ? Task.CompletedTask : LoadTreeAsync(LibraryFolder);
 
-    [RelayCommand(CanExecute = nameof(CanCreateFolder))]
-    private void CreateFolder()
+    // ---- New folder and rename, typed in the tree ----------------------------------------
+
+    /// <summary>
+    /// Adds a temporary row under the selected folder, with the name ready to type (as in File
+    /// Explorer). Enter creates the folder (<see cref="CommitEditAsync"/>); Esc removes the row.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanNewFolder))]
+    private void NewFolder()
     {
         var parent = SelectedFolder!;
-        var name = NewFolderName.Trim();
+        var name = "New folder";
+        for (var n = 2; parent.Children.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) ||
+                        Directory.Exists(Path.Combine(parent.Path, name)); n++)
+        {
+            name = $"New folder ({n})";
+        }
+
+        var row = new SortFolderViewModel(string.Empty, string.Empty, parent, 0) { IsNew = true, EditName = name };
+        parent.Children.Insert(0, row);
+        parent.IsExpanded = true;
+        row.IsEditing = true;
+        EditingFolder = row;
+    }
+
+    private bool CanNewFolder() => !IsBusy && SelectedFolder is not null && EditingFolder is null;
+
+    /// <summary>Makes the selected folder's name editable in the tree (F2; Enter on macOS). The photo folder cannot be renamed.</summary>
+    [RelayCommand(CanExecute = nameof(CanRenameFolder))]
+    private void RenameFolder()
+    {
+        var folder = SelectedFolder!;
+        folder.EditName = folder.Name;
+        folder.EditProblem = null;
+        folder.IsEditing = true;
+        EditingFolder = folder;
+    }
+
+    private bool CanRenameFolder() => !IsBusy && SelectedFolder is { Parent: not null } && EditingFolder is null;
+
+    /// <summary>
+    /// Enter (or clicking elsewhere): creates or renames the folder being edited. Returns false and
+    /// shows why under the name when the name is invalid or taken; the name stays editable then.
+    /// </summary>
+    public async Task<bool> CommitEditAsync()
+    {
+        if (EditingFolder is not { } folder)
+        {
+            return true;
+        }
+
+        var name = folder.EditName.Trim();
+        if (!folder.IsNew && name == folder.Name)
+        {
+            CancelEdit();
+            return true;
+        }
+
         if (PhotoSorter.ValidateFolderName(name) is { } problem)
         {
-            StatusText = problem;
-            return;
+            folder.EditProblem = problem;
+            return false;
         }
 
         try
         {
-            var path = _sorter.CreateFolder(parent.Path, name);
-            var folder = new SortFolderViewModel(path, name, parent, 0);
-            InsertSorted(parent.Children, folder);
-            parent.IsExpanded = true;
-            RebuildAllFolders();
-            MoveTarget = folder;
-            NewFolderName = string.Empty;
-            StatusText = $"Created \"{name}\". Select photos and click Move to put them in it.";
+            if (folder.IsNew)
+            {
+                var parent = folder.Parent!;
+                var path = _sorter.CreateFolder(parent.Path, name);
+                EndEdit(folder);
+                var created = new SortFolderViewModel(path, name, parent, 0);
+                InsertSorted(parent.Children, created);
+                RebuildAllFolders();
+                MoveTarget = created;
+                StatusText = $"Created \"{name}\". Drag photos onto it, or select photos and click Move.";
+            }
+            else
+            {
+                var path = _sorter.RenameFolder(folder.Path, name);
+                EndEdit(folder);
+                _lastMove = null; // its paths may be inside the renamed folder
+                await LoadTreeAsync(path, keepStatus: true);
+                StatusText = $"Renamed \"{folder.Name}\" to \"{name}\".";
+            }
+
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            StatusText = $"The folder could not be created: {ex.Message}";
+            folder.EditProblem = ex.Message;
+            return false;
         }
     }
 
-    private bool CanCreateFolder() => !IsBusy && SelectedFolder is not null && !string.IsNullOrWhiteSpace(NewFolderName);
-
-    partial void OnSelectedFolderChanged(SortFolderViewModel? value)
+    /// <summary>Esc: a new folder's row disappears; a renamed folder keeps its name.</summary>
+    public void CancelEdit()
     {
+        if (EditingFolder is { } folder)
+        {
+            EndEdit(folder);
+        }
+    }
+
+    /// <summary>Clicking elsewhere: like Enter, but an invalid name cancels instead of keeping the edit open.</summary>
+    public async Task CommitOrCancelEditAsync()
+    {
+        if (EditingFolder is { } folder && !await CommitEditAsync() && ReferenceEquals(EditingFolder, folder))
+        {
+            var problem = folder.EditProblem;
+            CancelEdit();
+            StatusText = folder.IsNew
+                ? $"The folder was not created: {problem}"
+                : $"The folder was not renamed: {problem}";
+        }
+    }
+
+    private void EndEdit(SortFolderViewModel folder)
+    {
+        folder.IsEditing = false;
+        folder.EditProblem = null;
+        if (folder.IsNew)
+        {
+            folder.Parent?.Children.Remove(folder);
+        }
+
+        if (ReferenceEquals(EditingFolder, folder))
+        {
+            EditingFolder = null;
+        }
+    }
+
+    // Set while the selection goes back to the folder it was on, without reloading its photos.
+    private bool _restoringSelection;
+
+    partial void OnSelectedFolderChanged(SortFolderViewModel? oldValue, SortFolderViewModel? newValue)
+    {
+        if (_restoringSelection)
+        {
+            return;
+        }
+
+        if (newValue is { IsNew: true })
+        {
+            // A new folder's row (not created yet) is never shown as a folder; stay where we were.
+            _restoringSelection = true;
+            try
+            {
+                SelectedFolder = oldValue;
+            }
+            finally
+            {
+                _restoringSelection = false;
+            }
+
+            return;
+        }
+
+        var value = newValue;
+
         FolderToDelete = null;
         _ = LoadPhotosAsync(value);
     }
 
-    /// <summary>Renames the selected folder to the name in the name box. The photo folder itself cannot be renamed.</summary>
-    [RelayCommand(CanExecute = nameof(CanRenameFolder))]
-    private async Task RenameFolderAsync()
-    {
-        var folder = SelectedFolder!;
-        var name = NewFolderName.Trim();
-        if (PhotoSorter.ValidateFolderName(name) is { } problem)
-        {
-            StatusText = problem;
-            return;
-        }
-
-        try
-        {
-            var path = _sorter.RenameFolder(folder.Path, name);
-            NewFolderName = string.Empty;
-            _lastMove = null; // its paths may be inside the renamed folder
-            await LoadTreeAsync(path, keepStatus: true);
-            StatusText = $"Renamed \"{folder.Name}\" to \"{name}\".";
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            StatusText = $"The folder could not be renamed: {ex.Message}";
-        }
-    }
-
-    private bool CanRenameFolder() =>
-        !IsBusy && SelectedFolder is { Parent: not null } && !string.IsNullOrWhiteSpace(NewFolderName);
 
     /// <summary>Asks the user to confirm moving the selected folder to the trash, showing what it contains.</summary>
     [RelayCommand(CanExecute = nameof(CanDeleteFolder))]
@@ -219,7 +319,7 @@ public sealed partial class SortViewModel : ObservableObject
         }
     }
 
-    private bool CanDeleteFolder() => !IsBusy && SelectedFolder is { Parent: not null };
+    private bool CanDeleteFolder() => !IsBusy && SelectedFolder is { Parent: not null } && EditingFolder is null;
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ConfirmDeleteAsync()
@@ -513,7 +613,8 @@ public sealed partial class SortViewModel : ObservableObject
     }
 
     /// <summary>Whether photos from the shown folder can be dropped on <paramref name="target"/>.</summary>
-    public bool CanDropOn(SortFolderViewModel? target) => !IsBusy && target is not null && SelectedFolder is not null && target != SelectedFolder;
+    public bool CanDropOn(SortFolderViewModel? target) =>
+        !IsBusy && target is { IsNew: false } && SelectedFolder is not null && target != SelectedFolder;
 
     /// <summary>Marks the folder the pointer is over during a drag (null when it leaves all folders).</summary>
     public void ShowDropTarget(SortFolderViewModel? target)
@@ -598,6 +699,8 @@ public sealed partial class SortViewModel : ObservableObject
         {
             return;
         }
+
+        CancelEdit();
 
         IsBusy = true;
         if (!keepStatus)
@@ -841,6 +944,25 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
     public partial bool IsDropTarget { get; set; }
 
     public string Label => PhotoCount > 0 ? $"{Name} ({PhotoCount:N0})" : Name;
+
+    /// <summary>A temporary row for a folder that is not created yet (New folder).</summary>
+    public bool IsNew { get; init; }
+
+    /// <summary>The name is being typed in the tree.</summary>
+    [ObservableProperty]
+    public partial bool IsEditing { get; set; }
+
+    [ObservableProperty]
+    public partial string EditName { get; set; } = string.Empty;
+
+    /// <summary>Why the typed name cannot be used, shown under it; null when it is fine.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasEditProblem))]
+    public partial string? EditProblem { get; set; }
+
+    public bool HasEditProblem => EditProblem is not null;
+
+    partial void OnEditNameChanged(string value) => EditProblem = null;
 
     /// <summary>The path from the library folder, e.g. "Pictures/Trips/Rome".</summary>
     public string DisplayPath => Parent is null ? Name : $"{Parent.DisplayPath}/{Name}";

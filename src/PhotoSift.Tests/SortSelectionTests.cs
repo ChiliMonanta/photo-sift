@@ -196,6 +196,123 @@ public sealed class SortSelectionTests : IDisposable
         Assert.False(year.IsExpanded);
     }
 
+    // ---- New folder and rename, typed in the tree ------------------------------------------
+
+    [Fact]
+    public async Task New_folder_adds_a_row_to_type_in_and_Enter_creates_it()
+    {
+        await OpenAsync();
+        var inbox = _vm.SelectedFolder!;
+
+        _vm.NewFolderCommand.Execute(null);
+        var row = _vm.EditingFolder!;
+        Assert.Same(row, inbox.Children[0]);
+        Assert.True(row.IsNew);
+        Assert.True(row.IsEditing);
+        Assert.Equal("New folder", row.EditName);
+        Assert.True(inbox.IsExpanded);
+        Assert.False(_vm.NewFolderCommand.CanExecute(null));
+        Assert.False(_vm.CanDropOn(row));
+        Assert.False(Directory.Exists(_temp.PathOf("Photos/Inbox/New folder")));
+
+        row.EditName = "Rome";
+        Assert.True(await _vm.CommitEditAsync());
+
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox/Rome")));
+        Assert.Null(_vm.EditingFolder);
+        var rome = Assert.Single(inbox.Children);
+        Assert.Equal("Rome", rome.Name);
+        Assert.False(rome.IsNew);
+        Assert.Same(rome, _vm.MoveTarget);
+        Assert.Contains(rome, _vm.AllFolders);
+    }
+
+    [Fact]
+    public async Task Esc_removes_the_new_row_and_creates_nothing()
+    {
+        await OpenAsync();
+        var inbox = _vm.SelectedFolder!;
+        _vm.NewFolderCommand.Execute(null);
+
+        _vm.CancelEdit();
+
+        Assert.Empty(inbox.Children);
+        Assert.Null(_vm.EditingFolder);
+        Assert.Empty(Directory.GetDirectories(_temp.PathOf("Photos/Inbox")));
+        Assert.True(_vm.NewFolderCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task The_suggested_name_is_free()
+    {
+        Directory.CreateDirectory(_temp.PathOf("Photos/Inbox/New folder"));
+        await OpenAsync();
+        _vm.SelectedFolder = _vm.AllFolders.Single(f => f.Name == "Inbox");
+
+        _vm.NewFolderCommand.Execute(null);
+
+        Assert.Equal("New folder (2)", _vm.EditingFolder!.EditName);
+    }
+
+    [Fact]
+    public async Task Clicking_elsewhere_creates_the_folder_or_cancels_an_invalid_name()
+    {
+        await OpenAsync();
+        _vm.NewFolderCommand.Execute(null);
+        await _vm.CommitOrCancelEditAsync();
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox/New folder")));
+
+        _vm.SelectedFolder = _vm.AllFolders.Single(f => f.Name == "Inbox");
+        _vm.NewFolderCommand.Execute(null);
+        _vm.EditingFolder!.EditName = "bad:name";
+        await _vm.CommitOrCancelEditAsync();
+
+        Assert.Null(_vm.EditingFolder);
+        Assert.StartsWith("The folder was not created: A folder name cannot contain", _vm.StatusText);
+        Assert.Single(Directory.GetDirectories(_temp.PathOf("Photos/Inbox")));
+    }
+
+    [Fact]
+    public async Task Rename_edits_the_name_in_place_and_Esc_keeps_the_old_name()
+    {
+        await OpenAsync();
+        var inbox = _vm.SelectedFolder!;
+
+        _vm.RenameFolderCommand.Execute(null);
+        Assert.True(inbox.IsEditing);
+        Assert.Equal("Inbox", inbox.EditName);
+        Assert.False(_vm.DeleteFolderCommand.CanExecute(null));
+        inbox.EditName = "Something";
+        _vm.CancelEdit();
+        Assert.False(inbox.IsEditing);
+        Assert.Equal("Inbox", inbox.Name);
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox")));
+
+        _vm.RenameFolderCommand.Execute(null);
+        inbox.EditName = "Inbox"; // unchanged: nothing to do
+        Assert.True(await _vm.CommitEditAsync());
+        Assert.Null(_vm.EditingFolder);
+
+        _vm.RenameFolderCommand.Execute(null);
+        inbox.EditName = "Holiday";
+        Assert.True(await _vm.CommitEditAsync());
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/Holiday")));
+        Assert.Equal("Photos/Holiday", _vm.SelectedFolder?.DisplayPath);
+    }
+
+    [Fact]
+    public async Task Selecting_the_new_row_keeps_its_parent_selected()
+    {
+        await OpenAsync();
+        var inbox = _vm.SelectedFolder!;
+        _vm.NewFolderCommand.Execute(null);
+
+        _vm.SelectedFolder = _vm.EditingFolder;
+
+        Assert.Same(inbox, _vm.SelectedFolder);
+        Assert.Equal(8, _vm.Photos.Count);
+    }
+
     private sealed class Picker : IFolderPicker
     {
         public IReadOnlyList<string> Next { get; set; } = [];
