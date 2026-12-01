@@ -776,6 +776,26 @@ public sealed partial class SortViewModel : ObservableObject
         }
     }
 
+    /// <summary>Opens every folder in the tree (the "+" button).</summary>
+    [RelayCommand]
+    private void ExpandAll()
+    {
+        foreach (var folder in AllFolders.Where(f => f.Children.Count > 0))
+        {
+            folder.IsExpanded = true;
+        }
+    }
+
+    /// <summary>Closes every folder except the photo folder itself, so its top folders stay visible (the "−" button).</summary>
+    [RelayCommand]
+    private void CollapseAll()
+    {
+        foreach (var folder in AllFolders)
+        {
+            folder.IsExpanded = folder.Parent is null;
+        }
+    }
+
     private static void ExpandTo(SortFolderViewModel? folder)
     {
         for (var f = folder?.Parent; f is not null; f = f.Parent)
