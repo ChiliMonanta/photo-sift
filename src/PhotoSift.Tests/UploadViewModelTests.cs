@@ -406,7 +406,8 @@ public sealed class UploadViewModelTests : IDisposable
         Assert.Equal(
             [_temp.PathOf("Library/Pixel 8/DCIM"), _temp.PathOf("Library/Pixel 8/DCIM/IMG_1.jpg"), _temp.PathOf("Library/Pixel 8/DCIM/IMG_2.jpg")],
             _trash.Trashed.Order());
-        Assert.EndsWith("2 file(s) (8 KB) and 1 emptied folder(s) moved to this computer's trash.", upload.Queue[0].StatusText);
+        Assert.EndsWith("2 file(s) (8 KB) and 1 emptied folder(s) moved to this computer's trash. 1 folder(s) kept (see Problems).", upload.Queue[0].StatusText);
+        Assert.Contains("Pixel 8 (folder): kept, because it still contains notes.txt.", upload.Problems);
         Assert.Contains("Folders that are left empty are moved to the trash too.", upload.UploadConfirmationText);
         Assert.True(File.Exists(_temp.PathOf("Library/Pixel 8/notes.txt"))); // so "Pixel 8" is not empty and stays
         Assert.DoesNotContain(Flatten(upload.LocalFolders, f => f.Children), f => f.Name == "DCIM"); // the tree was read again
@@ -499,7 +500,39 @@ public sealed class UploadViewModelTests : IDisposable
         await upload.ConfirmUploadCommand.ExecuteAsync(null);
 
         Assert.Contains(upload.Problems, p => p.Contains("Camera (folder): it is empty but could not be moved to the trash"));
-        Assert.EndsWith("1 file(s) (4 KB) moved to this computer's trash, 1 kept (see Problems).", upload.Queue[0].StatusText);
+        Assert.EndsWith("1 file(s) (4 KB) moved to this computer's trash. 1 folder(s) kept (see Problems).", upload.Queue[0].StatusText);
+    }
+
+    [Fact]
+    public async Task A_hidden_file_that_keeps_a_folder_is_named()
+    {
+        var hidden = _temp.WriteBytes("Library/Camera/.nomedia", [0]);
+        File.SetAttributes(hidden, FileAttributes.Hidden);
+        var (_, upload) = await CreateAsync();
+        upload.RemoveAfterUploadDefault = true;
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"), intoFolder: false);
+
+        await upload.StartCommand.ExecuteAsync(null);
+        await upload.ConfirmUploadCommand.ExecuteAsync(null);
+
+        Assert.True(Directory.Exists(_temp.PathOf("Library/Camera")));
+        Assert.Contains("Camera (folder): kept, because it still contains .nomedia (hidden).", upload.Problems);
+    }
+
+    [Fact]
+    public async Task A_queued_folder_that_is_already_empty_goes_when_asked()
+    {
+        Directory.CreateDirectory(_temp.PathOf("Library/Leftover/Empty"));
+        var (_, upload) = await CreateAsync();
+        upload.RemoveAfterUploadDefault = true;
+        upload.Drop(Local(upload, "Empty"), Drive(upload, "My Drive/Photos"), intoFolder: false);
+
+        await upload.StartCommand.ExecuteAsync(null);
+        await upload.ConfirmUploadCommand.ExecuteAsync(null);
+
+        Assert.False(Directory.Exists(_temp.PathOf("Library/Leftover/Empty")));
+        Assert.True(Directory.Exists(_temp.PathOf("Library/Leftover"))); // only the queued folder, not its parent
+        Assert.EndsWith("0 file(s) (0 B) and 1 emptied folder(s) moved to this computer's trash.", upload.Queue[0].StatusText);
     }
 
     [Fact]
