@@ -189,6 +189,25 @@ public sealed class UploadViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Clear_empties_the_queue_without_uploading_anything()
+    {
+        var (drive, upload) = await CreateAsync();
+        Assert.False(upload.ClearQueueCommand.CanExecute(null));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"), intoFolder: false);
+        Assert.True(upload.ClearQueueCommand.CanExecute(null));
+
+        upload.ClearQueueCommand.Execute(null);
+
+        Assert.Empty(upload.Queue);
+        Assert.False(upload.StartCommand.CanExecute(null));
+        Assert.Empty(_api.StartedUploads);
+        Assert.Equal("The queue was cleared; 2 folder(s) were not uploaded. Nothing was changed on this computer or in Google Drive.", upload.StatusText);
+        Assert.True(File.Exists(_temp.PathOf("Library/Pixel 8/DCIM/IMG_1.jpg")));
+        Assert.Empty((await OpenAsync(drive)).Queue); // also after a restart
+    }
+
+    [Fact]
     public async Task Check_counts_the_new_files_without_uploading()
     {
         var (_, upload) = await CreateAsync();
@@ -283,7 +302,7 @@ public sealed class UploadViewModelTests : IDisposable
         Assert.Equal("My Drive/Photos/2024/Camera/IMG_3.jpg", _api.PathOf(_api.Find("IMG_3.jpg")!.Id));
         Assert.All(upload.Queue, i => Assert.True(i.IsFinished));
 
-        upload.ClearFinishedCommand.Execute(null);
+        upload.ClearQueueCommand.Execute(null);
         Assert.Empty(upload.Queue);
     }
 
@@ -418,7 +437,7 @@ public sealed class UploadViewModelTests : IDisposable
         await upload.StartCommand.ExecuteAsync(null);
         Assert.Empty(_trash.Trashed);
 
-        upload.ClearFinishedCommand.Execute(null);
+        upload.ClearQueueCommand.Execute(null);
         upload.RemoveAfterUploadDefault = true;
         upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         upload.CancelAddCommand.Execute(null); // not asked: the earlier item was cleared

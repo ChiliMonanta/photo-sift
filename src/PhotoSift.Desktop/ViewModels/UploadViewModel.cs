@@ -57,7 +57,7 @@ public sealed partial class UploadViewModel : ObservableObject
             OnPropertyChanged(nameof(HasQueue));
             StartCommand.NotifyCanExecuteChanged();
             CheckCommand.NotifyCanExecuteChanged();
-            ClearFinishedCommand.NotifyCanExecuteChanged();
+            ClearQueueCommand.NotifyCanExecuteChanged();
         };
         drive.PropertyChanged += OnDriveChanged;
     }
@@ -130,7 +130,7 @@ public sealed partial class UploadViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand), nameof(ChangeLocalFolderCommand),
-        nameof(RefreshLocalCommand), nameof(RefreshDriveCommand), nameof(RemoveFromQueueCommand), nameof(ClearFinishedCommand),
+        nameof(RefreshLocalCommand), nameof(RefreshDriveCommand), nameof(RemoveFromQueueCommand), nameof(ClearQueueCommand),
         nameof(CleanUpCommand))]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     public partial bool IsBusy { get; private set; }
@@ -505,16 +505,23 @@ public sealed partial class UploadViewModel : ObservableObject
 
     private bool CanRemoveFromQueue() => SelectedQueueItem is { IsRunning: false } && !IsBusy;
 
-    [RelayCommand(CanExecute = nameof(CanClearFinished))]
-    private void ClearFinished()
+    /// <summary>
+    /// Empties the queue: folders waiting to be uploaded and finished ones. Only the queue changes; nothing on
+    /// this computer or in Google Drive is touched. (Remove takes out just the selected folder.)
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanClearQueue))]
+    private void ClearQueue()
     {
-        foreach (var item in Queue.Where(i => i.IsFinished).ToList())
-        {
-            Queue.Remove(item);
-        }
+        var waiting = Queue.Count(i => !i.IsFinished);
+        Queue.Clear();
+        SelectedQueueItem = null;
+        SaveQueue();
+        StatusText = waiting > 0
+            ? $"The queue was cleared; {waiting:N0} folder(s) were not uploaded. Nothing was changed on this computer or in Google Drive."
+            : "The queue was cleared.";
     }
 
-    private bool CanClearFinished() => !IsBusy && Queue.Any(i => i.IsFinished);
+    private bool CanClearQueue() => !IsBusy && Queue.Count > 0;
 
     // ---- Check and upload ----------------------------------------------------------------
 
