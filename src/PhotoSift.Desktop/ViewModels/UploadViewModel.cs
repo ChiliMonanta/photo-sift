@@ -358,6 +358,43 @@ public sealed partial class UploadViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// After an upload: reads the Drive folder's subfolders again (the upload may have created some) and
+    /// opens it, so the new folders show. Its subfolders that were open are read again and stay open, and the
+    /// selected folder stays selected. A folder that is not in the tree (its parent was never opened) is left.
+    /// </summary>
+    private async Task ShowInDriveTreeAsync(string folderId)
+    {
+        if (AllDriveFolders().FirstOrDefault(f => !f.IsPlaceholder && f.Id == folderId) is not { } folder)
+        {
+            return;
+        }
+
+        var open = Below(folder).Where(f => f.IsExpanded && !f.IsPlaceholder).Select(f => f.Id).ToHashSet(StringComparer.Ordinal);
+        var selected = SelectedDriveFolder?.Id;
+        folder.AllowReload();
+        await folder.LoadChildrenAsync();
+        folder.IsExpanded = true;
+        await ReopenAsync(folder.Children, open);
+        if (selected is not null && SelectedDriveFolder is { } current && !AllDriveFolders().Contains(current))
+        {
+            SelectedDriveFolder = AllDriveFolders().FirstOrDefault(f => f.Id == selected);
+        }
+
+        static IEnumerable<DriveUploadFolderViewModel> Below(DriveUploadFolderViewModel f) =>
+            f.Children.SelectMany(c => new[] { c }.Concat(Below(c)));
+    }
+
+    private static async Task ReopenAsync(IEnumerable<DriveUploadFolderViewModel> folders, HashSet<string> open)
+    {
+        foreach (var folder in folders.Where(f => open.Contains(f.Id)).ToList())
+        {
+            await folder.LoadChildrenAsync();
+            folder.IsExpanded = true;
+            await ReopenAsync(folder.Children, open);
+        }
+    }
+
     // ---- Adding to the queue (drag and drop, or the Add button) ---------------------------
 
     /// <summary>Whether a local folder can be dropped on <paramref name="target"/>.</summary>
@@ -679,6 +716,11 @@ public sealed partial class UploadViewModel : ObservableObject
                 {
                     // Also after failures or a stop: what Drive confirmed is safe to move; the rest is kept.
                     await RemoveUploadedAsync(item, plan, prefix, cancellationToken);
+                }
+
+                if (report.UploadedCount > 0)
+                {
+                    await ShowInDriveTreeAsync(item.DriveFolderId); // new folders appear right away
                 }
             }
 
