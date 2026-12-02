@@ -60,12 +60,17 @@ public sealed class DriveUploader(
     /// Reads the Drive folder and the local folder, and works out what to upload. Sends nothing.
     /// </summary>
     /// <param name="status">Receives short texts about the current step.</param>
+    /// <param name="intoFolder">
+    /// True: the local folder's photos and subfolders go straight into the Drive folder (merged with what is
+    /// there). False: they go into a folder named after the local folder, inside the Drive folder.
+    /// </param>
     public async Task<UploadPlan> PlanAsync(
         IDriveApi api,
         string localFolder,
         DriveFolderTarget target,
         IProgress<string>? status = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool intoFolder = false)
     {
         var source = new FolderImportSource(localFolder);
         var journalKey = string.Join("|", target.AccountId, target.FolderId, source.Folder);
@@ -137,7 +142,7 @@ public sealed class DriveUploader(
             Api = api,
             LocalFolder = source.Folder,
             Target = target,
-            TopFolderName = source.DisplayName,
+            TopFolderName = intoFolder ? string.Empty : source.DisplayName,
             JournalKey = journalKey,
             ToUpload = toUpload,
             AlreadyOnDrive = alreadyOnDrive,
@@ -255,7 +260,7 @@ public sealed class DriveUploader(
         var api = plan.Api;
         var file = item.File;
         var segments = file.RelativePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        var folderSegments = new[] { plan.TopFolderName }.Concat(segments[..^1]).ToArray();
+        var folderSegments = new[] { plan.TopFolderName }.Where(s => s.Length > 0).Concat(segments[..^1]).ToArray();
         var drivePath = string.Join("/", [plan.Target.DisplayPath, .. folderSegments, segments[^1]]);
 
         try

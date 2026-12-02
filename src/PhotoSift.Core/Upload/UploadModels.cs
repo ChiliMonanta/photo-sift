@@ -26,7 +26,10 @@ public sealed class UploadPlan
 
     public required DriveFolderTarget Target { get; init; }
 
-    /// <summary>The folder created in the Drive folder for the uploads: the local folder's name.</summary>
+    /// <summary>
+    /// The folder created in the Drive folder for the uploads: the local folder's name; empty when the files
+    /// go straight into the Drive folder (<see cref="DriveUploader.PlanAsync"/> with <c>intoFolder</c>).
+    /// </summary>
     public required string TopFolderName { get; init; }
 
     /// <summary>Keys the upload journal: the account, the Drive folder, and the local folder.</summary>

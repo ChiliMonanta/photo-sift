@@ -85,7 +85,7 @@ public sealed class UploadViewModelTests : IDisposable
         var (drive, upload) = await CreateAsync();
         Assert.Equal(["Library", "Camera", "Pixel 8", "DCIM"], Flatten(upload.LocalFolders, f => f.Children).Select(f => f.Name));
 
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
 
         var item = Assert.Single(upload.Queue);
         Assert.Equal("My Drive/Photos/Pixel 8", item.Destination);
@@ -103,10 +103,60 @@ public sealed class UploadViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Put_the_photos_in_the_folder_uploads_into_the_Drive_folder_itself()
+    {
+        var (_, upload) = await CreateAsync();
+
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: true);
+
+        var item = Assert.Single(upload.Queue);
+        Assert.True(item.IntoFolder);
+        Assert.Equal("My Drive/Photos", item.Destination);
+        Assert.EndsWith("→  into My Drive/Photos", item.Title);
+
+        await upload.StartCommand.ExecuteAsync(null);
+
+        Assert.Equal("My Drive/Photos/DCIM/IMG_1.jpg", _api.PathOf(_api.Find("IMG_1.jpg")!.Id));
+        Assert.DoesNotContain(_api.Items, i => i.Name == "Pixel 8");
+    }
+
+    [Fact]
+    public async Task Add_to_queue_offers_both_choices_for_the_selected_folders()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.SelectedLocalFolder = Local(upload, "Pixel 8");
+        upload.SelectedDriveFolder = Drive(upload, "My Drive/Photos");
+
+        Assert.Equal("Put the photos in \"Photos\"", upload.AddIntoText);
+        Assert.Equal("Create the folder \"Pixel 8\" in \"Photos\"", upload.AddAsFolderText);
+        Assert.True(upload.AddIntoQueueCommand.CanExecute(null));
+        Assert.True(upload.CanAdd);
+
+        upload.AddIntoQueueCommand.Execute(null);
+        upload.SelectedLocalFolder = Local(upload, "Camera");
+        upload.AddToQueueCommand.Execute(null);
+
+        Assert.Equal(["My Drive/Photos", "My Drive/Photos/Camera"], upload.Queue.Select(i => i.Destination));
+    }
+
+    [Fact]
+    public async Task The_choice_is_remembered_with_the_queue()
+    {
+        var (drive, upload) = await CreateAsync();
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: true);
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"), intoFolder: false);
+
+        var again = await OpenAsync(drive);
+
+        Assert.Equal([true, false], again.Queue.Select(i => i.IntoFolder));
+        Assert.Equal(["My Drive/Photos", "My Drive/Backup/Camera"], again.Queue.Select(i => i.Destination));
+    }
+
+    [Fact]
     public async Task Check_counts_the_new_files_without_uploading()
     {
         var (_, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
 
         await upload.CheckCommand.ExecuteAsync(null);
 
@@ -120,9 +170,9 @@ public sealed class UploadViewModelTests : IDisposable
     {
         var (_, upload) = await CreateAsync();
         var pixel = Local(upload, "Pixel 8");
-        upload.Drop(pixel, Drive(upload, "My Drive/Photos"));
+        upload.Drop(pixel, Drive(upload, "My Drive/Photos"), intoFolder: false);
 
-        upload.Drop(pixel, Drive(upload, "My Drive/Backup"));
+        upload.Drop(pixel, Drive(upload, "My Drive/Backup"), intoFolder: false);
 
         Assert.True(upload.IsConfirmingAdd);
         Assert.Contains("is already in the queue (goes to My Drive/Photos/Pixel 8)", upload.AddWarningText);
@@ -133,7 +183,7 @@ public sealed class UploadViewModelTests : IDisposable
         Assert.False(upload.IsConfirmingAdd);
         Assert.Single(upload.Queue);
 
-        upload.Drop(pixel, Drive(upload, "My Drive/Backup"));
+        upload.Drop(pixel, Drive(upload, "My Drive/Backup"), intoFolder: false);
         upload.ConfirmAddCommand.Execute(null);
         Assert.False(upload.IsConfirmingAdd);
         Assert.Equal(["My Drive/Photos/Pixel 8", "My Drive/Backup/Pixel 8"], upload.Queue.Select(i => i.Destination));
@@ -143,17 +193,17 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task A_folder_inside_or_around_a_queued_folder_asks_first()
     {
         var (_, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
 
-        upload.Drop(Local(upload, "DCIM"), Drive(upload, "My Drive/Backup"));
+        upload.Drop(Local(upload, "DCIM"), Drive(upload, "My Drive/Backup"), intoFolder: false);
         Assert.Contains("is inside", upload.AddWarningText);
 
-        upload.Drop(Local(upload, "Library"), Drive(upload, "My Drive/Photos/2024"));
+        upload.Drop(Local(upload, "Library"), Drive(upload, "My Drive/Photos/2024"), intoFolder: false);
         Assert.Contains("contains", upload.AddWarningText);
         Assert.Single(upload.Queue);
 
         // A folder that does not overlap is added without asking.
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         Assert.False(upload.IsConfirmingAdd);
         Assert.Equal(2, upload.Queue.Count);
     }
@@ -162,10 +212,10 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task An_uploaded_folder_dropped_somewhere_else_asks_first()
     {
         var (_, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         await upload.StartCommand.ExecuteAsync(null);
 
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Backup"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Backup"), intoFolder: false);
 
         Assert.True(upload.IsConfirmingAdd);
         Assert.Contains("was uploaded to My Drive/Photos/Pixel 8", upload.AddWarningText);
@@ -175,9 +225,9 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task The_same_folder_and_place_is_not_queued_twice()
     {
         var (_, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
 
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
 
         Assert.False(upload.IsConfirmingAdd);
         Assert.Single(upload.Queue);
@@ -188,8 +238,8 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task Several_folders_are_uploaded_one_after_the_other()
     {
         var (_, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos/2024"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos/2024"), intoFolder: false);
 
         await upload.StartCommand.ExecuteAsync(null);
 
@@ -205,8 +255,8 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task The_queue_is_remembered_until_it_is_uploaded()
     {
         var (drive, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"), intoFolder: false);
 
         var again = await OpenAsync(drive);
         Assert.Equal(_temp.PathOf("Library"), again.LocalFolder);
@@ -243,7 +293,7 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task A_read_only_sign_in_must_allow_uploads_before_uploading()
     {
         var (drive, upload) = await CreateAsync(GoogleOAuthClient.ReadOnlyScope);
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
 
         Assert.True(drive.NeedsUploadPermission);
         Assert.Contains("Allow uploads", upload.ConnectionText);
@@ -279,9 +329,9 @@ public sealed class UploadViewModelTests : IDisposable
         var (_, upload) = await CreateAsync();
         upload.RemoveAfterUploadDefault = true;
         _temp.WriteBytes("Library/Pixel 8/notes.txt", [1, 2, 3]);
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         upload.RemoveAfterUploadDefault = false;
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"));
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"), intoFolder: false);
         Assert.Equal([true, false], upload.Queue.Select(i => i.RemoveAfterUpload));
 
         await upload.StartCommand.ExecuteAsync(null);
@@ -313,7 +363,7 @@ public sealed class UploadViewModelTests : IDisposable
     {
         var (_, upload) = await CreateAsync();
         upload.RemoveAfterUploadDefault = true;
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         _api.CorruptUploads = true; // Drive reports another MD5: the upload fails verification
 
         await upload.StartCommand.ExecuteAsync(null);
@@ -328,13 +378,13 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task Files_already_in_Drive_are_moved_too()
     {
         var (_, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         await upload.StartCommand.ExecuteAsync(null);
         Assert.Empty(_trash.Trashed);
 
         upload.ClearFinishedCommand.Execute(null);
         upload.RemoveAfterUploadDefault = true;
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         upload.CancelAddCommand.Execute(null); // not asked: the earlier item was cleared
         Assert.Single(upload.Queue);
         await upload.StartCommand.ExecuteAsync(null);
@@ -352,7 +402,7 @@ public sealed class UploadViewModelTests : IDisposable
         Directory.CreateDirectory(_temp.PathOf("Library/Pixel 8/To sort")); // empty already: kept
         var (_, upload) = await CreateAsync();
         upload.RemoveAfterUploadDefault = true;
-        upload.Drop(Local(upload, "Library"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Library"), Drive(upload, "My Drive/Photos"), intoFolder: false);
 
         await upload.StartCommand.ExecuteAsync(null);
         await upload.ConfirmUploadCommand.ExecuteAsync(null);
@@ -373,7 +423,7 @@ public sealed class UploadViewModelTests : IDisposable
     {
         var (_, upload) = await CreateAsync();
         upload.RemoveAfterUploadDefault = true;
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
 
         await upload.StartCommand.ExecuteAsync(null);
         await upload.ConfirmUploadCommand.ExecuteAsync(null);
@@ -388,7 +438,7 @@ public sealed class UploadViewModelTests : IDisposable
         var (_, upload) = await CreateAsync();
         upload.RemoveAfterUploadDefault = true;
         _trash.FailFor.Add(_temp.PathOf("Library/Camera"));
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"), intoFolder: false);
 
         await upload.StartCommand.ExecuteAsync(null);
         await upload.ConfirmUploadCommand.ExecuteAsync(null);
@@ -402,8 +452,8 @@ public sealed class UploadViewModelTests : IDisposable
     {
         var (drive, upload) = await CreateAsync();
         upload.RemoveAfterUploadDefault = true;
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Backup"), intoFolder: false);
         upload.Queue[1].RemoveAfterUpload = false;
 
         var again = await OpenAsync(drive);
@@ -431,7 +481,7 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task Uploaded_files_can_be_moved_to_the_trash_later_for_a_queued_folder()
     {
         var (_, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         await upload.StartCommand.ExecuteAsync(null);
         Assert.Empty(_trash.Trashed);
 
@@ -458,7 +508,7 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task Without_a_queued_folder_the_folders_selected_in_the_trees_are_used()
     {
         var (drive, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         await upload.StartCommand.ExecuteAsync(null);
 
         var again = await OpenAsync(drive); // after a restart the finished folder is no longer queued
@@ -490,7 +540,7 @@ public sealed class UploadViewModelTests : IDisposable
     public async Task A_file_changed_after_the_question_is_kept()
     {
         var (_, upload) = await CreateAsync();
-        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
         await upload.StartCommand.ExecuteAsync(null);
         upload.SelectedQueueItem = upload.Queue[0];
         await upload.CleanUpCommand.ExecuteAsync(null);

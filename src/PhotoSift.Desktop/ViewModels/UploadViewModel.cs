@@ -32,7 +32,7 @@ public sealed partial class UploadViewModel : ObservableObject
     private readonly IFolderPicker _folderPicker;
     private readonly UploadedFilesRemover? _remover;
     private bool _uploadConfirmed;
-    private (LocalUploadFolderViewModel Local, DriveUploadFolderViewModel Drive)? _pendingAdd;
+    private (LocalUploadFolderViewModel Local, DriveUploadFolderViewModel Drive, bool IntoFolder)? _pendingAdd;
     private string? _driveTreeAccount;
 
     // Progress callbacks are posted to the UI thread and can arrive after a step finished; they are
@@ -77,11 +77,13 @@ public sealed partial class UploadViewModel : ObservableObject
     public partial string? LocalFolder { get; private set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand), nameof(CleanUpCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand), nameof(AddIntoQueueCommand), nameof(CleanUpCommand))]
+    [NotifyPropertyChangedFor(nameof(AddIntoText), nameof(AddAsFolderText), nameof(CanAdd))]
     public partial LocalUploadFolderViewModel? SelectedLocalFolder { get; set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand), nameof(CleanUpCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AddToQueueCommand), nameof(AddIntoQueueCommand), nameof(CleanUpCommand))]
+    [NotifyPropertyChangedFor(nameof(AddIntoText), nameof(AddAsFolderText), nameof(CanAdd))]
     public partial DriveUploadFolderViewModel? SelectedDriveFolder { get; set; }
 
     [ObservableProperty]
@@ -315,22 +317,46 @@ public sealed partial class UploadViewModel : ObservableObject
         }
     }
 
-    /// <summary>Adds <paramref name="local"/> to the queue, to go into <paramref name="target"/>; warns first if it could be uploaded twice.</summary>
-    public void Drop(LocalUploadFolderViewModel local, DriveUploadFolderViewModel target)
+    /// <summary>
+    /// Adds <paramref name="local"/> to the queue, to go into <paramref name="target"/>; warns first if it could
+    /// be uploaded twice. With <paramref name="intoFolder"/> its photos go straight into the Drive folder;
+    /// otherwise into a folder named after it there.
+    /// </summary>
+    public void Drop(LocalUploadFolderViewModel local, DriveUploadFolderViewModel target, bool intoFolder)
     {
         ShowDropTarget(null);
         if (CanDropOn(target))
         {
-            RequestAdd(local, target);
+            RequestAdd(local, target, intoFolder);
         }
     }
 
+    /// <summary>The menu choice that puts the photos straight into the Drive folder, e.g. "Put the photos in "Summer"".</summary>
+    public static string IntoFolderChoice(DriveUploadFolderViewModel target) => $"Put the photos in \"{target.Name}\"";
+
+    /// <summary>The menu choice that makes a folder for them, e.g. "Create the folder "Inbox" in "Summer"".</summary>
+    public static string AsFolderChoice(LocalUploadFolderViewModel local, DriveUploadFolderViewModel target) =>
+        $"Create the folder \"{local.Name}\" in \"{target.Name}\"";
+
+    /// <summary>The choices for the Add to queue button, for the selected folders.</summary>
+    public string AddIntoText => SelectedDriveFolder is { IsPlaceholder: false } target ? IntoFolderChoice(target) : "Put the photos in the Google Drive folder";
+
+    public string AddAsFolderText => SelectedLocalFolder is { } local && SelectedDriveFolder is { IsPlaceholder: false } target
+        ? AsFolderChoice(local, target)
+        : "Create the folder in the Google Drive folder";
+
     [RelayCommand(CanExecute = nameof(CanAddToQueue))]
-    private void AddToQueue() => RequestAdd(SelectedLocalFolder!, SelectedDriveFolder!);
+    private void AddToQueue() => RequestAdd(SelectedLocalFolder!, SelectedDriveFolder!, intoFolder: false);
+
+    [RelayCommand(CanExecute = nameof(CanAddToQueue))]
+    private void AddIntoQueue() => RequestAdd(SelectedLocalFolder!, SelectedDriveFolder!, intoFolder: true);
 
     private bool CanAddToQueue() => SelectedLocalFolder is not null && CanDropOn(SelectedDriveFolder);
 
-    private void RequestAdd(LocalUploadFolderViewModel local, DriveUploadFolderViewModel target)
+    /// <summary>The Add to queue button (which opens the two choices) can be used.</summary>
+    public bool CanAdd => CanAddToQueue();
+
+    private void RequestAdd(LocalUploadFolderViewModel local, DriveUploadFolderViewModel target, bool intoFolder)
     {
         CancelAdd();
         var path = PathUtil.Normalize(local.Path);
@@ -351,12 +377,12 @@ public sealed partial class UploadViewModel : ObservableObject
             var when = overlap.IsFinished ? "was uploaded" : "goes";
             AddWarningText = $"{relation} ({when} to {overlap.Destination}). Uploading it to {target.Path} too can put " +
                              "the same photos in Google Drive twice. Add it anyway?";
-            _pendingAdd = (local, target);
+            _pendingAdd = (local, target, intoFolder);
             OnPropertyChanged(nameof(IsConfirmingAdd));
             return;
         }
 
-        Add(path, target);
+        Add(path, target, intoFolder);
     }
 
     [RelayCommand]
@@ -365,7 +391,7 @@ public sealed partial class UploadViewModel : ObservableObject
         if (_pendingAdd is { } pending)
         {
             CancelAdd();
-            Add(PathUtil.Normalize(pending.Local.Path), pending.Drive);
+            Add(PathUtil.Normalize(pending.Local.Path), pending.Drive, pending.IntoFolder);
         }
     }
 
@@ -377,9 +403,9 @@ public sealed partial class UploadViewModel : ObservableObject
         OnPropertyChanged(nameof(IsConfirmingAdd));
     }
 
-    private void Add(string localFolder, DriveUploadFolderViewModel target)
+    private void Add(string localFolder, DriveUploadFolderViewModel target, bool intoFolder)
     {
-        var item = new UploadQueueItemViewModel(localFolder, _driveTreeAccount!, target.Id, target.Path)
+        var item = new UploadQueueItemViewModel(localFolder, _driveTreeAccount!, target.Id, target.Path, intoFolder)
         {
             LocalDisplay = Display(localFolder),
             RemoveAfterUpload = RemoveAfterUploadDefault && CanRemoveAfterUpload,
@@ -907,7 +933,8 @@ public sealed partial class UploadViewModel : ObservableObject
                 }
             });
             var plan = await _uploader.PlanAsync(
-                api, item.LocalFolder, new DriveFolderTarget(item.AccountId, item.DriveFolderId, item.DrivePath), status, cancellationToken);
+                api, item.LocalFolder, new DriveFolderTarget(item.AccountId, item.DriveFolderId, item.DrivePath), status, cancellationToken,
+                item.IntoFolder);
             _step++;
             foreach (var problem in plan.Problems)
             {
@@ -991,13 +1018,14 @@ public sealed partial class UploadViewModel : ObservableObject
 
     // ---- Saving the queue ------------------------------------------------------------------
 
-    private sealed record SavedItem(string Local, string Account, string FolderId, string DrivePath, bool RemoveAfterUpload = false);
+    private sealed record SavedItem(string Local, string Account, string FolderId, string DrivePath, bool RemoveAfterUpload = false,
+        bool IntoFolder = false);
 
     /// <summary>Folders not uploaded yet are remembered, so the queue survives a restart.</summary>
     private void SaveQueue()
     {
         var saved = Queue.Where(i => !i.IsFinished)
-            .Select(i => new SavedItem(i.LocalFolder, i.AccountId, i.DriveFolderId, i.DrivePath, i.RemoveAfterUpload))
+            .Select(i => new SavedItem(i.LocalFolder, i.AccountId, i.DriveFolderId, i.DrivePath, i.RemoveAfterUpload, i.IntoFolder))
             .ToList();
         _journal.SetSetting(QueueSetting, JsonSerializer.Serialize(saved));
     }
@@ -1013,7 +1041,7 @@ public sealed partial class UploadViewModel : ObservableObject
         {
             foreach (var item in JsonSerializer.Deserialize<List<SavedItem>>(json) ?? [])
             {
-                var queued = new UploadQueueItemViewModel(item.Local, item.Account, item.FolderId, item.DrivePath)
+                var queued = new UploadQueueItemViewModel(item.Local, item.Account, item.FolderId, item.DrivePath, item.IntoFolder)
                 {
                     LocalDisplay = Display(item.Local),
                     RemoveAfterUpload = item.RemoveAfterUpload && CanRemoveAfterUpload,
@@ -1055,6 +1083,8 @@ public sealed partial class UploadViewModel : ObservableObject
             StartCommand.NotifyCanExecuteChanged();
             RefreshDriveCommand.NotifyCanExecuteChanged();
             AddToQueueCommand.NotifyCanExecuteChanged();
+            AddIntoQueueCommand.NotifyCanExecuteChanged();
+            OnPropertyChanged(nameof(CanAdd));
             CleanUpCommand.NotifyCanExecuteChanged();
             if (_drive.Session.Account?.PermissionId != _driveTreeAccount)
             {
