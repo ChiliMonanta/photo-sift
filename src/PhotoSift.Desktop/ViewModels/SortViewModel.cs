@@ -39,6 +39,7 @@ public sealed partial class SortViewModel : ObservableObject
         _thumbnails = thumbnails;
         _settings = settings;
         LibraryFolder = settings?.GetSetting(LibrarySetting);
+        LoadFavorites();
     }
 
     /// <summary>The folder tree; one root, the library folder.</summary>
@@ -59,7 +60,8 @@ public sealed partial class SortViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(NewFolderCommand), nameof(MoveCommand), nameof(RenameFolderCommand),
-        nameof(DeleteFolderCommand))]
+        nameof(DeleteFolderCommand), nameof(AddFavoriteCommand), nameof(RemoveSelectedFavoriteCommand))]
+    [NotifyPropertyChangedFor(nameof(IsSelectedFolderFavorite))]
     public partial SortFolderViewModel? SelectedFolder { get; set; }
 
     [ObservableProperty]
@@ -126,6 +128,7 @@ public sealed partial class SortViewModel : ObservableObject
         {
             LibraryFolder = folder;
             _settings?.SetSetting(LibrarySetting, folder);
+            LoadFavorites();
             await LoadTreeAsync(selectPath: folder);
         }
     }
@@ -299,6 +302,10 @@ public sealed partial class SortViewModel : ObservableObject
         }
 
         var value = newValue;
+        foreach (var favorite in Favorites)
+        {
+            favorite.IsCurrent = value is not null && PathUtil.Comparer.Equals(favorite.Path, value.Path);
+        }
 
         FolderToDelete = null;
         _ = LoadPhotosAsync(value);
@@ -346,6 +353,7 @@ public sealed partial class SortViewModel : ObservableObject
 
             await _sorter.MoveFolderToTrashAsync(folder.Path);
             _lastMove = null;
+            ForgetFavoritesIn(folder.Path);
             StatusText = $"Moved \"{folder.DisplayPath}\" to the trash.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -807,6 +815,11 @@ public sealed partial class SortViewModel : ObservableObject
                 : f.Path)
             .ToHashSet(PathUtil.Comparer);
 
+        if (renamed is { } moved)
+        {
+            MoveFavorites(moved.From, moved.To);
+        }
+
         IsBusy = true;
         if (!keepStatus)
         {
@@ -844,6 +857,7 @@ public sealed partial class SortViewModel : ObservableObject
             Folders.Clear();
             AllFolders.Clear();
             Photos.Clear();
+            ResolveFavorites();
             StatusText = $"The folder could not be read: {ex.Message}";
         }
         finally
@@ -978,6 +992,7 @@ public sealed partial class SortViewModel : ObservableObject
         }
 
         MoveTarget = target is not null && AllFolders.Contains(target) ? target : null;
+        ResolveFavorites();
 
         void AddWithChildren(SortFolderViewModel folder)
         {
@@ -1043,8 +1058,11 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
 
     /// <summary>Photos and videos directly in this folder.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Label))]
+    [NotifyPropertyChangedFor(nameof(Label), nameof(CountText))]
     public partial int PhotoCount { get; set; } = photoCount;
+
+    /// <summary>"(12)", or nothing for a folder without photos (as in <see cref="Label"/>).</summary>
+    public string CountText => PhotoCount > 0 ? $"({PhotoCount:N0})" : string.Empty;
 
     [ObservableProperty]
     public partial bool IsExpanded { get; set; }

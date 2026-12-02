@@ -53,6 +53,11 @@ public partial class MainWindow : Window
         SortPhotoGrid.AddHandler(PointerReleasedEvent, OnPhotoPointerReleased, RoutingStrategies.Tunnel);
         SortPhotoArea.AddHandler(KeyDownEvent, OnPhotoKeyDown);
 
+        SortFavoriteList.AddHandler(DragDrop.DragOverEvent, OnFolderDragOver);
+        SortFavoriteList.AddHandler(DragDrop.DragLeaveEvent, OnFolderDragLeave);
+        SortFavoriteList.AddHandler(DragDrop.DropEvent, OnFolderDrop);
+        SortFavoriteList.AddHandler(TappedEvent, OnFavoriteTapped);
+        SortFavoriteList.AddHandler(ContextRequestedEvent, OnFavoriteContextRequested, RoutingStrategies.Tunnel);
         SortFolderTree.AddHandler(DragDrop.DragOverEvent, OnFolderDragOver);
         SortFolderTree.AddHandler(DragDrop.DragLeaveEvent, OnFolderDragLeave);
         SortFolderTree.AddHandler(DragDrop.DropEvent, OnFolderDrop);
@@ -206,12 +211,61 @@ public partial class MainWindow : Window
         {
             sort.NewFolderCommand.Execute(null);
         }
+        else if (FavoriteNumber(e) is { } number)
+        {
+            _ = sort.MoveToFavoriteAsync(number);
+        }
         else
         {
             return;
         }
 
         e.Handled = true;
+    }
+
+    /// <summary>Ctrl+1 … Ctrl+9 (Cmd on macOS): the number of the favorite to move the selected photos to.</summary>
+    private static int? FavoriteNumber(KeyEventArgs e)
+    {
+        if (!IsCtrl(e.KeyModifiers) || e.KeyModifiers.HasFlag(KeyModifiers.Shift) || e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            return null;
+        }
+
+        return e.Key switch
+        {
+            >= Key.D1 and <= Key.D9 => e.Key - Key.D1 + 1,
+            >= Key.NumPad1 and <= Key.NumPad9 => e.Key - Key.NumPad1 + 1,
+            _ => null,
+        };
+    }
+
+    /// <summary>A click on a favorite shows its folder and photos.</summary>
+    private void OnFavoriteTapped(object? sender, TappedEventArgs e)
+    {
+        if (Sort is { } sort && (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Control>()
+                .Select(c => c.DataContext).OfType<SortFavoriteViewModel>().FirstOrDefault() is { } favorite)
+        {
+            sort.OpenFavorite(favorite);
+        }
+    }
+
+    /// <summary>Right-click a favorite: Remove from favorites (only the shortcut; the folder is not touched).</summary>
+    private void OnFavoriteContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (Sort is not { } sort || (e.Source as Control)?.GetSelfAndVisualAncestors().OfType<Control>()
+                .FirstOrDefault(c => c.DataContext is SortFavoriteViewModel) is not { DataContext: SortFavoriteViewModel favorite } target)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var remove = new MenuItem { Header = "Remove from favorites" };
+        ToolTip.SetTip(remove, "Removes the shortcut only; the folder and its photos are not changed.");
+        remove.Click += (_, _) => sort.RemoveFavorite(favorite);
+        var menu = new ContextMenu { Items = { remove } };
+        menu.Closed += (_, _) => target.ContextMenu = null;
+        target.ContextMenu = menu;
+        menu.Open(target);
     }
 
     private static bool IsNewFolderGesture(KeyEventArgs e) =>
@@ -428,6 +482,10 @@ public partial class MainWindow : Window
             // Like File Explorer: to the trash at once, without asking.
             sort.DeletePhotosCommand.Execute(null);
         }
+        else if (FavoriteNumber(e) is { } number)
+        {
+            _ = sort.MoveToFavoriteAsync(number);
+        }
         else
         {
             return;
@@ -470,7 +528,11 @@ public partial class MainWindow : Window
     private void OnFolderDragOver(object? sender, DragEventArgs e)
     {
         var target = FolderAt(e);
-        OpenOnHover(target);
+        if (ReferenceEquals(sender, SortFolderTree))
+        {
+            OpenOnHover(target);
+        }
+
         bool canDrop;
         if (e.DataTransfer.TryGetValue(SortFolderFormat) is { } dragged)
         {
@@ -515,9 +577,14 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>The folder of the tree item under the pointer.</summary>
+    /// <summary>The folder of the tree item, or of the favorite, under the pointer.</summary>
     private static SortFolderViewModel? FolderAt(DragEventArgs e) =>
-        (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<TreeViewItem>().FirstOrDefault()?.DataContext as SortFolderViewModel;
+        (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Control>().Select(c => c switch
+        {
+            TreeViewItem { DataContext: SortFolderViewModel folder } => folder,
+            { DataContext: SortFavoriteViewModel favorite } => favorite.Folder,
+            _ => null,
+        }).FirstOrDefault(f => f is not null);
 
     // ---- Upload: drag a local folder onto a Google Drive folder ------------------------------
 
