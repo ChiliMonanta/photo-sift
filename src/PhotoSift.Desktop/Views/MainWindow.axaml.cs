@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using PhotoSift.Desktop.Services;
 using PhotoSift.Desktop.ViewModels;
 
 namespace PhotoSift.Desktop.Views;
@@ -44,6 +45,12 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        // Show tips: brings back the tips that were closed; shown only when some are.
+        ShowTipsButton.Click += (_, _) => Tips.Current.ShowAll();
+        void UpdateShowTips() => ShowTipsButton.IsVisible = Tips.Current.AnyHidden;
+        Tips.Current.Changed += UpdateShowTips;
+        UpdateShowTips();
 
         // Tunnel, so the photo tiles (toggle buttons) still see their clicks.
         // Tunnel, so the menu is always built for the row's current file before any other menu opens.

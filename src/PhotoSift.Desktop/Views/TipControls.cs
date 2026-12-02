@@ -1,0 +1,111 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using PhotoSift.Desktop.Services;
+
+namespace PhotoSift.Desktop.Views;
+
+/// <summary>
+/// A help tip: a light box with a text and a ✕ that closes it (remembered). The ⓘ next to the section
+/// (<see cref="TipToggle"/>) shows it again.
+/// </summary>
+public sealed class Tip : Border
+{
+    public static readonly StyledProperty<string> KeyProperty = AvaloniaProperty.Register<Tip, string>(nameof(Key), string.Empty);
+
+    public static readonly StyledProperty<string> TextProperty = AvaloniaProperty.Register<Tip, string>(nameof(Text), string.Empty);
+
+    private readonly TextBlock _text = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.8 };
+
+    public Tip()
+    {
+        Classes.Add("tip");
+        CornerRadius = new CornerRadius(4);
+        Padding = new Thickness(8, 4, 4, 4);
+        Background = new SolidColorBrush(Color.FromArgb(0x1A, 0x00, 0x78, 0xD4));
+        var close = new Button
+        {
+            Content = "✕",
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(6, 0),
+            MinWidth = 0,
+            MinHeight = 0,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(6, 0, 0, 0),
+        };
+        ToolTip.SetTip(close, "Hide this tip (click ⓘ to show it again)");
+        close.Click += (_, _) => Tips.Current.Hide(Key);
+        DockPanel.SetDock(close, Dock.Right);
+        Child = new DockPanel { Children = { close, _text } };
+        IsVisible = false;
+    }
+
+    /// <summary>Remembers whether the tip is closed.</summary>
+    public string Key
+    {
+        get => GetValue(KeyProperty);
+        set => SetValue(KeyProperty, value);
+    }
+
+    public string Text
+    {
+        get => GetValue(TextProperty);
+        set => SetValue(TextProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == TextProperty)
+        {
+            _text.Text = Text;
+        }
+        else if (change.Property == KeyProperty)
+        {
+            Update();
+        }
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        Tips.Current.Changed += Update;
+        Update();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        Tips.Current.Changed -= Update;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void Update() => IsVisible = Key.Length > 0 && Tips.Current.IsShown(Key);
+}
+
+/// <summary>The small ⓘ in a section's corner: shows its tip again, or hides it.</summary>
+public sealed class TipToggle : Button
+{
+    public static readonly StyledProperty<string> KeyProperty = AvaloniaProperty.Register<TipToggle, string>(nameof(Key), string.Empty);
+
+    public TipToggle()
+    {
+        Content = "ⓘ";
+        Classes.Add("treeTool");
+        Focusable = false;
+        ToolTip.SetTip(this, "Show or hide the tip");
+        Click += (_, _) => Tips.Current.Toggle(Key);
+    }
+
+    protected override Type StyleKeyOverride => typeof(Button);
+
+    public string Key
+    {
+        get => GetValue(KeyProperty);
+        set => SetValue(KeyProperty, value);
+    }
+
+
+}
