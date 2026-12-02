@@ -258,6 +258,11 @@ Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicat
   * Favorites are listed in the order they were added, with their photo count and shortcut; two favorites with the same name also show their parent folder (`2024/Summer`, `2025/Summer`).
   * They are remembered per photo folder (as paths relative to it). A folder renamed or moved in PhotoSift keeps its favorite; a folder deleted in PhotoSift loses it. A favorite whose folder disappeared outside PhotoSift is shown as "(not found)" until the folder is back (Refresh) or the favorite is removed.
   * **Not yet:** reordering favorites, and favorites outside the photo folder.
+* **Info bar:** a one-line bar under the photos (above **Move selected to**) shows details of the photo with the focus frame, so it follows clicks and the arrow keys. The **ⓘ Info** button turns it on and off (remembered).
+  * **One photo:** name, file size, dimensions (as shown, turned by the camera's orientation), a video's length, when it was taken, the camera or phone, and the position (`59.3293° N, 18.0686° E`). Parts that are not known are left out. The date says where it came from when not from the photo itself: "(from the file name)", or "Modified … (when it was taken is unknown)". The UTC offset is shown when known.
+  * **Map ↗** (shown when there is a position) opens the place on OpenStreetMap in the web browser; nothing is sent anywhere until it is clicked.
+  * **Several selected:** how many, their total size, and the range of dates they were taken (e.g. "Taken 12–14 Jun 2025"), plus how many have no known date. Dates are left out above 500 selected photos.
+  * The details are read from the start of each file the first time it is shown here (in the background), using the metadata reader in section 12. A file that cannot be read says why.
 * **Not yet:** sorting Google Drive folders, and moving sidecar files (e.g. `.xmp`, `.aae`) with their photos.
 
 ---
@@ -267,8 +272,9 @@ Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicat
 * EXIF handling (the ability to copy metadata from a duplicate before deleting it).
 * Support for additional cloud services (OneDrive, Dropbox).
 * **Capture time and place (groundwork for event-based organization and a timeline):** PhotoSift reads when and where a photo or video was taken with its own small reader (no external library), reading only the start of a file and a video's header:
-  * **JPEG:** EXIF capture time (`DateTimeOriginal`, else when digitized or saved), its UTC offset when the camera wrote one, and the GPS position.
-  * **MP4/MOV videos:** Apple's local creation date and ISO 6709 location when present; otherwise the movie header's creation time (UTC, shown in the computer's time zone) and the `©xyz` location (Android).
+  * **JPEG:** EXIF capture time (`DateTimeOriginal`, else when digitized or saved), its UTC offset when the camera wrote one, the GPS position, the camera (make and model), and the size from the frame header (turned by the EXIF orientation).
+  * **PNG:** the size only.
+  * **MP4/MOV videos:** Apple's local creation date, ISO 6709 location and camera when present; otherwise the movie header's creation time (UTC, shown in the computer's time zone) and the `©xyz` location (Android). Also the length, and the video track's size (turned when the track is rotated, as phones do when filming upright).
   * **When the contents say nothing:** a date in the file name (`IMG_20250612_140322`, `PXL_…`, `IMG-20250612-WA0001` (date only), `Screenshot_2025-06-12-14-03-22`, …), else the file's modified date, marked as uncertain.
   * Damaged or unexpected files give no or partial metadata and never stop the app; files that cannot be read are reported. A 0,0 position or an all-zero date counts as none.
   * **Not yet:** HEIC photos (iPhone), PNG and WebP.

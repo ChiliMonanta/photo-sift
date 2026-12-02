@@ -149,8 +149,10 @@ public sealed class MediaMetadataTests : IDisposable
     {
         var bytes = sample switch
         {
-            "jpeg" => Jpeg(Exif.Build(true, Exif.Taken("2025:06:12 14:03:22", "+02:00"), Exif.Gps('N', 59, 19, 45, 'E', 18, 4, 7))),
-            "mp4" => Mp4.File("mp42", Mp4.Box("moov", Mp4.MovieHeader(DateTime.UtcNow), Mp4.Box("udta", Mp4.Xyz("+59.3293+018.0686/")))),
+            "jpeg" => Jpeg(Exif.Build(true, Exif.Taken("2025:06:12 14:03:22", "+02:00"), Exif.Gps('N', 59, 19, 45, 'E', 18, 4, 7),
+                ifd0: [Exif.Ascii(0x010F, "Google"), Exif.Short(0x0112, 6)]), frame: (4032, 3024)),
+            "mp4" => Mp4.File("mp42", Mp4.Box("moov", Mp4.MovieHeader(DateTime.UtcNow, timeScale: 600, duration: 6000),
+                Mp4.Track(1920, 1080, rotated: true), Mp4.Box("udta", Mp4.Xyz("+59.3293+018.0686/")))),
             _ => Mp4.File("qt  ", Mp4.Box("moov", Mp4.MovieHeader(DateTime.UtcNow), Mp4.AppleMetadata(("com.apple.quicktime.creationdate", "2025-06-12T22:03:22+1000")))),
         };
 
@@ -200,6 +202,107 @@ public sealed class MediaMetadataTests : IDisposable
 
         Assert.NotNull(Read(FileWith(100)).Taken);
         Assert.Null(Read(FileWith(200_000)).Taken); // The movie box is beyond the limit: given up, not read for ever.
+    }
+
+    // ---- Size, camera and length --------------------------------------------------------------
+
+    [Fact]
+    public void A_jpeg_gives_its_size_and_camera()
+    {
+        var tiff = Exif.Build(true, Exif.Taken("2025:06:12 14:03:22", null), gps: null,
+            ifd0: [Exif.Ascii(0x010F, "Google"), Exif.Ascii(0x0110, "Pixel 8")]);
+
+        var metadata = Read(Jpeg(tiff, frame: (4032, 3024)));
+
+        Assert.Equal((4032, 3024), (metadata.Width, metadata.Height));
+        Assert.Equal("Google Pixel 8", metadata.Camera);
+        Assert.Null(metadata.Duration);
+    }
+
+    [Theory]
+    [InlineData(1, 4032, 3024)]
+    [InlineData(3, 4032, 3024)]
+    [InlineData(6, 3024, 4032)]
+    [InlineData(8, 3024, 4032)]
+    public void A_jpeg_turned_by_its_orientation_gives_the_size_as_shown(int orientation, int width, int height)
+    {
+        var tiff = Exif.Build(true, [], gps: null, ifd0: [Exif.Short(0x0112, (ushort)orientation)]);
+
+        var metadata = Read(Jpeg(tiff, frame: (4032, 3024)));
+
+        Assert.Equal((width, height), (metadata.Width, metadata.Height));
+    }
+
+    [Theory]
+    [InlineData("Apple", "iPhone 15 Pro", "Apple iPhone 15 Pro")]
+    [InlineData("samsung", "SM-S911B", "samsung SM-S911B")]
+    [InlineData("Canon", "Canon EOS R6", "Canon EOS R6")]
+    [InlineData("", "Pixel 8", "Pixel 8")]
+    [InlineData("NIKON", " ", "NIKON")]
+    public void The_camera_name_does_not_repeat_the_make(string make, string model, string expected)
+    {
+        var tiff = Exif.Build(true, [], gps: null, ifd0: [Exif.Ascii(0x010F, make), Exif.Ascii(0x0110, model)]);
+        Assert.Equal(expected, Read(Jpeg(tiff)).Camera);
+    }
+
+    [Fact]
+    public void A_jpeg_without_exif_still_gives_its_size()
+    {
+        byte[] jpeg = [0xFF, 0xD8, .. Segment(0xE0, new byte[14]), .. Frame(640, 480), 0xFF, 0xDA, 0, 2, 0xFF, 0xD9];
+
+        var metadata = Read(jpeg);
+
+        Assert.Equal((640, 480), (metadata.Width, metadata.Height));
+        Assert.Null(metadata.Taken);
+    }
+
+    [Fact]
+    public void A_png_gives_its_size()
+    {
+        byte[] png = [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, .. "IHDR"u8, .. BigEndian(1920), .. BigEndian(1080), 8, 6, 0, 0, 0];
+
+        var metadata = Read(png);
+
+        Assert.Equal((1920, 1080), (metadata.Width, metadata.Height));
+        Assert.Null(metadata.Taken);
+    }
+
+    [Fact]
+    public void A_video_gives_its_length_size_and_camera()
+    {
+        var moov = Mp4.Box("moov",
+            Mp4.MovieHeader(new DateTime(2025, 6, 12, 12, 0, 0, DateTimeKind.Utc), timeScale: 600, duration: 600 * 83 + 300),
+            Mp4.Track(1920, 1080, rotated: false),
+            Mp4.AppleMetadata(("com.apple.quicktime.make", "Apple"), ("com.apple.quicktime.model", "iPhone 15 Pro")));
+
+        var metadata = Read(Mp4.File("qt  ", moov));
+
+        Assert.Equal(TimeSpan.FromSeconds(83.5), metadata.Duration);
+        Assert.Equal((1920, 1080), (metadata.Width, metadata.Height));
+        Assert.Equal("Apple iPhone 15 Pro", metadata.Camera);
+    }
+
+    [Fact]
+    public void A_video_filmed_upright_gives_its_size_as_shown()
+    {
+        var moov = Mp4.Box("moov", Mp4.MovieHeader(DateTime.UtcNow, version: 1, timeScale: 1000, duration: 5000),
+            Mp4.Track(0, 0, rotated: false), // a sound track first: no picture size
+            Mp4.Track(1920, 1080, rotated: true));
+
+        var metadata = Read(Mp4.File("mp42", moov));
+
+        Assert.Equal((1080, 1920), (metadata.Width, metadata.Height));
+        Assert.Equal(TimeSpan.FromSeconds(5), metadata.Duration);
+    }
+
+    [Fact]
+    public void The_capture_time_can_be_worked_out_from_metadata_already_read()
+    {
+        var modified = new DateTime(2021, 5, 6, 7, 8, 9, DateTimeKind.Utc);
+
+        Assert.Equal(CaptureTimeSource.FileName, MediaMetadataReader.CaptureTimeOf(MediaMetadata.Empty, "IMG_20200101_101010.jpg", modified, Stockholm).Source);
+        var fromDate = MediaMetadataReader.CaptureTimeOf(MediaMetadata.Empty, "holiday.jpg", modified, Stockholm);
+        Assert.Equal((CaptureTimeSource.FileModified, new DateTime(2021, 5, 6, 8, 8, 9)), (fromDate.Source, fromDate.DateTime));
     }
 
     // ---- File names and fallbacks -------------------------------------------------------------
@@ -268,18 +371,24 @@ public sealed class MediaMetadataTests : IDisposable
 
     private static MediaMetadata Read(byte[] bytes) => MediaMetadataReader.Read(new MemoryStream(bytes), Stockholm);
 
-    private static byte[] Segment(byte marker, byte[] payload) =>
+    internal static byte[] Segment(byte marker, byte[] payload) =>
         [0xFF, marker, (byte)((payload.Length + 2) >> 8), (byte)(payload.Length + 2), .. payload];
 
-    /// <summary>A JPEG skeleton: SOI, JFIF, optional segments, EXIF, then a tiny scan and EOI.</summary>
-    private static byte[] Jpeg(byte[] tiff, byte[]? before = null) =>
+    /// <summary>A JPEG skeleton: SOI, JFIF, optional segments, EXIF, an optional frame header, then a tiny scan and EOI.</summary>
+    internal static byte[] Jpeg(byte[] tiff, byte[]? before = null, (int Width, int Height)? frame = null) =>
     [
         0xFF, 0xD8,
         .. Segment(0xE0, [.. "JFIF\0"u8, 1, 1, 0, 0, 1, 0, 1, 0, 0]),
         .. before ?? [],
         .. Segment(0xE1, [.. "Exif\0\0"u8, .. tiff]),
+        .. Segment(0xDB, new byte[65]), // a quantization table, as in real files
+        .. frame is { } f ? Frame(f.Width, f.Height) : [],
         0xFF, 0xDA, 0x00, 0x02, 0x12, 0x34, 0xFF, 0xD9,
     ];
+
+    /// <summary>A baseline start-of-frame segment: precision, height, width, and three components.</summary>
+    internal static byte[] Frame(int width, int height) =>
+        Segment(0xC0, [8, (byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
 
     private static byte[] Header(uint size, string type) => [.. BigEndian(size), .. Encoding.Latin1.GetBytes(type)];
 
@@ -299,12 +408,19 @@ public sealed class MediaMetadataTests : IDisposable
     }
 
     /// <summary>Builds EXIF (TIFF) blocks: IFD0, an Exif IFD, and an optional GPS IFD.</summary>
-    private static class Exif
+    internal static class Exif
     {
         public sealed record Entry(ushort Tag, ushort Type, uint Count, Func<bool, byte[]> Value);
 
         public static Entry Ascii(ushort tag, string text) =>
             new(tag, 2, (uint)text.Length + 1, _ => [.. Encoding.ASCII.GetBytes(text), 0]);
+
+        public static Entry Short(ushort tag, ushort value) => new(tag, 3, 1, little =>
+        {
+            var bytes = new byte[2];
+            Write16(bytes, 0, value, little);
+            return bytes;
+        });
 
         public static Entry[] Taken(string dateTime, string? offset) =>
             offset is null ? [Ascii(0x9003, dateTime)] : [Ascii(0x9003, dateTime), Ascii(0x9011, offset)];
@@ -428,7 +544,7 @@ public sealed class MediaMetadataTests : IDisposable
     }
 
     /// <summary>Builds MP4/QuickTime boxes.</summary>
-    private static class Mp4
+    internal static class Mp4
     {
         public static byte[] Concat(params byte[][] parts) => parts.SelectMany(p => p).ToArray();
 
@@ -448,7 +564,7 @@ public sealed class MediaMetadataTests : IDisposable
         public static byte[] File(string brand, params byte[][] boxes) =>
             Concat([Box("ftyp", Encoding.Latin1.GetBytes(brand), new byte[4], Encoding.Latin1.GetBytes(brand)), .. boxes]);
 
-        public static byte[] MovieHeader(DateTime? createdUtc, int version = 0)
+        public static byte[] MovieHeader(DateTime? createdUtc, int version = 0, uint timeScale = 0, ulong duration = 0)
         {
             var seconds = createdUtc is { } utc ? (ulong)(utc - new DateTime(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds : 0;
             var payload = new byte[version == 1 ? 112 : 100];
@@ -457,11 +573,15 @@ public sealed class MediaMetadataTests : IDisposable
             {
                 BinaryPrimitives.WriteUInt64BigEndian(payload.AsSpan(4), seconds);
                 BinaryPrimitives.WriteUInt64BigEndian(payload.AsSpan(12), seconds);
+                BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(20), timeScale);
+                BinaryPrimitives.WriteUInt64BigEndian(payload.AsSpan(24), duration);
             }
             else
             {
                 BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4), (uint)seconds);
                 BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(8), (uint)seconds);
+                BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(12), timeScale);
+                BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(16), (uint)duration);
             }
 
             return Box("mvhd", payload);
@@ -475,6 +595,22 @@ public sealed class MediaMetadataTests : IDisposable
             BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(2), 0x15C7);
             text.CopyTo(payload, 4);
             return Box("©xyz", payload);
+        }
+
+        /// <summary>A track with a version 0 track header: its matrix (turned a quarter when rotated) and size.</summary>
+        public static byte[] Track(int width, int height, bool rotated)
+        {
+            var payload = new byte[84];
+            const int one = 0x00010000;
+            int[] matrix = rotated ? [0, one, 0, -one, 0, 0, 0, 0, 0x40000000] : [one, 0, 0, 0, one, 0, 0, 0, 0x40000000];
+            for (var i = 0; i < 9; i++)
+            {
+                BinaryPrimitives.WriteInt32BigEndian(payload.AsSpan(40 + (i * 4)), matrix[i]);
+            }
+
+            BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(76), (uint)width << 16);
+            BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(80), (uint)height << 16);
+            return Box("trak", Box("tkhd", payload), Box("mdia", new byte[8]));
         }
 
         /// <summary>QuickTime metadata: moov/meta with hdlr, keys and ilst (not a full box).</summary>

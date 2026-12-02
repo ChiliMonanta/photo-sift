@@ -32,13 +32,17 @@ public sealed partial class SortViewModel : ObservableObject
     private bool _bulkSelecting;
 
 
-    public SortViewModel(PhotoSorter sorter, IFolderPicker folderPicker, ThumbnailLoader thumbnails, ISettingsStore? settings = null)
+    /// <param name="openLink">Opens a web link in the browser (the Map link in the info bar).</param>
+    public SortViewModel(PhotoSorter sorter, IFolderPicker folderPicker, ThumbnailLoader thumbnails, ISettingsStore? settings = null,
+        Func<Uri, Task<bool>>? openLink = null)
     {
         _sorter = sorter;
         _folderPicker = folderPicker;
         _thumbnails = thumbnails;
         _settings = settings;
+        _openLink = openLink;
         LibraryFolder = settings?.GetSetting(LibrarySetting);
+        ShowInfo = settings?.GetSetting(InfoSetting) != "off";
         LoadFavorites();
     }
 
@@ -104,6 +108,8 @@ public sealed partial class SortViewModel : ObservableObject
         {
             newValue.IsFocused = true;
         }
+
+        UpdateInfo();
     }
 
     [ObservableProperty]
@@ -986,6 +992,7 @@ public sealed partial class SortViewModel : ObservableObject
             : $"{selected:N0} of {Photos.Count:N0} selected";
         MoveCommand.NotifyCanExecuteChanged();
         DeletePhotosCommand.NotifyCanExecuteChanged();
+        UpdateInfo();
     }
 
     private void ShowProblems(MoveReport report)
@@ -1149,6 +1156,21 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     [ObservableProperty]
     public partial bool IsSelected { get; set; }
+
+    /// <summary>Its size, dates, place and camera, once read (see <see cref="GetDetailsAsync"/>); null before.</summary>
+    public PhotoDetails? Details { get; private set; }
+
+    private Task<PhotoDetails>? _details;
+
+    /// <summary>Reads the details from the file the first time (off the UI thread); later calls give the same result.</summary>
+    public Task<PhotoDetails> GetDetailsAsync() => _details ??= ReadDetailsAsync();
+
+    private async Task<PhotoDetails> ReadDetailsAsync()
+    {
+        var details = await Task.Run(() => PhotoDetails.Read(Path, LastWriteUtc));
+        Details = details;
+        return details;
+    }
 
     /// <summary>Has the keyboard focus (shown with a frame).</summary>
     [ObservableProperty]

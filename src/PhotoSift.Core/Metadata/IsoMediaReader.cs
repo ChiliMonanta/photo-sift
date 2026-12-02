@@ -8,7 +8,9 @@ namespace PhotoSift.Core.Metadata;
 /// <summary>What a video's header says about when and where it was recorded.</summary>
 /// <param name="CreatedUtc">The creation time in the movie header (<c>mvhd</c>), which is UTC.</param>
 /// <param name="CreatedLocal">Apple's <c>com.apple.quicktime.creationdate</c>: local time with its offset.</param>
-internal sealed record VideoData(DateTime? CreatedUtc, DateTimeOffset? CreatedLocal, GeoPosition? Position);
+/// <param name="Width">The video track's width as shown (turned when the track is rotated a quarter).</param>
+internal sealed record VideoData(DateTime? CreatedUtc, DateTimeOffset? CreatedLocal, GeoPosition? Position,
+    TimeSpan? Duration = null, int? Width = null, int? Height = null, string? Make = null, string? Model = null);
 
 /// <summary>
 /// Reads the creation time and location of MP4 and QuickTime (MOV) videos, which are ISO base media files
@@ -59,6 +61,10 @@ internal static partial class IsoMediaReader
         }
 
         DateTime? createdUtc = null;
+        TimeSpan? duration = null;
+        (int Width, int Height)? size = null;
+        string? make = null;
+        string? model = null;
         DateTimeOffset? createdLocal = null;
         GeoPosition? appleLocation = null;
         GeoPosition? userDataLocation = null;
@@ -68,7 +74,17 @@ internal static partial class IsoMediaReader
             switch (box.Type)
             {
                 case "mvhd":
-                    createdUtc ??= ReadMovieHeader(walker.Payload(box, 32, allowLonger: true));
+                    var header = walker.Payload(box, 32, allowLonger: true);
+                    createdUtc ??= ReadMovieHeader(header);
+                    duration ??= ReadDuration(header);
+                    break;
+                case "trak":
+                    // The first track with a picture size is the video track (sound tracks have none).
+                    if (size is null && walker.Children(box.PayloadStart, box.End).FirstOrDefault(b => b.Type == "tkhd") is { } trackHeader)
+                    {
+                        size = ReadTrackSize(walker.Payload(trackHeader, 128));
+                    }
+
                     break;
                 case "udta":
                     userDataLocation ??= ReadUserDataLocation(walker, box);
@@ -85,11 +101,14 @@ internal static partial class IsoMediaReader
                         appleLocation ??= ParseIso6709(location);
                     }
 
+                    make ??= items.GetValueOrDefault("com.apple.quicktime.make");
+                    model ??= items.GetValueOrDefault("com.apple.quicktime.model");
+
                     break;
             }
         }
 
-        return new VideoData(createdUtc, createdLocal, appleLocation ?? userDataLocation);
+        return new VideoData(createdUtc, createdLocal, appleLocation ?? userDataLocation, duration, size?.Width, size?.Height, make, model);
     }
 
     /// <summary>The creation time in an <c>mvhd</c> box: seconds since 1904 (UTC); zero means not set.</summary>
@@ -110,6 +129,55 @@ internal static partial class IsoMediaReader
 
         var created = Epoch1904.AddSeconds(seconds);
         return created.Year >= 1970 ? created : null;
+    }
+
+    /// <summary>The length in an <c>mvhd</c> box: a duration in units of its time scale (units per second).</summary>
+    private static TimeSpan? ReadDuration(byte[]? payload)
+    {
+        // Version 0: created, modified, time scale, duration (4 bytes each). Version 1: 8, 8, 4, 8.
+        var (scaleAt, durationAt, durationSize) = payload is { Length: > 0 } && payload[0] == 1 ? (20, 24, 8) : (12, 16, 4);
+        if (payload is null || payload.Length < durationAt + durationSize)
+        {
+            return null;
+        }
+
+        var scale = BinaryPrimitives.ReadUInt32BigEndian(payload.AsSpan(scaleAt));
+        var units = durationSize == 8
+            ? BinaryPrimitives.ReadUInt64BigEndian(payload.AsSpan(durationAt))
+            : BinaryPrimitives.ReadUInt32BigEndian(payload.AsSpan(durationAt));
+        if (scale == 0 || units == 0 || units == (durationSize == 8 ? ulong.MaxValue : uint.MaxValue))
+        {
+            return null; // Not set, or "unknown".
+        }
+
+        var seconds = (double)units / scale;
+        return seconds < TimeSpan.FromDays(7).TotalSeconds ? TimeSpan.FromSeconds(seconds) : null;
+    }
+
+    /// <summary>
+    /// A track's picture size from its <c>tkhd</c> box (16.16 fixed point, at its end), turned when its matrix
+    /// rotates it a quarter (phones filming upright).
+    /// </summary>
+    private static (int Width, int Height)? ReadTrackSize(byte[]? payload)
+    {
+        // Version 0 is 84 bytes, version 1 is 96; the matrix (9 x 4 bytes) comes just before width and height.
+        var sizeAt = payload is { Length: > 0 } && payload[0] == 1 ? 88 : 76;
+        if (payload is null || payload.Length < sizeAt + 8)
+        {
+            return null;
+        }
+
+        var width = (int)(BinaryPrimitives.ReadUInt32BigEndian(payload.AsSpan(sizeAt)) >> 16);
+        var height = (int)(BinaryPrimitives.ReadUInt32BigEndian(payload.AsSpan(sizeAt + 4)) >> 16);
+        if (width == 0 || height == 0)
+        {
+            return null;
+        }
+
+        var matrixAt = sizeAt - 36;
+        var a = BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(matrixAt));
+        var d = BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(matrixAt + 16));
+        return a == 0 && d == 0 ? (height, width) : (width, height);
     }
 
     /// <summary>The <c>©xyz</c> location in the user data box (Android and older Apple videos).</summary>
