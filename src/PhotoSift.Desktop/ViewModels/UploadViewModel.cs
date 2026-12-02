@@ -752,8 +752,13 @@ public sealed partial class UploadViewModel : ObservableObject
                 AddProblem($"{item.LocalName}/{reason}");
             }
 
+            foreach (var reason in report.FoldersKept ?? [])
+            {
+                AddProblem(reason);
+            }
+
             item.StatusText += $" {report.Moved:N0} file(s) ({Formatting.FileSize(report.BytesMoved)}){FoldersText(report)} moved to this computer's trash" +
-                               (report.Kept.Count > 0 ? $", {report.Kept.Count:N0} kept (see Problems)." : ".");
+                               (report.Kept.Count > 0 ? $", {report.Kept.Count:N0} kept (see Problems)." : ".") + FoldersKeptText(report);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -878,13 +883,13 @@ public sealed partial class UploadViewModel : ObservableObject
         {
             var report = await _remover.MoveAsync(cleanUp.Plan, cleanUp.Files, status, cancellationToken, keepFolder: LocalFolder);
             _step++;
-            foreach (var reason in report.Kept)
+            foreach (var reason in report.Kept.Concat(report.FoldersKept ?? []))
             {
                 AddProblem(reason);
             }
 
             StatusText = $"{report.Moved:N0} file(s) ({Formatting.FileSize(report.BytesMoved)}){FoldersText(report)} moved to this computer's trash" +
-                         (report.Kept.Count > 0 ? $", {report.Kept.Count:N0} kept (see Problems)." : ".");
+                         (report.Kept.Count > 0 ? $", {report.Kept.Count:N0} kept (see Problems)." : ".") + FoldersKeptText(report);
             if (report.FoldersMoved > 0)
             {
                 await RefreshLocalAsync(); // the emptied folders are gone from the tree
@@ -1030,6 +1035,10 @@ public sealed partial class UploadViewModel : ObservableObject
     /// <summary>" and 2 emptied folder(s)", or nothing.</summary>
     private static string FoldersText(LocalRemovalReport report) =>
         report.FoldersMoved > 0 ? $" and {report.FoldersMoved:N0} emptied folder(s)" : string.Empty;
+
+    /// <summary>" 1 folder kept (see Problems).", or nothing.</summary>
+    private static string FoldersKeptText(LocalRemovalReport report) =>
+        report.FoldersKept is { Count: > 0 } folders ? $" {folders.Count:N0} folder(s) kept (see Problems)." : string.Empty;
 
     private static string Summary(UploadPlan plan) =>
         $"{plan.ToUpload.Count:N0} new files ({Formatting.FileSize(plan.BytesToUpload)}) · " +

@@ -6,7 +6,9 @@ namespace PhotoSift.Core.Upload;
 
 /// <param name="Kept">Files (and folders) that stay on this computer, with the reason.</param>
 /// <param name="FoldersMoved">Folders left empty by the move, moved to the trash too.</param>
-public sealed record LocalRemovalReport(int Moved, long BytesMoved, IReadOnlyList<string> Kept, int FoldersMoved = 0);
+/// <param name="FoldersKept">Folders that held moved files but stay, with the reason (what is left in them, or the error).</param>
+public sealed record LocalRemovalReport(int Moved, long BytesMoved, IReadOnlyList<string> Kept, int FoldersMoved = 0,
+    IReadOnlyList<string>? FoldersKept = null);
 
 /// <summary>The local files whose contents are in Google Drive, found without moving anything.</summary>
 /// <param name="Kept">Files that would stay on this computer, with the reason.</param>
@@ -22,7 +24,9 @@ public sealed record LocalRemovalCheck(IReadOnlyList<ImportItem> InDrive, IReadO
 /// upload (<see cref="UploadPlan.IsInDrive"/>). Files that failed, were not uploaded, or changed
 /// are kept, and other files (e.g. <c>.txt</c>, sidecar files) are left as they are.
 /// Folders this move left empty are moved to the trash too, deepest first: only folders that held a
-/// moved file (or such a folder), never one that was empty already, and never <c>keepFolder</c>.
+/// moved file (or such a folder), never a subfolder that was empty already, and never <c>keepFolder</c>.
+/// The uploaded folder itself goes when it is empty, also when it was empty before (the user asked for it to
+/// go). A folder that held moved files but is kept says why (what it still contains, or the error).
 /// Windows' own hidden files (<c>Thumbs.db</c>, <c>desktop.ini</c>) and macOS's <c>.DS_Store</c> do not
 /// count as contents; they go to the trash with the folder.
 /// </summary>
@@ -109,8 +113,9 @@ public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hashe
             }
         }
 
-        var folders = await MoveEmptyFoldersAsync(plan.LocalFolder, emptied, keepFolder, kept, cancellationToken).ConfigureAwait(false);
-        return new LocalRemovalReport(moved, bytes, kept, folders);
+        var foldersKept = new List<string>();
+        var folders = await MoveEmptyFoldersAsync(plan.LocalFolder, emptied, keepFolder, foldersKept, cancellationToken).ConfigureAwait(false);
+        return new LocalRemovalReport(moved, bytes, kept, folders, foldersKept);
     }
 
     /// <summary>
@@ -121,7 +126,7 @@ public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hashe
         string uploadedFolder, List<string> foldersOfMovedFiles, string? keepFolder, List<string> kept, CancellationToken cancellationToken)
     {
         var top = PathUtil.Normalize(uploadedFolder);
-        var candidates = new HashSet<string>(PathUtil.Comparer);
+        var candidates = new HashSet<string>(PathUtil.Comparer) { top }; // the uploaded folder itself, even if nothing moved
         foreach (var folder in foldersOfMovedFiles)
         {
             for (var f = PathUtil.Normalize(folder); PathUtil.Comparer.Equals(f, top) || PathUtil.IsInFolder(f, top); f = PathUtil.Normalize(Path.GetDirectoryName(f)!))
@@ -144,8 +149,13 @@ public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hashe
 
             try
             {
-                if (!IsEmpty(folder))
+                if (WhatIsLeft(folder) is { } left)
                 {
+                    if (left.Length > 0)
+                    {
+                        kept.Add($"{DisplayName(top, folder)} (folder): kept, because it still contains {left}.");
+                    }
+
                     continue;
                 }
 
@@ -167,17 +177,35 @@ public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hashe
         return moved;
     }
 
-    /// <summary>No subfolders and no files except the OS's own hidden files. Unreadable folders count as not empty.</summary>
-    private static bool IsEmpty(string folder)
+    /// <summary>
+    /// Null when the folder is empty (no subfolders, no files except the OS's own hidden files). Otherwise what
+    /// is left, e.g. "notes.txt, .nomedia (hidden)", or an empty text when the folder is gone or cannot be read.
+    /// </summary>
+    private static string? WhatIsLeft(string folder)
     {
         try
         {
-            return Directory.Exists(folder) &&
-                   !new DirectoryInfo(folder).EnumerateFileSystemInfos().Any(e => e is DirectoryInfo || !SystemFiles.Contains(e.Name));
+            if (!Directory.Exists(folder))
+            {
+                return string.Empty;
+            }
+
+            var left = new DirectoryInfo(folder).EnumerateFileSystemInfos()
+                .Where(e => e is DirectoryInfo || !SystemFiles.Contains(e.Name))
+                .Select(e => e.Name + (e is DirectoryInfo ? " (folder)" : string.Empty) +
+                             (e.Attributes.HasFlag(FileAttributes.Hidden) ? " (hidden)" : string.Empty))
+                .Take(4)
+                .ToList();
+            return left.Count switch
+            {
+                0 => null,
+                4 => string.Join(", ", left.Take(3)) + " and more",
+                _ => string.Join(", ", left),
+            };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return false;
+            return $"something that could not be read ({ex.Message})";
         }
     }
 
