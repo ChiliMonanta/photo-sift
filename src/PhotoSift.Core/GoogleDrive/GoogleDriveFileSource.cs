@@ -28,6 +28,9 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
     // Folder ids containing each scanned file (all ancestors up to My Drive), for master folder checks.
     private readonly ConcurrentDictionary<string, IReadOnlySet<string>> _ancestorsByFile = new(StringComparer.Ordinal);
 
+    // The same folders in order, innermost first, with their display paths (for "keep everything in this folder").
+    private readonly ConcurrentDictionary<string, SourceFolder[]> _foldersByFile = new(StringComparer.Ordinal);
+
     // Thumbnail links from the scan's file listing, so previews need no extra metadata requests.
     private readonly ConcurrentDictionary<string, string> _thumbnailLinks = new(StringComparer.Ordinal);
     private int _refusedThumbnailsInARow;
@@ -77,8 +80,9 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                 continue;
             }
 
-            var pending = new Stack<(string Id, string DisplayPath, string[] Ancestors)>();
-            pending.Push((folderId, DisplayPathOf(chain!), chain!.Select(i => i.Id).ToArray()));
+            var pending = new Stack<(string Id, string DisplayPath, string[] Ancestors, string[] AncestorPaths)>();
+            pending.Push((folderId, DisplayPathOf(chain!), chain!.Select(i => i.Id).ToArray(),
+                chain!.Select((_, i) => DisplayPathOf(chain!.Take(i + 1).ToList())).ToArray()));
 
             while (pending.TryPop(out var current))
             {
@@ -104,7 +108,7 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                     var displayPath = $"{current.DisplayPath}/{child.Name}";
                     if (child.IsFolder)
                     {
-                        pending.Push((child.Id, displayPath, [.. current.Ancestors, child.Id]));
+                        pending.Push((child.Id, displayPath, [.. current.Ancestors, child.Id], [.. current.AncestorPaths, displayPath]));
                     }
                     else if (child.IsShortcut)
                     {
@@ -125,6 +129,10 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                         }
 
                         _ancestorsByFile[location] = current.Ancestors.ToHashSet(StringComparer.Ordinal);
+                        _foldersByFile[location] = current.Ancestors
+                            .Select((id, i) => new SourceFolder(DriveLocations.Folder(account!.PermissionId, id), current.AncestorPaths[i]))
+                            .Reverse()
+                            .ToArray();
                         if (child.ThumbnailLink is { } thumbnailLink)
                         {
                             _thumbnailLinks[location] = thumbnailLink;
@@ -152,6 +160,9 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
         folderAccount == fileAccount &&
         _ancestorsByFile.TryGetValue(file.Path, out var ancestors) &&
         ancestors.Contains(folderId);
+
+    public IReadOnlyList<SourceFolder> ContainingFolders(ScannedFile file) =>
+        _foldersByFile.TryGetValue(file.Path, out var folders) ? folders : [];
 
     public async Task<string?> VerifyAsync(ScannedFile file, CancellationToken cancellationToken)
     {

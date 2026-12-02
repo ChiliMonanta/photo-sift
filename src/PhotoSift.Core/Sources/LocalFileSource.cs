@@ -101,6 +101,18 @@ public sealed class LocalFileSource(IFileHasher hasher, IHashCache? cache = null
 
     public bool IsInFolder(ScannedFile file, string folder) => PathUtil.IsInFolder(file.Path, folder);
 
+    public IReadOnlyList<SourceFolder> ContainingFolders(ScannedFile file)
+    {
+        var folders = new List<SourceFolder>();
+        for (var folder = Path.GetDirectoryName(PathUtil.Normalize(file.Path)); !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+        {
+            var location = PathUtil.Normalize(folder);
+            folders.Add(new SourceFolder(location, location));
+        }
+
+        return folders;
+    }
+
     public async Task<string?> VerifyAsync(ScannedFile file, CancellationToken cancellationToken)
     {
         var info = new FileInfo(file.Path);

@@ -259,6 +259,8 @@
             <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsScanIncomplete}">
               <TextBlock Text="{Binding ScanSummary}" TextWrapping="Wrap" FontWeight="SemiBold" />
             </Border>
+            <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding HasGroups}"
+                       Text="Tick the copies to delete, or right-click a file to keep it and mark its other copies, or to keep everything in its folder." />
           </StackPanel>
 
           <!-- Deletion bar -->
@@ -279,7 +281,8 @@
           </Expander>
 
           <!-- Duplicate groups (virtualized: thumbnails load only for displayed groups) -->
-          <ListBox ItemsSource="{Binding Groups}">
+          <!-- Right-click a file: keep this copy, or keep everything in its folder (built in code) -->
+          <ListBox x:Name="DuplicateGroupList" ItemsSource="{Binding Groups}">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:DuplicateGroupViewModel">
                 <Grid ColumnDefinitions="Auto,16,*" Margin="0,6">
