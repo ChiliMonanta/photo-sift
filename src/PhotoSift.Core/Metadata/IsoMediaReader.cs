@@ -20,8 +20,6 @@ internal sealed record VideoData(DateTime? CreatedUtc, DateTimeOffset? CreatedLo
 /// </summary>
 internal static partial class IsoMediaReader
 {
-    private const int MaxBoxes = 10_000;
-    private const int MaxDepth = 6;
     private const int MaxSmallBox = 64 * 1024;
 
     // Brands of still images in the same container format (HEIC/AVIF): not videos.
@@ -37,6 +35,10 @@ internal static partial class IsoMediaReader
     };
 
     private static readonly DateTime Epoch1904 = new(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>Whether the first bytes of a file look like a HEIC/HEIF (or AVIF) photo.</summary>
+    public static bool LooksLikeHeif(ReadOnlySpan<byte> head) =>
+        head.Length >= 12 && head.Slice(4, 4).SequenceEqual("ftyp"u8) && ImageBrands.Contains(Encoding.Latin1.GetString(head.Slice(8, 4)));
 
     /// <summary>Whether the first bytes of a file look like an MP4/MOV video.</summary>
     public static bool LooksLikeVideo(ReadOnlySpan<byte> head)
@@ -301,91 +303,4 @@ internal static partial class IsoMediaReader
 
     [GeneratedRegex(@"^(?<lat>[+-]\d{1,2}(?:\.\d+)?)(?<lon>[+-]\d{1,3}(?:\.\d+)?)")]
     private static partial Regex Iso6709Pattern();
-
-    /// <summary>A box: its type, where its contents start, and where it ends.</summary>
-    private sealed record Box(uint Code, long PayloadStart, long End)
-    {
-        public string Type { get; } = Encoding.Latin1.GetString(
-        [
-            (byte)(Code >> 24), (byte)(Code >> 16), (byte)(Code >> 8), (byte)Code,
-        ]);
-    }
-
-    /// <summary>Walks boxes within bounds, counting every box read so a hostile file cannot make it run long.</summary>
-    private sealed class BoxWalker(Stream stream)
-    {
-        private int _boxes;
-        private int _depth;
-
-        public IEnumerable<Box> Children(long start, long end)
-        {
-            if (++_depth > MaxDepth)
-            {
-                _depth--;
-                yield break;
-            }
-
-            try
-            {
-                var at = start;
-                end = Math.Min(end, stream.Length);
-                while (at <= end - 8 && ++_boxes <= MaxBoxes)
-                {
-                    if (StreamBytes.TryReadAt(stream, at, 8) is not { } header)
-                    {
-                        yield break;
-                    }
-
-                    long size = BinaryPrimitives.ReadUInt32BigEndian(header);
-                    var code = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4));
-                    var headerSize = 8L;
-                    if (size == 1)
-                    {
-                        // A 64-bit size follows the type.
-                        if (StreamBytes.TryReadAt(stream, at + 8, 8) is not { } large)
-                        {
-                            yield break;
-                        }
-
-                        var largeSize = BinaryPrimitives.ReadUInt64BigEndian(large);
-                        size = largeSize > long.MaxValue ? -1 : (long)largeSize;
-                        headerSize = 16;
-                    }
-                    else if (size == 0)
-                    {
-                        size = end - at; // The box runs to the end of its parent.
-                    }
-
-                    if (size < headerSize || size > end - at)
-                    {
-                        yield break; // Damaged or truncated: nothing after it can be trusted.
-                    }
-
-                    yield return new Box(code, at + headerSize, at + size);
-                    at += size;
-                }
-            }
-            finally
-            {
-                _depth--;
-            }
-        }
-
-        /// <summary>A box's contents if they are at most <paramref name="max"/> bytes (or, with <paramref name="allowLonger"/>, their start).</summary>
-        public byte[]? Payload(Box box, int max, bool allowLonger = false)
-        {
-            var length = box.End - box.PayloadStart;
-            if (length > max)
-            {
-                if (!allowLonger)
-                {
-                    return null;
-                }
-
-                length = max;
-            }
-
-            return StreamBytes.TryReadAt(stream, box.PayloadStart, (int)length);
-        }
-    }
 }

@@ -35,6 +35,15 @@ internal static class ExifReader
     private const ushort TagOffsetTime = 0x9010;
     private const ushort TagOffsetTimeOriginal = 0x9011;
     private const ushort TagOffsetTimeDigitized = 0x9012;
+    private const ushort TagSubSecTime = 0x9290;
+    private const ushort TagSubSecTimeOriginal = 0x9291;
+    private const ushort TagSubSecTimeDigitized = 0x9292;
+    private const ushort TagGpsTimeStamp = 0x0007;
+    private const ushort TagGpsDateStamp = 0x001D;
+
+    // A time zone worked out from the GPS time must be a whole quarter hour within this margin (the GPS
+    // time is when the position was fixed, which can be a little before the photo).
+    private static readonly TimeSpan GpsMargin = TimeSpan.FromMinutes(3);
     private const ushort TagGpsLatitudeRef = 0x0001;
     private const ushort TagGpsLatitude = 0x0002;
     private const ushort TagGpsLongitudeRef = 0x0003;
@@ -198,22 +207,28 @@ internal static class ExifReader
             : null;
 
         // The time the photo was taken; older or edited files may only have when it was digitized or saved.
+        // Fractions of a second (SubSecTime…) keep bursts in order. The time zone, when the camera did not
+        // write one, can be worked out from the GPS time, which is UTC.
         (DateTime? Taken, TimeSpan? Offset) time = (null, null);
-        foreach (var (ifd, dateTag, offsetTag) in new[]
+        foreach (var (ifd, dateTag, offsetTag, subSecTag) in new[]
                  {
-                     (exif, TagDateTimeOriginal, TagOffsetTimeOriginal),
-                     (exif, TagDateTimeDigitized, TagOffsetTimeDigitized),
-                     (ifd0, TagDateTime, TagOffsetTime),
+                     (exif, TagDateTimeOriginal, TagOffsetTimeOriginal, TagSubSecTimeOriginal),
+                     (exif, TagDateTimeDigitized, TagOffsetTimeDigitized, TagSubSecTimeDigitized),
+                     (ifd0, TagDateTime, TagOffsetTime, TagSubSecTime),
                  })
         {
             if (ifd is not null && ifd.TryGetValue(dateTag, out var dateEntry) && ParseDateTime(reader.Ascii(dateEntry)) is { } taken)
             {
-                // OffsetTime belongs to IFD0's DateTime but is stored in the Exif IFD.
-                var offsets = offsetTag == TagOffsetTime ? exif : ifd;
-                var offset = offsets is not null && offsets.TryGetValue(offsetTag, out var offsetEntry)
+                // OffsetTime and SubSecTime belong to IFD0's DateTime but are stored in the Exif IFD.
+                var extras = offsetTag == TagOffsetTime ? exif : ifd;
+                var offset = extras is not null && extras.TryGetValue(offsetTag, out var offsetEntry)
                     ? ParseOffset(reader.Ascii(offsetEntry))
                     : null;
-                time = (taken, offset);
+                offset ??= gps is null ? null : OffsetFromGps(taken, GpsTime(reader, gps));
+                var fraction = extras is not null && extras.TryGetValue(subSecTag, out var subSecEntry)
+                    ? ParseSubSeconds(reader.Ascii(subSecEntry))
+                    : TimeSpan.Zero;
+                time = (taken + fraction, offset);
                 break;
             }
         }
@@ -250,6 +265,51 @@ internal static class ExifReader
         result.Year >= 1900
             ? result
             : null;
+
+    /// <summary>The UTC time of the GPS fix: GPSDateStamp ("2025:06:12") and GPSTimeStamp (hours, minutes, seconds).</summary>
+    private static DateTime? GpsTime(TiffReader reader, Dictionary<ushort, TiffEntry> gps)
+    {
+        if (!gps.TryGetValue(TagGpsDateStamp, out var dateEntry) || !gps.TryGetValue(TagGpsTimeStamp, out var timeEntry) ||
+            reader.Ascii(dateEntry) is not { Length: >= 10 } dateText ||
+            !DateTime.TryParseExact(dateText[..10], "yyyy':'MM':'dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
+            reader.Rationals(timeEntry, 3) is not [var hours, var minutes, var seconds] ||
+            hours is < 0 or >= 24 || minutes is < 0 or >= 60 || seconds is < 0 or >= 61)
+        {
+            return null;
+        }
+
+        return date.AddHours(Math.Floor(hours)).AddMinutes(Math.Floor(minutes)).AddSeconds(Math.Floor(seconds));
+    }
+
+    /// <summary>
+    /// The camera's time zone from the difference between its clock and the GPS time (UTC): a whole quarter
+    /// hour, within a few minutes, and at most 14 hours; otherwise unknown.
+    /// </summary>
+    internal static TimeSpan? OffsetFromGps(DateTime local, DateTime? utc)
+    {
+        if (utc is not { } gpsUtc)
+        {
+            return null;
+        }
+
+        var difference = local - gpsUtc;
+        var quarters = Math.Round(difference.TotalMinutes / 15);
+        var offset = TimeSpan.FromMinutes(quarters * 15);
+        return (difference - offset).Duration() <= GpsMargin && offset.Duration() <= TimeSpan.FromHours(14) ? offset : null;
+    }
+
+    /// <summary>"123" → 0.123 s; "5" → 0.5 s. Anything else (or nothing) gives zero.</summary>
+    internal static TimeSpan ParseSubSeconds(string? value)
+    {
+        var digits = value?.Trim();
+        if (string.IsNullOrEmpty(digits) || !digits.All(char.IsAsciiDigit))
+        {
+            return TimeSpan.Zero;
+        }
+
+        digits = digits.Length > 7 ? digits[..7] : digits.PadRight(7, '0');
+        return TimeSpan.FromTicks(long.Parse(digits, CultureInfo.InvariantCulture)); // 7 digits = 100 ns ticks
+    }
 
     /// <summary>"+02:00" or "-05:30".</summary>
     internal static TimeSpan? ParseOffset(string? value)
@@ -332,6 +392,30 @@ internal static class ExifReader
             var bytes = _data.Slice(entry.ValueOffset, (int)entry.Count);
             var end = bytes.IndexOf((byte)0);
             return Encoding.ASCII.GetString(end >= 0 ? bytes[..end] : bytes).Trim();
+        }
+
+        /// <summary>The first <paramref name="count"/> RATIONAL values; null when there are fewer or one divides by zero.</summary>
+        public double[]? Rationals(TiffEntry entry, int count)
+        {
+            if (entry.Type != 5 || entry.Count < count)
+            {
+                return null;
+            }
+
+            var values = new double[count];
+            for (var i = 0; i < count; i++)
+            {
+                var numerator = StreamBytes.U32(_data, entry.ValueOffset + (i * 8), littleEndian);
+                var denominator = StreamBytes.U32(_data, entry.ValueOffset + (i * 8) + 4, littleEndian);
+                if (denominator == 0)
+                {
+                    return null;
+                }
+
+                values[i] = (double)numerator / denominator;
+            }
+
+            return values;
         }
 
         /// <summary>Degrees, minutes and seconds (three RATIONALs) as degrees.</summary>
