@@ -17,6 +17,8 @@ public sealed partial class SortViewModel
     /// <summary>More selected photos than this: the summary leaves out their dates (reading them all would take long).</summary>
     public const int MaxPhotosForDates = 500;
 
+    // Coordinates, links and lengths use a fixed format (a decimal point, so they can be pasted into map
+    // services); dates and times follow the system's settings.
     private static readonly CultureInfo Culture = CultureInfo.InvariantCulture;
 
     private readonly Func<Uri, Task<bool>>? _openLink;
@@ -191,9 +193,10 @@ public sealed partial class SortViewModel
 
     private static string DescribeTime(CaptureTime time)
     {
+        // The system's short date and time, e.g. "2025-06-12 14:03" (Swedish) or "6/12/2025 2:03 PM" (US English).
         var text = time.HasTimeOfDay
-            ? time.DateTime.ToString("d MMM yyyy HH:mm", Culture)
-            : time.DateTime.ToString("d MMM yyyy", Culture);
+            ? time.DateTime.ToString("g", CultureInfo.CurrentCulture)
+            : time.DateTime.ToString("d", CultureInfo.CurrentCulture);
         var offset = time.Offset is { } o && time.Source != CaptureTimeSource.FileModified
             ? $" (UTC{(o < TimeSpan.Zero ? "-" : "+")}{o.Duration().ToString(@"hh\:mm", Culture)})"
             : string.Empty;
@@ -210,22 +213,16 @@ public sealed partial class SortViewModel
         string.Create(Culture, $"{Math.Abs(position.Latitude):0.0000}° {(position.Latitude < 0 ? "S" : "N")}, " +
                                $"{Math.Abs(position.Longitude):0.0000}° {(position.Longitude < 0 ? "W" : "E")}");
 
-    /// <summary>"12 Jun 2025", "12–14 Jun 2025", "28 May – 3 Jun 2025", or "28 Dec 2024 – 3 Jan 2025".</summary>
+    /// <summary>
+    /// The days from <paramref name="first"/> to <paramref name="last"/> in the system's short date format,
+    /// e.g. "2025-06-12 – 2025-06-14" (Swedish); one date when they are on the same day.
+    /// </summary>
     public static string DateRange(DateTime first, DateTime last)
     {
-        if (first.Date == last.Date)
-        {
-            return first.ToString("d MMM yyyy", Culture);
-        }
-
-        if (first.Year == last.Year && first.Month == last.Month)
-        {
-            return $"{first.Day}–{last.ToString("d MMM yyyy", Culture)}";
-        }
-
-        return first.Year == last.Year
-            ? $"{first.ToString("d MMM", Culture)} – {last.ToString("d MMM yyyy", Culture)}"
-            : $"{first.ToString("d MMM yyyy", Culture)} – {last.ToString("d MMM yyyy", Culture)}";
+        var culture = CultureInfo.CurrentCulture;
+        return first.Date == last.Date
+            ? first.ToString("d", culture)
+            : $"{first.ToString("d", culture)} – {last.ToString("d", culture)}";
     }
 }
 
