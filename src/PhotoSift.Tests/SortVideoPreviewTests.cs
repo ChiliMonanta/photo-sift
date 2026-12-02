@@ -132,6 +132,19 @@ public sealed class SortVideoPreviewTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task The_system_launcher_never_starts_anything_but_a_photo_or_video()
+    {
+        // Programs, scripts and other files are refused before anything is started.
+        var program = _temp.WriteBytes("Photos/Inbox/setup.exe", [0x4D, 0x5A]);
+        var script = _temp.WriteBytes("Photos/Inbox/run.bat", [0x40]);
+        var launcher = new FileLauncher();
+
+        Assert.False(await launcher.OpenAsync(program));
+        Assert.False(await launcher.OpenAsync(script));
+        Assert.False(await launcher.OpenAsync(_temp.PathOf("Photos/Inbox/missing.mov")));
+    }
+
     private sealed class FakeLauncher : IFileLauncher
     {
         public List<string> Opened { get; } = [];

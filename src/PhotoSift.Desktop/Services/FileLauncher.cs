@@ -1,5 +1,5 @@
-using Avalonia.Controls;
-using Avalonia.Platform.Storage;
+using System.Diagnostics;
+using PhotoSift.Core.Import;
 
 namespace PhotoSift.Desktop.Services;
 
@@ -10,7 +10,31 @@ public interface IFileLauncher
     Task<bool> OpenAsync(string path);
 }
 
-public sealed class FileLauncher(TopLevel owner) : IFileLauncher
+/// <summary>
+/// Opens photos and videos the way the system's file manager does. On Windows, File Explorer opens the file
+/// (as a double-click there would): starting the app directly fails for Store apps such as Media Player or
+/// Photos in some cases ("Server execution failed"), and Avalonia's launcher then gives up without a word.
+/// On macOS <c>open</c>, on Linux <c>xdg-open</c>. Only photo and video files are opened, never programs.
+/// </summary>
+public sealed class FileLauncher : IFileLauncher
 {
-    public Task<bool> OpenAsync(string path) => owner.Launcher.LaunchFileInfoAsync(new FileInfo(path));
+    public Task<bool> OpenAsync(string path) => Task.Run(() => Open(path));
+
+    private static bool Open(string path)
+    {
+        var full = Path.GetFullPath(path);
+        if (!File.Exists(full) || !MediaFormats.IsSupported(full))
+        {
+            return false; // only photos and videos: a program or script is never started from here
+        }
+
+        var start = new ProcessStartInfo(
+            OperatingSystem.IsWindows() ? "explorer.exe" : OperatingSystem.IsMacOS() ? "open" : "xdg-open")
+        {
+            UseShellExecute = false,
+        };
+        start.ArgumentList.Add(full);
+        using var process = Process.Start(start);
+        return process is not null;
+    }
 }
