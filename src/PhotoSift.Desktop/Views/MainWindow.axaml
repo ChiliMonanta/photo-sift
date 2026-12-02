@@ -601,7 +601,8 @@
                     <Button Content="Cancel" Command="{Binding ConfirmCleanUpCancelCommand}" IsVisible="{Binding ConfirmCleanUpCommand.IsRunning}" />
                     <Button Content="Remove" Command="{Binding RemoveFromQueueCommand}"
                             ToolTip.Tip="Removes the selected folder from the queue. Nothing is changed in Google Drive." />
-                    <Button Content="Clear finished" Command="{Binding ClearFinishedCommand}" />
+                    <Button Content="Clear" Command="{Binding ClearQueueCommand}"
+                            ToolTip.Tip="Empties the queue, also folders not uploaded yet. Nothing is changed on this computer or in Google Drive." />
                     <Button Content="Check" Command="{Binding CheckCommand}"
                             ToolTip.Tip="Counts the new files in each queued folder, without uploading anything." />
                     <Button Content="Upload" Command="{Binding StartCommand}" Classes="accent" />
