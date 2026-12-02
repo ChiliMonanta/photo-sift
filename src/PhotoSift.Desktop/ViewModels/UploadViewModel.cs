@@ -170,6 +170,17 @@ public sealed partial class UploadViewModel : ObservableObject
     [ObservableProperty]
     public partial string CurrentFileText { get; private set; } = string.Empty;
 
+    /// <summary>The total upload speed of the current (or last) upload, for the graph; sampled every second.</summary>
+    public SpeedHistory Speed { get; } = new();
+
+    /// <summary>The graph shows once an upload has sent something, and stays until the next upload.</summary>
+    [ObservableProperty]
+    public partial bool HasSpeedHistory { get; private set; }
+
+    // Bytes sent in this upload run: by the folders done before, and in total (for the speed graph).
+    private long _bytesBeforeFolder;
+    private long _bytesSent;
+
     /// <summary>Reads both trees at startup.</summary>
     public async Task InitializeAsync()
     {
@@ -634,6 +645,11 @@ public sealed partial class UploadViewModel : ObservableObject
         SetBusy(true);
         ClearProblems();
         SummaryText = string.Empty;
+        Speed.Clear();
+        HasSpeedHistory = false;
+        _bytesBeforeFolder = _bytesSent = 0;
+        using var sampling = new CancellationTokenSource();
+        var sampler = SampleSpeedAsync(sampling.Token);
         int uploaded = 0, failed = 0, folders = 0;
         string? stopped = null;
         try
@@ -664,6 +680,7 @@ public sealed partial class UploadViewModel : ObservableObject
 
                 item.State = UploadQueueState.Uploading;
                 item.StatusText = $"Uploading {plan.ToUpload.Count:N0} file(s)…";
+                _bytesBeforeFolder = _bytesSent;
                 IsProgressIndeterminate = false;
                 ProgressMaximum = Math.Max(1, plan.BytesToUpload);
                 ProgressValue = 0;
@@ -693,6 +710,11 @@ public sealed partial class UploadViewModel : ObservableObject
                 _step++;
                 uploaded += report.UploadedCount;
                 failed += report.FailedCount;
+
+                // The speed graph counts the folder's sent bytes from the result too: the last progress report
+                // can arrive after this point.
+                _bytesSent = Math.Max(_bytesSent, _bytesBeforeFolder + report.Outcomes
+                    .Where(o => o.Status == UploadOutcomeStatus.Uploaded).Sum(o => o.Item.File.Size));
                 foreach (var outcome in report.Outcomes.Where(o => o.Status == UploadOutcomeStatus.Failed))
                 {
                     AddProblem($"{item.LocalName}/{outcome.Item.File.RelativePath}: {outcome.Reason}");
@@ -739,6 +761,8 @@ public sealed partial class UploadViewModel : ObservableObject
         }
         finally
         {
+            await sampling.CancelAsync();
+            await sampler;
             SaveQueue();
             SetBusy(false);
             if (_foldersRemoved)
@@ -1108,8 +1132,40 @@ public sealed partial class UploadViewModel : ObservableObject
         item.StatusText = text;
     }
 
+    /// <summary>Every second while uploading: the bytes sent in that second, for the graph (0 when it is stuck).</summary>
+    private async Task SampleSpeedAsync(CancellationToken cancellationToken)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var lastTime = TimeSpan.Zero;
+        var lastBytes = 0L;
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+                var now = clock.Elapsed;
+                var sent = _bytesSent;
+                Speed.Add((sent - lastBytes) / Math.Max(0.001, (now - lastTime).TotalSeconds));
+                HasSpeedHistory |= sent > 0;
+                (lastTime, lastBytes) = (now, sent);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The upload ended: a last sample for what arrived since the last one (a request's bytes count
+            // when it finishes, so the end of an upload can fall between two samples).
+            var now = clock.Elapsed;
+            if (_bytesSent > lastBytes)
+            {
+                Speed.Add((_bytesSent - lastBytes) / Math.Max(0.001, (now - lastTime).TotalSeconds));
+                HasSpeedHistory = true;
+            }
+        }
+    }
+
     private void ShowProgress(UploadProgress p)
     {
+        _bytesSent = Math.Max(_bytesSent, _bytesBeforeFolder + p.UploadedBytes);
         ProgressValue = p.UploadedBytes;
         FilesLeftText = $"{p.FilesLeft:N0} of {p.TotalFiles:N0} files left · " +
                         $"{Formatting.FileSize(p.UploadedBytes)} of {Formatting.FileSize(p.TotalBytes)}" +

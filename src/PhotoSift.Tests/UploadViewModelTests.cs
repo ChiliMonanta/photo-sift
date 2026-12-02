@@ -255,6 +255,51 @@ public sealed class UploadViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_upload_speed_is_recorded_every_second_for_the_graph()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
+        _api.ChunkLatency = TimeSpan.FromMilliseconds(1300); // each file takes over a second
+
+        await upload.StartCommand.ExecuteAsync(null);
+
+        Assert.True(upload.HasSpeedHistory);
+        Assert.NotEmpty(upload.Speed.Points);
+        Assert.Equal("Upload finished: 2 uploaded.", upload.StatusText);
+    }
+
+    [Fact]
+    public async Task Cancel_upload_stops_it_and_Upload_continues_without_duplicates()
+    {
+        _temp.WriteImage("Library/Pixel 8/DCIM/IMG_5.jpg", seed: 5);
+        _temp.WriteImage("Library/Pixel 8/DCIM/IMG_6.jpg", seed: 6);
+        var (_, upload) = await CreateAsync();
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
+        _api.ChunkLatency = TimeSpan.FromSeconds(2);
+
+        var running = upload.StartCommand.ExecuteAsync(null);
+        for (var i = 0; i < 100 && _api.StartedUploads.Count == 0; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(upload.StartCommand.IsRunning);
+        upload.StartCancelCommand.Execute(null);
+        await running;
+
+        Assert.Equal("Upload canceled. Click Upload to continue.", upload.StatusText);
+        Assert.Equal(UploadQueueState.Waiting, upload.Queue[0].State);
+        Assert.StartsWith("Canceled:", upload.Queue[0].StatusText);
+
+        _api.ChunkLatency = TimeSpan.Zero;
+        await upload.StartCommand.ExecuteAsync(null);
+
+        Assert.True(upload.Queue[0].IsFinished);
+        Assert.Equal(4, _api.Items.Count(i => i.Name.StartsWith("IMG_", StringComparison.Ordinal)));
+        Assert.DoesNotContain(_api.Items, i => i.Name.Contains("(2)", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Check_counts_the_new_files_without_uploading()
     {
         var (_, upload) = await CreateAsync();
