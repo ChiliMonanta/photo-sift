@@ -302,6 +302,16 @@ public sealed partial class SortViewModel : ObservableObject
         }
 
         var value = newValue;
+        if (oldValue is not null)
+        {
+            oldValue.IsCurrent = false;
+        }
+
+        if (value is not null)
+        {
+            value.IsCurrent = true;
+        }
+
         foreach (var favorite in Favorites)
         {
             favorite.IsCurrent = value is not null && PathUtil.Comparer.Equals(favorite.Path, value.Path);
@@ -1076,6 +1086,21 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
 
     [ObservableProperty]
     public partial bool IsExpanded { get; set; }
+
+    /// <summary>A favorite: its star in the tree is filled and always shown.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Star), nameof(StarToolTip))]
+    public partial bool IsFavorite { get; set; }
+
+    /// <summary>The selected folder: its star is shown even when the pointer is elsewhere.</summary>
+    [ObservableProperty]
+    public partial bool IsCurrent { get; set; }
+
+    public string Star => IsFavorite ? "★" : "☆";
+
+    public string StarToolTip => IsFavorite
+        ? "Remove from favorites (the folder is not changed)"
+        : "Add to favorites (listed above the tree)";
 
     /// <summary>Photos are being dragged over this folder and can be dropped here.</summary>
     [ObservableProperty]

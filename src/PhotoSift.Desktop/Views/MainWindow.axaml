@@ -36,6 +36,30 @@
     <Style Selector="Border.photoTile.focused">
       <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
     </Style>
+    <!-- The star next to each folder in Sort photos: filled and always shown on favorites; an outline
+         on the row under the pointer and on the selected row; hidden (but keeping its place) elsewhere -->
+    <Style Selector="Button.folderStar">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="3,0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Opacity" Value="0" />
+    </Style>
+    <Style Selector="Border.folderRow:pointerover Button.folderStar, Button.folderStar.current, Button.folderStar.favorite">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Button.folderStar:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.folderStar.favorite">
+      <Setter Property="Foreground" Value="#E3A008" />
+    </Style>
+    <Style Selector="Button.folderStar.favorite:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="#E3A008" />
+    </Style>
     <!-- Favorite folders in Sort photos -->
     <Style Selector="Border.favorite">
       <Setter Property="Background" Value="Transparent" />
@@ -378,8 +402,6 @@
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                   <!-- Small toolbar, as in VS Code's Explorer -->
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                    <Button Classes="treeTool" Content="☆" Command="{Binding AddFavoriteCommand}"
-                            ToolTip.Tip="Add the selected folder to favorites" />
                     <Button Classes="treeTool" Command="{Binding NewFolderCommand}" ToolTip.Tip="New folder in the selected folder (Ctrl+Shift+N)">
                       <!-- A folder with a plus -->
                       <Path Stroke="{DynamicResource SystemControlForegroundBaseHighBrush}" StrokeThickness="1.3" Width="16" Height="14" Stretch="None"
@@ -392,12 +414,12 @@
                   <TextBlock Classes="heading" Text="Folders" VerticalAlignment="Center" />
                 </DockPanel>
                 <TextBlock DockPanel.Dock="Bottom" Classes="muted" TextWrapping="Wrap" Margin="0,8,0,0"
-                           Text="Right-click a folder for New folder, Rename (F2), Delete folder and Add to favorites." />
+                           Text="Right-click a folder for New folder, Rename (F2) and Delete folder. Click ☆ to make it a favorite." />
                 <!-- Favorites: shortcuts to drop photos on, or Ctrl+1 … 9 (built-in drag and drop as in the tree) -->
                 <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8" IsVisible="{Binding LibraryFolder, Converter={x:Static ObjectConverters.IsNotNull}}">
                   <TextBlock Text="★ Favorites" FontWeight="SemiBold" />
                   <TextBlock Classes="muted" TextWrapping="Wrap" FontSize="12" IsVisible="{Binding !HasFavorites}"
-                             Text="Right-click a folder and choose Add to favorites, or click ☆. Then drag photos here, or press Ctrl+1 … 9." />
+                             Text="Click ☆ next to a folder in the tree to add it here. Then drag photos onto it, or press Ctrl+1 … 9." />
                   <ScrollViewer MaxHeight="210" HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl x:Name="SortFavoriteList" ItemsSource="{Binding Favorites}" DragDrop.AllowDrop="True">
                       <ItemsControl.ItemTemplate>
@@ -447,8 +469,13 @@
                   </TreeView.Styles>
                   <TreeView.ItemTemplate>
                     <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:SortFolderViewModel">
-                      <Border CornerRadius="3" Padding="4,1" Margin="-4,0"
+                      <Border Classes="folderRow" CornerRadius="3" Padding="4,1" Margin="-4,0"
                               Background="{Binding IsDropTarget, Converter={x:Static svc:DropTargetBrush.Converter}}">
+                        <DockPanel>
+                        <!-- Click to add to or remove from favorites (handled in code; does not select the folder) -->
+                        <Button DockPanel.Dock="Right" Classes="folderStar" Classes.favorite="{Binding IsFavorite}"
+                                Classes.current="{Binding IsCurrent}" Content="{Binding Star}" ToolTip.Tip="{Binding StarToolTip}"
+                                IsVisible="{Binding !IsEditing}" Focusable="False" Margin="6,0,0,0" />
                         <Panel>
                           <TextBlock Text="{Binding Label}" IsVisible="{Binding !IsEditing}" />
                           <!-- Typing a new folder's name, or renaming: Enter saves, Esc cancels -->
@@ -460,6 +487,7 @@
                             </Border>
                           </StackPanel>
                         </Panel>
+                        </DockPanel>
                       </Border>
                     </TreeDataTemplate>
                   </TreeView.ItemTemplate>
