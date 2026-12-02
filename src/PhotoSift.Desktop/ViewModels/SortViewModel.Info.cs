@@ -148,7 +148,7 @@ public sealed partial class SortViewModel
             return;
         }
 
-        var known = details.Where(d => !d.Taken.IsUncertain).Select(d => d.Taken.DateTime).ToList();
+        var known = details.Where(d => !d.Taken.IsUncertain).Select(d => ShownTime(d.Taken)).ToList();
         var unknown = details.Length - known.Count;
         InfoText = head +
                    (known.Count > 0 ? $" · Taken {DateRange(known.Min(), known.Max())}" : string.Empty) +
@@ -191,20 +191,24 @@ public sealed partial class SortViewModel
         return string.Join(" · ", parts);
     }
 
+    /// <summary>
+    /// The time to show: converted to this computer's time zone when the photo's offset from UTC is known
+    /// (so all photos read in the time the user is in now); otherwise the clock time the camera wrote.
+    /// </summary>
+    private static DateTime ShownTime(CaptureTime time) =>
+        time.Instant is { } instant ? TimeZoneInfo.ConvertTime(instant, TimeZoneInfo.Local).DateTime : time.DateTime;
+
     private static string DescribeTime(CaptureTime time)
     {
         // The system's short date and time, e.g. "2025-06-12 14:03" (Swedish) or "6/12/2025 2:03 PM" (US English).
         var text = time.HasTimeOfDay
-            ? time.DateTime.ToString("g", CultureInfo.CurrentCulture)
+            ? ShownTime(time).ToString("g", CultureInfo.CurrentCulture)
             : time.DateTime.ToString("d", CultureInfo.CurrentCulture);
-        var offset = time.Offset is { } o && time.Source != CaptureTimeSource.FileModified
-            ? $" (UTC{(o < TimeSpan.Zero ? "-" : "+")}{o.Duration().ToString(@"hh\:mm", Culture)})"
-            : string.Empty;
         return time.Source switch
         {
             CaptureTimeSource.FileName => $"Taken {text} (from the file name)",
             CaptureTimeSource.FileModified => $"Modified {text} (when it was taken is unknown)",
-            _ => $"Taken {text}{offset}",
+            _ => $"Taken {text}",
         };
     }
 

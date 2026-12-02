@@ -46,7 +46,7 @@ public sealed class SortInfoTests : IDisposable
         vm.ClickPhoto(Photo(vm, "A_trip.jpg"), ctrl: false, shift: false);
         await WaitForInfoAsync(vm);
 
-        Assert.Matches(@"^A_trip\.jpg · \d+ B · 4032×3024 · Taken 2025-06-12 14:03 \(UTC\+02:00\) · Google Pixel 8 · 59\.3293° N, 18\.0686° E$", vm.InfoText);
+        Assert.Equal($"A_trip.jpg · {Size(vm, "A_trip.jpg")} · 4032×3024 · Taken {Local(TakenInStockholm)} · Google Pixel 8 · 59.3293° N, 18.0686° E", vm.InfoText);
         Assert.True(vm.HasMap);
 
         await vm.OpenMapCommand.ExecuteAsync(null);
@@ -78,7 +78,7 @@ public sealed class SortInfoTests : IDisposable
         vm.SelectAllCommand.Execute(null);
         await WaitForInfoAsync(vm);
 
-        Assert.Matches(@"^4 selected · [\d.,]+ KB · Taken 2020-01-01 – 2025-06-14 · 1 without a known date$", vm.InfoText);
+        Assert.Matches(@"^4 selected · [\d.,]+ KB · Taken 2020-01-01 – 2025-06-1[34] · 1 without a known date$", vm.InfoText);
         Assert.False(vm.HasMap);
     }
 
@@ -150,7 +150,8 @@ public sealed class SortInfoTests : IDisposable
         vm.ClickPhoto(Photo(vm, "A_trip.jpg"), ctrl: false, shift: false);
         await WaitForInfoAsync(vm);
 
-        Assert.Contains("Taken 6/12/2025 2:03 PM (UTC+02:00)", vm.InfoText);
+        Assert.Contains($"Taken {Local(TakenInStockholm)} ·", vm.InfoText);
+        Assert.DoesNotContain("UTC", vm.InfoText);
         Assert.Contains("59.3293° N, 18.0686° E", vm.InfoText); // coordinates keep a decimal point
     }
 
@@ -174,6 +175,34 @@ public sealed class SortInfoTests : IDisposable
     }
 
     private static SortPhotoViewModel Photo(SortViewModel vm, string name) => vm.Photos.Single(p => p.FileName == name);
+
+    /// <summary>When A_trip.jpg was taken: 14:03 in a UTC+02:00 zone.</summary>
+    private static readonly DateTimeOffset TakenInStockholm = new(2025, 6, 12, 14, 3, 22, TimeSpan.FromHours(2));
+
+    /// <summary>That moment in this computer's time zone, as the info bar shows it.</summary>
+    private static string Local(DateTimeOffset taken) =>
+        TimeZoneInfo.ConvertTime(taken, TimeZoneInfo.Local).DateTime.ToString("g", CultureInfo.CurrentCulture);
+
+    private static string Size(SortViewModel vm, string name)
+    {
+        var bytes = Photo(vm, name).Size;
+        return bytes < 1024 ? $"{bytes} B" : $"{bytes / 1024.0:0.#} KB";
+    }
+
+    [Fact]
+    public async Task A_time_with_a_known_zone_is_shown_in_this_computers_time_zone()
+    {
+        // Taken at 22:03 in Sydney (UTC+10:00): the same moment as 14:03 in Stockholm in June.
+        var sydney = new DateTimeOffset(2025, 6, 12, 22, 3, 0, TimeSpan.FromHours(10));
+        _temp.WriteBytes("Photos/Inbox/C_sydney.jpg", MediaMetadataTests.Jpeg(
+            MediaMetadataTests.Exif.Build(true, MediaMetadataTests.Exif.Taken("2025:06:12 22:03:00", "+10:00"), gps: null)));
+        var vm = await OpenAsync();
+
+        vm.ClickPhoto(Photo(vm, "C_sydney.jpg"), ctrl: false, shift: false);
+        await WaitForInfoAsync(vm);
+
+        Assert.EndsWith($"Taken {Local(sydney)}", vm.InfoText);
+    }
 
     private static async Task WaitForInfoAsync(SortViewModel vm)
     {
