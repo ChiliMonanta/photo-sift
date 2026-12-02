@@ -1,3 +1,4 @@
+using System.Globalization;
 using PhotoSift.Core;
 using PhotoSift.Core.Sorting;
 using PhotoSift.Desktop.Services;
@@ -14,8 +15,12 @@ public sealed class SortInfoTests : IDisposable
     private readonly List<Uri> _opened = [];
     private bool _linkOpens = true;
 
+    private readonly CultureInfo _culture = CultureInfo.CurrentCulture;
+
     public SortInfoTests()
     {
+        // Dates follow the system's settings; the tests use Swedish ones.
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
         var gps = MediaMetadataTests.Exif.Gps('N', 59, 19, 45.48, 'E', 18, 4, 6.96);
         var camera = new[] { MediaMetadataTests.Exif.Ascii(0x010F, "Google"), MediaMetadataTests.Exif.Ascii(0x0110, "Pixel 8") };
         _temp.WriteBytes("Photos/Inbox/A_trip.jpg", MediaMetadataTests.Jpeg(
@@ -27,7 +32,11 @@ public sealed class SortInfoTests : IDisposable
         File.SetLastWriteTimeUtc(_temp.PathOf("Photos/Inbox/scan.jpg"), new DateTime(2021, 5, 6, 7, 8, 9, DateTimeKind.Utc));
     }
 
-    public void Dispose() => _temp.Dispose();
+    public void Dispose()
+    {
+        CultureInfo.CurrentCulture = _culture;
+        _temp.Dispose();
+    }
 
     [Fact]
     public async Task A_photo_shows_its_size_date_camera_and_place_with_a_map_link()
@@ -37,7 +46,7 @@ public sealed class SortInfoTests : IDisposable
         vm.ClickPhoto(Photo(vm, "A_trip.jpg"), ctrl: false, shift: false);
         await WaitForInfoAsync(vm);
 
-        Assert.Matches(@"^A_trip\.jpg · \d+ B · 4032×3024 · Taken 12 Jun 2025 14:03 \(UTC\+02:00\) · Google Pixel 8 · 59\.3293° N, 18\.0686° E$", vm.InfoText);
+        Assert.Matches(@"^A_trip\.jpg · \d+ B · 4032×3024 · Taken 2025-06-12 14:03 \(UTC\+02:00\) · Google Pixel 8 · 59\.3293° N, 18\.0686° E$", vm.InfoText);
         Assert.True(vm.HasMap);
 
         await vm.OpenMapCommand.ExecuteAsync(null);
@@ -52,7 +61,7 @@ public sealed class SortInfoTests : IDisposable
 
         vm.ClickPhoto(Photo(vm, "IMG_20200101_101010.jpg"), ctrl: false, shift: false);
         await WaitForInfoAsync(vm);
-        Assert.EndsWith("Taken 1 Jan 2020 10:10 (from the file name)", vm.InfoText);
+        Assert.EndsWith("Taken 2020-01-01 10:10 (from the file name)", vm.InfoText);
         Assert.False(vm.HasMap);
 
         vm.ClickPhoto(Photo(vm, "scan.jpg"), ctrl: false, shift: false);
@@ -69,7 +78,7 @@ public sealed class SortInfoTests : IDisposable
         vm.SelectAllCommand.Execute(null);
         await WaitForInfoAsync(vm);
 
-        Assert.Matches(@"^4 selected · [\d.,]+ KB · Taken 1 Jan 2020 – 14 Jun 2025 · 1 without a known date$", vm.InfoText);
+        Assert.Matches(@"^4 selected · [\d.,]+ KB · Taken 2020-01-01 – 2025-06-14 · 1 without a known date$", vm.InfoText);
         Assert.False(vm.HasMap);
     }
 
@@ -121,14 +130,28 @@ public sealed class SortInfoTests : IDisposable
     }
 
     [Theory]
-    [InlineData("2025-06-12 10:00", "2025-06-12 18:00", "12 Jun 2025")]
-    [InlineData("2025-06-12 10:00", "2025-06-14 09:00", "12–14 Jun 2025")]
-    [InlineData("2025-05-28 10:00", "2025-06-03 09:00", "28 May – 3 Jun 2025")]
-    [InlineData("2024-12-28 10:00", "2025-01-03 09:00", "28 Dec 2024 – 3 Jan 2025")]
-    public void Date_ranges_are_short(string first, string last, string expected)
+    [InlineData("sv-SE", "2025-06-12 10:00", "2025-06-12 18:00", "2025-06-12")]
+    [InlineData("sv-SE", "2025-06-12 10:00", "2025-06-14 09:00", "2025-06-12 – 2025-06-14")]
+    [InlineData("en-US", "2025-06-12 10:00", "2025-06-14 09:00", "6/12/2025 – 6/14/2025")]
+    [InlineData("de-DE", "2024-12-28 10:00", "2025-01-03 09:00", "28.12.2024 – 03.01.2025")]
+    public void Date_ranges_follow_the_system_settings(string culture, string first, string last, string expected)
     {
-        var culture = System.Globalization.CultureInfo.InvariantCulture;
-        Assert.Equal(expected, SortViewModel.DateRange(DateTime.Parse(first, culture), DateTime.Parse(last, culture)));
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+        var invariant = CultureInfo.InvariantCulture;
+        Assert.Equal(expected, SortViewModel.DateRange(DateTime.Parse(first, invariant), DateTime.Parse(last, invariant)));
+    }
+
+    [Fact]
+    public async Task The_time_taken_follows_the_system_settings()
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+        var vm = await OpenAsync();
+
+        vm.ClickPhoto(Photo(vm, "A_trip.jpg"), ctrl: false, shift: false);
+        await WaitForInfoAsync(vm);
+
+        Assert.Contains("Taken 6/12/2025 2:03 PM (UTC+02:00)", vm.InfoText);
+        Assert.Contains("59.3293° N, 18.0686° E", vm.InfoText); // coordinates keep a decimal point
     }
 
     private async Task<SortViewModel> OpenAsync()
