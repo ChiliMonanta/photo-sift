@@ -20,6 +20,9 @@ namespace PhotoSift.Core.Upload;
 /// arrived. The journal records each session, so an interrupted upload continues where it stopped.</item>
 /// <item>Each uploaded file is checked: Drive's MD5 must match the local file's. If not, the upload is
 /// moved to the Drive trash (it can be restored there) and reported.</item>
+/// <item>Several files are sent at the same time (<see cref="DefaultParallelUploads"/>), which hides the
+/// round trips each file needs. Creating folders and choosing names happen one at a time, so two files
+/// never create the same folder twice or take the same name.</item>
 /// </list>
 /// </remarks>
 public sealed class DriveUploader(
@@ -27,10 +30,16 @@ public sealed class DriveUploader(
     IFileHasher? hasher = null,
     IHashCache? hashCache = null,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
-    int chunkSize = DriveUploader.DefaultChunkSize)
+    int chunkSize = DriveUploader.DefaultChunkSize,
+    int parallelUploads = DriveUploader.DefaultParallelUploads)
 {
-    /// <summary>Google requires chunks in multiples of 256 KiB.</summary>
-    public const int DefaultChunkSize = 16 * 256 * 1024;
+    /// <summary>
+    /// 16 MiB per request: most photos go in one request. Google requires chunks in multiples of 256 KiB.
+    /// </summary>
+    public const int DefaultChunkSize = 64 * 256 * 1024;
+
+    /// <summary>Files sent at the same time. More mostly meets Google's limits on how fast files may be created.</summary>
+    public const int DefaultParallelUploads = 3;
 
     /// <summary>After this many failed files in a row, the upload stops: the connection is probably down.</summary>
     public const int MaxFailuresInARow = 3;
@@ -55,6 +64,13 @@ public sealed class DriveUploader(
     private readonly int _chunkSize = chunkSize > 0 && chunkSize % (256 * 1024) == 0
         ? chunkSize
         : throw new ArgumentException("The chunk size must be a multiple of 256 KiB.", nameof(chunkSize));
+
+    private readonly int _parallelUploads = parallelUploads is >= 1 and <= 8
+        ? parallelUploads
+        : throw new ArgumentException("Between 1 and 8 files can be sent at the same time.", nameof(parallelUploads));
+
+    // Guards the plan's picture of the Drive folder (folders, names taken, contents) while files are sent in parallel.
+    private readonly SemaphoreSlim _treeLock = new(1, 1);
 
     /// <summary>
     /// Reads the Drive folder and the local folder, and works out what to upload. Sends nothing.
@@ -153,9 +169,15 @@ public sealed class DriveUploader(
         };
     }
 
+    /// <summary>
+    /// Sends the plan's files, <see cref="DefaultParallelUploads"/> at a time. A cancel, a sign-in or storage
+    /// problem, or <see cref="MaxFailuresInARow"/> failed files in a row stop the whole run; files being sent
+    /// then keep their started session in the journal, so the next run continues them.
+    /// </summary>
     public async Task<UploadReport> RunAsync(
         UploadPlan plan, IProgress<UploadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
+        var gate = new Lock();
         var outcomes = new List<UploadOutcome>();
         var stopwatch = Stopwatch.StartNew();
         var lastReport = TimeSpan.Zero;
@@ -163,74 +185,131 @@ public sealed class DriveUploader(
         var failuresInARow = 0;
         var canceled = false;
         string? stopReason = null;
+        var next = -1;
+        var workers = Math.Min(_parallelUploads, Math.Max(1, plan.ToUpload.Count));
+        var current = new (string? Name, long Bytes)[workers];
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-        void Report(string? current, long currentFileBytes, bool force)
+        void Report(bool force)
         {
-            if (progress is null || (!force && stopwatch.Elapsed - lastReport < ProgressInterval))
+            UploadProgress snapshot;
+            lock (gate)
             {
-                return;
+                if (progress is null || (!force && stopwatch.Elapsed - lastReport < ProgressInterval))
+                {
+                    return;
+                }
+
+                lastReport = stopwatch.Elapsed;
+                var sent = finishedBytes + current.Sum(c => c.Bytes);
+                var seconds = stopwatch.Elapsed.TotalSeconds;
+                var names = current.Where(c => c.Name is not null).Select(c => c.Name!).ToList();
+                snapshot = new UploadProgress(
+                    plan.ToUpload.Count,
+                    outcomes.Count(o => o.Status == UploadOutcomeStatus.Uploaded),
+                    outcomes.Count(o => o.Status == UploadOutcomeStatus.Failed),
+                    plan.BytesToUpload,
+                    sent,
+                    names.Count > 0 ? string.Join(" · ", names) : null,
+                    seconds > 0.5 ? sent / seconds : 0);
             }
 
-            lastReport = stopwatch.Elapsed;
-            var sent = finishedBytes + currentFileBytes;
-            var seconds = stopwatch.Elapsed.TotalSeconds;
-            progress.Report(new UploadProgress(
-                plan.ToUpload.Count,
-                outcomes.Count(o => o.Status == UploadOutcomeStatus.Uploaded),
-                outcomes.Count(o => o.Status == UploadOutcomeStatus.Failed),
-                plan.BytesToUpload,
-                sent,
-                current,
-                seconds > 0.5 ? sent / seconds : 0));
+            progress.Report(snapshot);
         }
 
-        foreach (var item in plan.ToUpload)
+        void Stop(string reason)
         {
-            if (cancellationToken.IsCancellationRequested)
+            lock (gate)
             {
-                canceled = true;
-                break;
+                stopReason ??= reason;
             }
 
-            Report(item.File.RelativePath, 0, force: true);
-            UploadOutcome outcome;
-            try
-            {
-                outcome = await UploadOneAsync(plan, item, bytes => Report(item.File.RelativePath, bytes, force: false), cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                canceled = true;
-                break;
-            }
-            catch (DriveSignInRequiredException ex)
-            {
-                stopReason = ex.Message;
-                break;
-            }
-            catch (DriveApiException ex) when (ex.IsStorageFull)
-            {
-                outcomes.Add(new UploadOutcome(item, UploadOutcomeStatus.Failed, null, "Your Google storage is full."));
-                stopReason = "Your Google storage is full. Free up space in Google Drive and continue the upload.";
-                break;
-            }
+            stop.Cancel();
+        }
 
-            outcomes.Add(outcome);
-            finishedBytes += item.File.Size;
-            if (outcome.Status == UploadOutcomeStatus.Uploaded)
+        async Task WorkAsync(int worker)
+        {
+            while (!stop.IsCancellationRequested)
             {
-                failuresInARow = 0;
-            }
-            else if (++failuresInARow >= MaxFailuresInARow)
-            {
-                stopReason = $"{MaxFailuresInARow} files in a row could not be uploaded, so the upload stopped. " +
-                             "Check your internet connection, then continue the upload.";
-                break;
+                var index = Interlocked.Increment(ref next);
+                if (index >= plan.ToUpload.Count)
+                {
+                    return;
+                }
+
+                var item = plan.ToUpload[index];
+                lock (gate)
+                {
+                    current[worker] = (item.File.RelativePath, 0);
+                }
+
+                Report(force: true);
+                UploadOutcome outcome;
+                try
+                {
+                    outcome = await UploadOneAsync(plan, item, bytes =>
+                    {
+                        lock (gate)
+                        {
+                            current[worker].Bytes = bytes;
+                        }
+
+                        Report(force: false);
+                    }, stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    // Canceled by the user, or stopped because of another file: its session stays in the journal.
+                    return;
+                }
+                catch (DriveSignInRequiredException ex)
+                {
+                    Stop(ex.Message);
+                    return;
+                }
+                catch (DriveApiException ex) when (ex.IsStorageFull)
+                {
+                    lock (gate)
+                    {
+                        outcomes.Add(new UploadOutcome(item, UploadOutcomeStatus.Failed, null, "Your Google storage is full."));
+                    }
+
+                    Stop("Your Google storage is full. Free up space in Google Drive and continue the upload.");
+                    return;
+                }
+                finally
+                {
+                    lock (gate)
+                    {
+                        current[worker] = (null, 0);
+                    }
+                }
+
+                var tooManyFailures = false;
+                lock (gate)
+                {
+                    outcomes.Add(outcome);
+                    finishedBytes += item.File.Size;
+                    failuresInARow = outcome.Status == UploadOutcomeStatus.Uploaded ? 0 : failuresInARow + 1;
+                    tooManyFailures = failuresInARow >= MaxFailuresInARow;
+                }
+
+                if (tooManyFailures)
+                {
+                    Stop($"{MaxFailuresInARow} files in a row could not be uploaded, so the upload stopped. " +
+                         "Check your internet connection, then continue the upload.");
+                    return;
+                }
             }
         }
 
-        Report(null, 0, force: true);
+        await Task.WhenAll(Enumerable.Range(0, workers).Select(WorkAsync)).ConfigureAwait(false);
+        lock (gate)
+        {
+            canceled = cancellationToken.IsCancellationRequested && stopReason is null;
+        }
+
+        Report(force: true);
         return new UploadReport(outcomes, canceled, stopReason, plan.ToUpload.Count - outcomes.Count);
     }
 
@@ -271,9 +350,24 @@ public sealed class DriveUploader(
                 return Failed("The file changed or was removed after it was checked. Run the upload again.");
             }
 
-            var folder = await EnsureFolderAsync(api, plan.Tree, folderSegments, cancellationToken).ConfigureAwait(false);
-            var resume = item.Resume is { } r && r.ParentId == folder.Id ? r : null;
-            var name = resume?.DriveName ?? UniqueName(segments[^1], folder.FileNames);
+            // One file at a time finds or creates its folder and takes its name (reserved now, before sending,
+            // so a file sent at the same time with the same name gets another one).
+            DriveFolderNodeInfo folder;
+            UploadResume? resume;
+            string name;
+            await _treeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                folder = await EnsureFolderAsync(api, plan.Tree, folderSegments, cancellationToken).ConfigureAwait(false);
+                resume = item.Resume is { } r && r.ParentId == folder.Id ? r : null;
+                name = resume?.DriveName ?? UniqueName(segments[^1], folder.FileNames);
+                folder.FileNames.Add(name);
+            }
+            finally
+            {
+                _treeLock.Release();
+            }
+
             drivePath = string.Join("/", [plan.Target.DisplayPath, .. folderSegments, name]);
 
             var uploaded = await SendAsync(plan, item, resume, name, folder.Id, onBytes, cancellationToken).ConfigureAwait(false);
@@ -286,11 +380,19 @@ public sealed class DriveUploader(
             }
 
             journal.MarkDone(plan.JournalKey, item, uploaded.Id);
-            folder.FileNames.Add(uploaded.Name);
-            if (uploaded.Md5Checksum is not null)
+            await _treeLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
             {
-                // Only contents Drive confirmed by MD5 count as in Drive (e.g. for removing local files).
-                plan.Tree.Md5s.Add(item.Md5);
+                folder.FileNames.Add(uploaded.Name);
+                if (uploaded.Md5Checksum is not null)
+                {
+                    // Only contents Drive confirmed by MD5 count as in Drive (e.g. for removing local files).
+                    plan.Tree.Md5s.Add(item.Md5);
+                }
+            }
+            finally
+            {
+                _treeLock.Release();
             }
             return new UploadOutcome(item, UploadOutcomeStatus.Uploaded, drivePath, null);
         }

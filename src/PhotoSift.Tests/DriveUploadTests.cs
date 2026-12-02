@@ -64,7 +64,7 @@ public sealed class DriveUploadTests : IDisposable
         Assert.Equal("My Drive/Photos/Pixel 8/DCIM/Camera/IMG_1.jpg", _drive.PathOf(uploaded.Id));
         Assert.Equal(await File.ReadAllBytesAsync(image), _drive.ContentOf(uploaded.Id));
         Assert.Equal(Md5Of(image), uploaded.Md5Checksum);
-        Assert.Equal([0L, Chunk, 2L * Chunk, 3L * Chunk, 0L], _drive.ChunkOffsets);
+        Assert.Equal([0L, 0L, Chunk, 2L * Chunk, 3L * Chunk], _drive.ChunkOffsets.Order()); // the two files are sent side by side
         Assert.Equal("image/jpeg", _drive.StartedUploads[0].MimeType);
         Assert.Equal(File.GetLastWriteTimeUtc(image), _drive.StartedUploads[0].ModifiedUtc);
         Assert.Null(_drive.Find("notes.txt"));
@@ -99,6 +99,93 @@ public sealed class DriveUploadTests : IDisposable
 
         Assert.Single(plan.ToUpload);
         Assert.Equal(1, plan.DuplicatesInFolder);
+    }
+
+    [Fact]
+    public async Task Three_files_are_sent_at_the_same_time_and_each_folder_is_created_once()
+    {
+        for (var i = 1; i <= 9; i++)
+        {
+            _temp.WriteImage($"Pixel 8/DCIM/Camera/IMG_{i}.jpg", seed: i);
+        }
+
+        _drive.ChunkLatency = TimeSpan.FromMilliseconds(60);
+
+        var report = await UploadAsync();
+
+        Assert.Equal(9, report.UploadedCount);
+        Assert.Equal(DriveUploader.DefaultParallelUploads, _drive.MostChunksAtOnce);
+        Assert.Single(_drive.Items, i => i.Name == "Pixel 8");
+        Assert.Single(_drive.Items, i => i.Name == "DCIM");
+        Assert.Single(_drive.Items, i => i.Name == "Camera");
+        Assert.Equal(9, _drive.Items.Count(i => i.Name.StartsWith("IMG_", StringComparison.Ordinal)));
+        Assert.All(report.Outcomes, o => Assert.StartsWith("My Drive/Photos/Pixel 8/DCIM/Camera/IMG_", o.DrivePath));
+    }
+
+    [Fact]
+    public async Task Files_sent_at_the_same_time_never_take_the_same_name()
+    {
+        // Names taken in Drive by other photos: each new photo gets its own free name.
+        var camera = _drive.AddFolder("Camera", _drive.AddFolder("Pixel 8", _photos));
+        _drive.AddFile("IMG_1.jpg", camera, md5: "another-photo");
+        _drive.AddFile("IMG_1 (2).jpg", camera, md5: "yet-another");
+        _temp.WriteImage("Pixel 8/Camera/IMG_1.jpg", seed: 1);
+        _temp.WriteImage("Pixel 8/Camera/IMG_1 (2).jpg", seed: 2);
+        _temp.WriteImage("Pixel 8/Camera/IMG_1 (3).jpg", seed: 3);
+        _drive.ChunkLatency = TimeSpan.FromMilliseconds(40);
+
+        var report = await UploadAsync();
+
+        Assert.Equal(3, report.UploadedCount);
+        var names = _drive.Items.Where(i => i.Parents.Contains(camera)).Select(i => i.Name).ToList();
+        Assert.Equal(5, names.Count);
+        Assert.Equal(names.Count, names.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task One_file_at_a_time_can_be_chosen()
+    {
+        for (var i = 1; i <= 4; i++)
+        {
+            _temp.WriteImage($"Pixel 8/IMG_{i}.jpg", seed: i);
+        }
+
+        _drive.ChunkLatency = TimeSpan.FromMilliseconds(20);
+        var uploader = new DriveUploader(_journal, parallelUploads: 1);
+
+        await uploader.RunAsync(await uploader.PlanAsync(_drive, Local, Target));
+
+        Assert.Equal(1, _drive.MostChunksAtOnce);
+    }
+
+    [Fact]
+    public async Task A_cancel_while_files_are_sent_in_parallel_continues_without_duplicates()
+    {
+        for (var i = 1; i <= 6; i++)
+        {
+            _temp.WriteImage($"Pixel 8/IMG_{i}.jpg", seed: i, length: 3 * Chunk);
+        }
+
+        using var cancel = new CancellationTokenSource();
+        _drive.ChunkLatency = TimeSpan.FromMilliseconds(30);
+        cancel.CancelAfter(TimeSpan.FromMilliseconds(100)); // a few chunks in: files are half sent
+
+        var first = await UploadAsync(cancellationToken: cancel.Token);
+        Assert.True(first.WasCanceled);
+        Assert.True(first.UploadedCount < 6);
+
+        _drive.ChunkLatency = TimeSpan.Zero;
+        var second = await UploadAsync();
+
+        Assert.Equal(6, first.UploadedCount + second.UploadedCount);
+        Assert.Equal(6, _drive.Items.Count(i => i.Name.StartsWith("IMG_", StringComparison.Ordinal) && !i.Trashed));
+        Assert.DoesNotContain(_drive.Items, i => i.Name.Contains("(2)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Each_request_carries_16_MiB()
+    {
+        Assert.Equal(16 * 1024 * 1024, DriveUploader.DefaultChunkSize);
     }
 
     [Fact]

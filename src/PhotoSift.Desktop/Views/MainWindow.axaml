@@ -664,12 +664,23 @@
                 <TextBlock Text="{Binding SummaryText}" FontWeight="SemiBold" TextWrapping="Wrap"
                            IsVisible="{Binding SummaryText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <StackPanel Spacing="6" IsVisible="{Binding IsBusy}">
-                  <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
-                               IsIndeterminate="{Binding IsProgressIndeterminate}" />
+                  <DockPanel>
+                    <!-- Stops after the files being sent; what was sent stays, and Upload continues later -->
+                    <Button DockPanel.Dock="Right" Content="Cancel upload" Command="{Binding StartCancelCommand}" Margin="8,0,0,0"
+                            IsVisible="{Binding StartCommand.IsRunning}"
+                            ToolTip.Tip="Stops the upload. Files already in Google Drive stay; click Upload later to continue where it stopped." />
+                    <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
+                                 IsIndeterminate="{Binding IsProgressIndeterminate}" VerticalAlignment="Center" />
+                  </DockPanel>
                   <TextBlock Text="{Binding FilesLeftText}" TextWrapping="Wrap"
                              IsVisible="{Binding FilesLeftText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                   <TextBlock Text="{Binding CurrentFileText}" TextWrapping="Wrap" Classes="muted"
                              IsVisible="{Binding CurrentFileText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
+                <!-- Upload speed over the whole upload: a flat line at the bottom means it is stuck -->
+                <StackPanel Spacing="2" IsVisible="{Binding HasSpeedHistory}">
+                  <TextBlock Text="Upload speed" Classes="muted" FontSize="12" />
+                  <views:SpeedGraph Samples="{Binding Speed.Points}" Height="56" HorizontalAlignment="Stretch" />
                 </StackPanel>
                 <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
                 <Expander Header="Problems" HorizontalAlignment="Stretch" IsVisible="{Binding HasProblems}" IsExpanded="True">

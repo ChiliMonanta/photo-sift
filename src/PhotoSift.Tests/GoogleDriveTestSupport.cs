@@ -118,6 +118,16 @@ public sealed class FakeDriveApi : IDriveApi
 
     private int _chunks;
 
+    // The uploader sends several files at the same time, so the upload calls must be safe to run together.
+    private readonly object _gate = new();
+    private int _chunksInFlight;
+
+    /// <summary>A delay for each chunk, like the round trip to Google; lets uploads overlap in tests.</summary>
+    public TimeSpan ChunkLatency { get; set; }
+
+    /// <summary>The most chunks that were being sent at the same time.</summary>
+    public int MostChunksAtOnce { get; private set; }
+
     public byte[] ContentOf(string id) => _contents[id];
 
     public IEnumerable<DriveItem> Items => _items.Values;
@@ -133,67 +143,104 @@ public sealed class FakeDriveApi : IDriveApi
 
     public void ExpireSessions() => _sessions.Clear();
 
-    public Task<DriveItem> CreateFolderAsync(string name, string parentId, CancellationToken cancellationToken) =>
-        Task.FromResult(_items[AddFolder(name, parentId)]);
+    public Task<DriveItem> CreateFolderAsync(string name, string parentId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_items[AddFolder(name, parentId)]);
+        }
+    }
 
     public Task<Uri> StartUploadAsync(DriveNewFile file, CancellationToken cancellationToken)
     {
-        if (FailStartUpload is { } failure)
+        lock (_gate)
         {
-            throw failure;
-        }
+            if (FailStartUpload is { } failure)
+            {
+                throw failure;
+            }
 
-        StartedUploads.Add(file);
-        var session = new Uri($"https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id={Guid.NewGuid():N}");
-        _sessions[session] = (file, new MemoryStream());
-        return Task.FromResult(session);
+            StartedUploads.Add(file);
+            var session = new Uri($"https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id={Guid.NewGuid():N}");
+            _sessions[session] = (file, new MemoryStream());
+            return Task.FromResult(session);
+        }
     }
 
-    public Task<DriveUploadStatus> UploadChunkAsync(
+    public async Task<DriveUploadStatus> UploadChunkAsync(
         Uri session, ReadOnlyMemory<byte> chunk, long offset, long totalSize, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!_sessions.TryGetValue(session, out var upload))
+        var inFlight = Interlocked.Increment(ref _chunksInFlight);
+        try
         {
-            throw new DriveApiException(404, "Upload session not found (simulated).");
-        }
+            lock (_gate)
+            {
+                MostChunksAtOnce = Math.Max(MostChunksAtOnce, inFlight);
+            }
 
-        if (offset != upload.Data.Length)
+            if (ChunkLatency > TimeSpan.Zero)
+            {
+                await Task.Delay(ChunkLatency, cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_gate)
+            {
+                if (!_sessions.TryGetValue(session, out var upload))
+                {
+                    throw new DriveApiException(404, "Upload session not found (simulated).");
+                }
+
+                if (offset != upload.Data.Length)
+                {
+                    throw new DriveApiException(400, $"Expected offset {upload.Data.Length}, got {offset} (simulated).");
+                }
+
+                var failure = FailChunk?.Invoke(++_chunks);
+                if (failure is not null && !StoreFailedChunks)
+                {
+                    throw failure;
+                }
+
+                ChunkOffsets.Add(offset);
+                upload.Data.Write(chunk.Span);
+                if (failure is not null)
+                {
+                    throw failure;
+                }
+
+                return StatusOf(session);
+            }
+        }
+        finally
         {
-            throw new DriveApiException(400, $"Expected offset {upload.Data.Length}, got {offset} (simulated).");
+            Interlocked.Decrement(ref _chunksInFlight);
         }
-
-        var failure = FailChunk?.Invoke(++_chunks);
-        if (failure is not null && !StoreFailedChunks)
-        {
-            throw failure;
-        }
-
-        ChunkOffsets.Add(offset);
-        upload.Data.Write(chunk.Span);
-        if (failure is not null)
-        {
-            throw failure;
-        }
-
-        return Task.FromResult(StatusOf(session));
     }
 
-    public Task<DriveUploadStatus> GetUploadStatusAsync(Uri session, long totalSize, CancellationToken cancellationToken) =>
-        _sessions.ContainsKey(session)
-            ? Task.FromResult(StatusOf(session))
-            : throw new DriveApiException(404, "Upload session not found (simulated).");
+    public Task<DriveUploadStatus> GetUploadStatusAsync(Uri session, long totalSize, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return _sessions.ContainsKey(session)
+                ? Task.FromResult(StatusOf(session))
+                : throw new DriveApiException(404, "Upload session not found (simulated).");
+        }
+    }
 
     public Task TrashAsync(string id, CancellationToken cancellationToken)
     {
-        if (!_items[id].CanTrash)
+        lock (_gate)
         {
-            throw new DriveApiException(403, "The user does not have sufficient permissions for this file (simulated).", "insufficientFilePermissions");
-        }
+            if (!_items[id].CanTrash)
+            {
+                throw new DriveApiException(403, "The user does not have sufficient permissions for this file (simulated).", "insufficientFilePermissions");
+            }
 
-        Trashed.Add(id);
-        Update(id, i => i with { Trashed = true });
-        return Task.CompletedTask;
+            Trashed.Add(id);
+            Update(id, i => i with { Trashed = true });
+            return Task.CompletedTask;
+        }
     }
 
     private DriveUploadStatus StatusOf(Uri session)
