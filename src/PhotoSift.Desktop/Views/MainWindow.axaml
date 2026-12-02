@@ -86,6 +86,10 @@
   </Window.Styles>
 
   <Panel>
+    <!-- Brings back the tips that were closed (shown only when some are) -->
+    <Button x:Name="ShowTipsButton" Content="ⓘ Show tips" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,16,0"
+            ZIndex="1" Padding="8,2" Background="Transparent" BorderThickness="0" Opacity="0.75"
+            ToolTip.Tip="Shows all tips again" />
     <TabControl Margin="8,0,8,8">
       <!-- Import from phone -->
       <TabItem Header="Import from phone" IsVisible="{Binding HasImport}">
@@ -93,7 +97,10 @@
           <StackPanel DockPanel.Dock="Top" Spacing="12">
             <Border Classes="card">
               <StackPanel Spacing="8">
-                <TextBlock Classes="heading" Text="Import from" />
+                <DockPanel>
+                  <views:TipToggle DockPanel.Dock="Right" Key="import.connect" />
+                  <TextBlock Classes="heading" Text="Import from" VerticalAlignment="Center" />
+                </DockPanel>
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
                     <Button Content="Refresh" Command="{Binding RefreshPhonesCommand}" />
@@ -102,7 +109,7 @@
                   <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource}" HorizontalAlignment="Stretch"
                             IsEnabled="{Binding IsIdle}" PlaceholderText="Click Refresh to find connected phones" />
                 </DockPanel>
-                <TextBlock TextWrapping="Wrap" Classes="muted"
+                <views:Tip Key="import.connect"
                            Text="Android: unlock the phone and choose &quot;File transfer&quot; in the USB notification. iPhone: unlock it, tap &quot;Trust&quot;, and set Settings &gt; Photos &gt; Transfer to Mac or PC to &quot;Keep Originals&quot;." />
                 <TextBlock Text="{Binding PhonesUnavailableReason}" TextWrapping="Wrap" Foreground="IndianRed"
                            IsVisible="{Binding PhonesUnavailableReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
@@ -111,12 +118,15 @@
 
             <Border Classes="card">
               <StackPanel Spacing="8">
-                <TextBlock Classes="heading" Text="Copy to" />
+                <DockPanel>
+                  <views:TipToggle DockPanel.Dock="Right" Key="import.copyto" />
+                  <TextBlock Classes="heading" Text="Copy to" VerticalAlignment="Center" />
+                </DockPanel>
                 <DockPanel>
                   <Button DockPanel.Dock="Right" Content="Change…" Command="{Binding ChangeDestinationCommand}" Margin="8,0,0,0" />
                   <TextBlock Text="{Binding DestinationFolder}" VerticalAlignment="Center" TextWrapping="Wrap" />
                 </DockPanel>
-                <TextBlock TextWrapping="Wrap" Classes="muted"
+                <views:Tip Key="import.copyto"
                            Text="Photos and videos keep the phone's folders, in a folder named after the phone. Files imported before are skipped." />
               </StackPanel>
             </Border>
@@ -255,8 +265,11 @@
             <Border Grid.Column="2" Classes="card">
               <DockPanel>
                 <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,8">
-                  <TextBlock Classes="heading" Text="Master folders" />
-                  <TextBlock TextWrapping="Wrap" Classes="muted"
+                  <DockPanel>
+                    <views:TipToggle DockPanel.Dock="Right" Key="duplicates.master" />
+                    <TextBlock Classes="heading" Text="Master folders" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <views:Tip Key="duplicates.master"
                              Text="In groups with a copy in any master folder, all copies outside the master folders are marked for deletion. Groups without a master copy are not changed." />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
@@ -286,6 +299,7 @@
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Button Content="Scan for duplicates" Command="{Binding ScanCommand}" Classes="accent" />
               <Button Content="Cancel scan" Command="{Binding ScanCancelCommand}" IsVisible="{Binding IsScanning}" />
+              <views:TipToggle Key="duplicates.results" IsVisible="{Binding HasGroups}" VerticalAlignment="Center" />
             </StackPanel>
             <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
                          IsIndeterminate="{Binding IsProgressIndeterminate}" />
@@ -293,8 +307,10 @@
             <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsScanIncomplete}">
               <TextBlock Text="{Binding ScanSummary}" TextWrapping="Wrap" FontWeight="SemiBold" />
             </Border>
-            <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding HasGroups}"
-                       Text="Tick the copies to delete, or right-click a file to keep it and mark its other copies, or to keep everything in its folder." />
+            <Panel IsVisible="{Binding HasGroups}">
+              <views:Tip Key="duplicates.results"
+                         Text="Tick the copies to delete, or right-click a file to keep it and mark its other copies, or to keep everything in its folder." />
+            </Panel>
           </StackPanel>
 
           <!-- Deletion bar -->
@@ -366,13 +382,14 @@
         <DockPanel Margin="8" DataContext="{Binding Sort}" x:DataType="vm:SortViewModel">
           <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,12">
             <DockPanel>
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+                <views:TipToggle Key="sort.photos" VerticalAlignment="Center" />
                 <Button Content="Change…" Command="{Binding ChangeLibraryCommand}" />
               </StackPanel>
-              <StackPanel Spacing="2" Margin="0,0,12,0">
+              <StackPanel Spacing="4" Margin="0,0,12,0">
                 <TextBlock Classes="heading" Text="Photo folder" />
                 <TextBlock Text="{Binding LibraryFolder, TargetNullValue='No folder chosen'}" TextWrapping="Wrap" />
-                <TextBlock Classes="muted" TextWrapping="Wrap"
+                <views:Tip Key="sort.photos"
                            Text="Click a photo to select it; Ctrl+click or its checkbox adds more, Shift+click a range. Double-click to open a photo or play a video. Drag selected photos onto a folder to move them, or press Delete to move them to the trash." />
               </StackPanel>
             </DockPanel>
@@ -410,10 +427,11 @@
                     <Button Classes="treeTool" Content="+" Command="{Binding ExpandAllCommand}" ToolTip.Tip="Expand all folders" />
                     <Button Classes="treeTool" Content="−" Command="{Binding CollapseAllCommand}" ToolTip.Tip="Collapse all folders" />
                     <Button Classes="treeTool" Content="⟳" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh: read the folders and photos again" />
+                    <views:TipToggle Key="sort.tree" />
                   </StackPanel>
                   <TextBlock Classes="heading" Text="Folders" VerticalAlignment="Center" />
                 </DockPanel>
-                <TextBlock DockPanel.Dock="Bottom" Classes="muted" TextWrapping="Wrap" Margin="0,8,0,0"
+                <views:Tip DockPanel.Dock="Bottom" Key="sort.tree" Margin="0,8,0,0"
                            Text="Right-click a folder for New folder, Rename (F2) and Delete folder. Click ☆ to make it a favorite." />
                 <!-- Favorites: shortcuts to drop photos on, or Ctrl+1 … 9 (built-in drag and drop as in the tree) -->
                 <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8" IsVisible="{Binding LibraryFolder, Converter={x:Static ObjectConverters.IsNotNull}}">
@@ -705,6 +723,7 @@
                       <Button Classes="treeTool" Content="+" Command="{Binding ExpandAllLocalCommand}" ToolTip.Tip="Expand all folders" />
                       <Button Classes="treeTool" Content="−" Command="{Binding CollapseAllLocalCommand}" ToolTip.Tip="Collapse all folders" />
                       <Button Classes="treeTool" Content="⟳" Command="{Binding RefreshLocalCommand}" ToolTip.Tip="Refresh: read the folders again" />
+                      <views:TipToggle Key="upload.local" />
                       <Button Content="Change…" Command="{Binding ChangeLocalFolderCommand}" Margin="8,0,0,0" />
                     </StackPanel>
                     <StackPanel Spacing="2">
@@ -712,7 +731,7 @@
                       <TextBlock Classes="muted" Text="{Binding LocalFolder, TargetNullValue='No folder chosen'}" TextWrapping="Wrap" />
                     </StackPanel>
                   </DockPanel>
-                  <TextBlock DockPanel.Dock="Bottom" Classes="muted" TextWrapping="Wrap" Margin="0,8,0,0"
+                  <views:Tip DockPanel.Dock="Bottom" Key="upload.local" Margin="0,8,0,0"
                              Text="Drag a folder onto a Google Drive folder, then choose: put its photos and subfolders in that folder, or create a folder with the same name there." />
                   <TreeView x:Name="UploadLocalTree" ItemsSource="{Binding LocalFolders}" SelectedItem="{Binding SelectedLocalFolder}">
                     <TreeView.Styles>
@@ -737,6 +756,7 @@
                       <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                         <Button Classes="treeTool" Content="−" Command="{Binding CollapseAllDriveCommand}" ToolTip.Tip="Collapse all folders" />
                         <Button Classes="treeTool" Content="⟳" Command="{Binding RefreshDriveCommand}" ToolTip.Tip="Refresh: read the Google Drive folders again" />
+                        <views:TipToggle Key="upload.drive" />
                       </StackPanel>
                       <!-- Two ways to add: into the Drive folder, or as a new folder in it (as when dropping) -->
                       <Button x:Name="AddToQueueButton" Content="Add to queue ▾"
@@ -752,7 +772,7 @@
                     </StackPanel>
                     <TextBlock Classes="heading" Text="Google Drive" VerticalAlignment="Center" />
                   </DockPanel>
-                  <TextBlock DockPanel.Dock="Bottom" Classes="muted" TextWrapping="Wrap" Margin="0,8,0,0"
+                  <views:Tip DockPanel.Dock="Bottom" Key="upload.drive" Margin="0,8,0,0"
                              Text="Files whose contents are already in the Google Drive folder are skipped. Nothing in Google Drive is changed or deleted." />
                   <Panel>
                     <TreeView x:Name="UploadDriveTree" ItemsSource="{Binding DriveFolders}" SelectedItem="{Binding SelectedDriveFolder}"

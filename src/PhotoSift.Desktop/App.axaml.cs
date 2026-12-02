@@ -45,6 +45,7 @@ public partial class App : Application
 
             var folderPicker = new FolderPicker(window);
             var (import, importWarning) = OpenImport(cache, folderPicker);
+            Tips.Current.Remember(import?.Journal); // closed tips are remembered with the app's other settings
             var (upload, uploadWarning) = OpenUpload(cache, driveViewModel, folderPicker);
             var systemThumbnails = SystemThumbnailsFactory.Create();
             var sort = new SortViewModel(
