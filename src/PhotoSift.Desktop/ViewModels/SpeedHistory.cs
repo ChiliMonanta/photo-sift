@@ -11,6 +11,11 @@ public sealed class SpeedHistory(int maxPoints = 240)
 {
     private double _sum;
     private int _count;
+    private double _totalBytes;
+    private int _seconds;
+
+    /// <summary>The average speed over the whole upload so far (bytes per second), or 0 before the first second.</summary>
+    public double Average => _seconds > 0 ? _totalBytes / _seconds : 0;
 
     /// <summary>Bytes per second, oldest first.</summary>
     public ObservableCollection<double> Points { get; } = [];
@@ -24,11 +29,15 @@ public sealed class SpeedHistory(int maxPoints = 240)
         SecondsPerPoint = 1;
         _sum = 0;
         _count = 0;
+        _totalBytes = 0;
+        _seconds = 0;
     }
 
     /// <summary>Adds the speed of the last second.</summary>
     public void Add(double bytesPerSecond)
     {
+        _totalBytes += Math.Max(0, bytesPerSecond);
+        _seconds++;
         _sum += Math.Max(0, bytesPerSecond);
         if (++_count < SecondsPerPoint)
         {

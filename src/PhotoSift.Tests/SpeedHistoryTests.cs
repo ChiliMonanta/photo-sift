@@ -31,6 +31,7 @@ public sealed class SpeedHistoryTests
 
         Assert.Equal([150, 350], history.Points); // (100+200)/2, (300+400)/2
         Assert.Equal(2, history.SecondsPerPoint);
+        Assert.Equal(250, history.Average); // over all four seconds, also after merging
 
         history.Add(500);
         Assert.Equal([150, 350], history.Points); // half a point so far
@@ -47,6 +48,7 @@ public sealed class SpeedHistoryTests
 
         Assert.Equal([0, 0], history.Points);
 
+        Assert.Equal(0, history.Average);
         history.Clear();
         Assert.Empty(history.Points);
         Assert.Equal(1, history.SecondsPerPoint);

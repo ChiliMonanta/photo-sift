@@ -15,11 +15,24 @@ public sealed class SpeedGraph : Control
     public static readonly StyledProperty<IReadOnlyList<double>?> SamplesProperty =
         AvaloniaProperty.Register<SpeedGraph, IReadOnlyList<double>?>(nameof(Samples));
 
+    /// <summary>The average speed, drawn as a dashed line and written on the graph; 0 hides it.</summary>
+    public static readonly StyledProperty<double> AverageProperty =
+        AvaloniaProperty.Register<SpeedGraph, double>(nameof(Average));
+
+    private static readonly IPen AverageLine = new Pen(
+        new SolidColorBrush(Color.FromArgb(0xB0, 0x80, 0x80, 0x80)), 1, new DashStyle([4, 3], 0));
+
     private static readonly IBrush Fill = new SolidColorBrush(Color.FromArgb(0x40, 0x00, 0x78, 0xD4));
     private static readonly IPen Line = new Pen(new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4)), 1.5);
     private static readonly IPen Frame = new Pen(new SolidColorBrush(Color.FromArgb(0x40, 0x80, 0x80, 0x80)), 1);
 
-    static SpeedGraph() => AffectsRender<SpeedGraph>(SamplesProperty);
+    static SpeedGraph() => AffectsRender<SpeedGraph>(SamplesProperty, AverageProperty);
+
+    public double Average
+    {
+        get => GetValue(AverageProperty);
+        set => SetValue(AverageProperty, value);
+    }
 
     /// <summary>The speeds, oldest first. An <see cref="INotifyCollectionChanged"/> list redraws as it grows.</summary>
     public IReadOnlyList<double>? Samples
@@ -56,7 +69,7 @@ public sealed class SpeedGraph : Control
             return;
         }
 
-        var peak = Math.Max(samples.Max(), 1);
+        var peak = Math.Max(Math.Max(samples.Max(), Average), 1);
         var step = bounds.Width / (samples.Count - 1);
         Point At(int i) => new(i * step, bounds.Height - 1 - (samples[i] / peak * (bounds.Height - 16)));
 
@@ -87,11 +100,17 @@ public sealed class SpeedGraph : Control
 
         context.DrawGeometry(Fill, null, area);
         context.DrawGeometry(null, Line, line);
+        if (Average > 0)
+        {
+            var y = bounds.Height - 1 - (Average / peak * (bounds.Height - 16));
+            context.DrawLine(AverageLine, new Point(0, y), new Point(bounds.Width, y));
+        }
 
         var foreground = TopLevel.GetTopLevel(this)?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark
             ? Brushes.White
             : Brushes.Black;
-        Label(context, $"max {Speed(peak)}", new Point(4, 1), foreground, alignRight: false, bounds);
+        Label(context, $"max {Speed(samples.Max())}" + (Average > 0 ? $"   avg {Speed(Average)}" : string.Empty),
+            new Point(4, 1), foreground, alignRight: false, bounds);
         Label(context, $"now {Speed(samples[^1])}", new Point(bounds.Width - 4, 1), foreground, alignRight: true, bounds);
     }
 
