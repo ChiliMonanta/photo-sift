@@ -266,6 +266,12 @@ Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicat
 * Scheduled background scanning.
 * EXIF handling (the ability to copy metadata from a duplicate before deleting it).
 * Support for additional cloud services (OneDrive, Dropbox).
+* **Capture time and place (groundwork for event-based organization and a timeline):** PhotoSift reads when and where a photo or video was taken with its own small reader (no external library), reading only the start of a file and a video's header:
+  * **JPEG:** EXIF capture time (`DateTimeOriginal`, else when digitized or saved), its UTC offset when the camera wrote one, and the GPS position.
+  * **MP4/MOV videos:** Apple's local creation date and ISO 6709 location when present; otherwise the movie header's creation time (UTC, shown in the computer's time zone) and the `©xyz` location (Android).
+  * **When the contents say nothing:** a date in the file name (`IMG_20250612_140322`, `PXL_…`, `IMG-20250612-WA0001` (date only), `Screenshot_2025-06-12-14-03-22`, …), else the file's modified date, marked as uncertain.
+  * Damaged or unexpected files give no or partial metadata and never stop the app; files that cannot be read are reported. A 0,0 position or an all-zero date counts as none.
+  * **Not yet:** HEIC photos (iPhone), PNG and WebP.
 * **Event-based photo organization:** The user enters a folder name (e.g., "Vacation" or "Party") and selects a reference photo. The app suggests related photos, which the user can review and select; the user can also add photos manually. After confirmation, the app creates the named folder and moves the selected photos into it. This feature supports both local folders and Google Drive.
 
 ---

@@ -1,0 +1,86 @@
+namespace PhotoSift.Core.Metadata;
+
+/// <summary>
+/// Reads when and where a photo or video was taken, from its contents: EXIF in JPEG files, and the movie
+/// header and metadata of MP4/MOV videos. Only the start of a file (and a video's header boxes) is read.
+/// Other formats (HEIC, PNG, …) give <see cref="MediaMetadata.Empty"/> for now.
+/// Damaged or unexpected contents never throw; they give empty or partial metadata. A file that cannot be
+/// opened or read throws the usual I/O exceptions, so callers can report it.
+/// </summary>
+public static class MediaMetadataReader
+{
+    /// <summary>Reads the metadata of the file at <paramref name="path"/>.</summary>
+    /// <param name="localZone">The time zone for video times stored only in UTC (default: this computer's).</param>
+    public static MediaMetadata Read(string path, TimeZoneInfo? localZone = null)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, FileOptions.RandomAccess);
+        return Read(stream, localZone);
+    }
+
+    /// <summary>Reads the metadata of a seekable stream, from its start.</summary>
+    public static MediaMetadata Read(Stream stream, TimeZoneInfo? localZone = null)
+    {
+        if (!stream.CanSeek)
+        {
+            throw new ArgumentException("The stream must be seekable.", nameof(stream));
+        }
+
+        var head = StreamBytes.TryReadAt(stream, 0, (int)Math.Min(12, stream.Length)) ?? [];
+        stream.Position = 0;
+
+        if (head is [0xFF, 0xD8, ..])
+        {
+            return ExifReader.ReadJpeg(stream) is { } exif
+                ? new MediaMetadata(
+                    exif.Taken is { } taken ? new CaptureTime(taken, exif.Offset, CaptureTimeSource.Exif) : null,
+                    exif.Position)
+                : MediaMetadata.Empty;
+        }
+
+        if (IsoMediaReader.LooksLikeVideo(head) && IsoMediaReader.Read(stream) is { } video)
+        {
+            return new MediaMetadata(VideoTime(video, localZone ?? TimeZoneInfo.Local), video.Position);
+        }
+
+        return MediaMetadata.Empty;
+    }
+
+    /// <summary>
+    /// When the file at <paramref name="path"/> was taken: from its metadata, else a date in its name, else
+    /// its last modified date (marked <see cref="CaptureTime.IsUncertain"/>).
+    /// </summary>
+    public static CaptureTime GetCaptureTime(string path, TimeZoneInfo? localZone = null)
+    {
+        if (Read(path, localZone).Taken is { } taken)
+        {
+            return taken;
+        }
+
+        if (FileNameDates.FromFileName(Path.GetFileName(path)) is { } fromName)
+        {
+            return fromName;
+        }
+
+        var modifiedUtc = File.GetLastWriteTimeUtc(path);
+        var zone = localZone ?? TimeZoneInfo.Local;
+        var local = TimeZoneInfo.ConvertTimeFromUtc(modifiedUtc, zone);
+        return new CaptureTime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), zone.GetUtcOffset(modifiedUtc), CaptureTimeSource.FileModified);
+    }
+
+    /// <summary>Apple's local creation date when there is one; otherwise the UTC header time in the local zone.</summary>
+    private static CaptureTime? VideoTime(VideoData video, TimeZoneInfo zone)
+    {
+        if (video.CreatedLocal is { } created)
+        {
+            return new CaptureTime(created.DateTime, created.Offset, CaptureTimeSource.VideoMetadata);
+        }
+
+        if (video.CreatedUtc is { } utc)
+        {
+            var local = TimeZoneInfo.ConvertTimeFromUtc(utc, zone);
+            return new CaptureTime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), zone.GetUtcOffset(utc), CaptureTimeSource.VideoMetadata);
+        }
+
+        return null;
+    }
+}

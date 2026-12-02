@@ -1,0 +1,321 @@
+using System.Globalization;
+using System.Text;
+
+namespace PhotoSift.Core.Metadata;
+
+/// <summary>The parts of an EXIF block PhotoSift uses.</summary>
+/// <param name="Taken">The capture time as written by the camera (local clock time).</param>
+/// <param name="Offset">The offset from UTC of <paramref name="Taken"/>, when the camera wrote one.</param>
+internal sealed record ExifData(DateTime? Taken, TimeSpan? Offset, GeoPosition? Position);
+
+/// <summary>
+/// Reads the capture time and GPS position from EXIF data: in JPEG files (an APP1 segment) and, for other
+/// containers, from the TIFF structure itself. The data is untrusted: every offset and length is checked,
+/// only the fixed IFD0 → Exif/GPS pointers are followed (so references cannot loop), and nothing is read
+/// past the image data's start.
+/// </summary>
+internal static class ExifReader
+{
+    private const int MaxSegments = 256;
+    private const int MaxIfdEntries = 1024;
+
+    private const ushort TagDateTime = 0x0132;
+    private const ushort TagExifIfd = 0x8769;
+    private const ushort TagGpsIfd = 0x8825;
+    private const ushort TagDateTimeOriginal = 0x9003;
+    private const ushort TagDateTimeDigitized = 0x9004;
+    private const ushort TagOffsetTime = 0x9010;
+    private const ushort TagOffsetTimeOriginal = 0x9011;
+    private const ushort TagOffsetTimeDigitized = 0x9012;
+    private const ushort TagGpsLatitudeRef = 0x0001;
+    private const ushort TagGpsLatitude = 0x0002;
+    private const ushort TagGpsLongitudeRef = 0x0003;
+    private const ushort TagGpsLongitude = 0x0004;
+
+    private static ReadOnlySpan<byte> ExifHeader => "Exif\0\0"u8;
+
+    /// <summary>The EXIF data of a JPEG stream positioned at its start; null when there is none.</summary>
+    public static ExifData? ReadJpeg(Stream stream)
+    {
+        Span<byte> two = stackalloc byte[2];
+        if (!StreamBytes.TryRead(stream, two) || two[0] != 0xFF || two[1] != 0xD8)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < MaxSegments; i++)
+        {
+            if (!StreamBytes.TryRead(stream, two) || two[0] != 0xFF)
+            {
+                return null;
+            }
+
+            var marker = two[1];
+            for (var fill = 0; marker == 0xFF; fill++)
+            {
+                // Markers may be preceded by any number of 0xFF fill bytes.
+                if (fill > 64 || !StreamBytes.TryRead(stream, two[..1]))
+                {
+                    return null;
+                }
+
+                marker = two[0];
+            }
+
+            if (marker is 0xD9 or 0xDA)
+            {
+                return null; // End of image, or the image data starts: EXIF always comes before it.
+            }
+
+            if (marker is 0x01 or (>= 0xD0 and <= 0xD7))
+            {
+                continue; // Markers without a length.
+            }
+
+            if (!StreamBytes.TryRead(stream, two))
+            {
+                return null;
+            }
+
+            var length = (two[0] << 8) | two[1];
+            if (length < 2)
+            {
+                return null;
+            }
+
+            var payloadLength = length - 2;
+            if (marker == 0xE1 && payloadLength > ExifHeader.Length)
+            {
+                var payload = new byte[payloadLength];
+                if (!StreamBytes.TryRead(stream, payload))
+                {
+                    return null;
+                }
+
+                if (payload.AsSpan().StartsWith(ExifHeader))
+                {
+                    return ParseTiff(payload.AsSpan(ExifHeader.Length));
+                }
+
+                continue; // Another APP1 segment, such as XMP.
+            }
+
+            if (!StreamBytes.TrySkip(stream, payloadLength))
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Parses a TIFF structure (the body of an EXIF block); null when it is not one.</summary>
+    public static ExifData? ParseTiff(ReadOnlySpan<byte> tiff)
+    {
+        if (tiff.Length < 8)
+        {
+            return null;
+        }
+
+        bool littleEndian;
+        if (tiff[0] == 'I' && tiff[1] == 'I')
+        {
+            littleEndian = true;
+        }
+        else if (tiff[0] == 'M' && tiff[1] == 'M')
+        {
+            littleEndian = false;
+        }
+        else
+        {
+            return null;
+        }
+
+        var reader = new TiffReader(tiff, littleEndian);
+        if (StreamBytes.U16(tiff, 2, littleEndian) != 42)
+        {
+            return null;
+        }
+
+        var ifd0 = reader.ReadIfd(StreamBytes.U32(tiff, 4, littleEndian));
+        if (ifd0 is null)
+        {
+            return null;
+        }
+
+        var exif = ifd0.TryGetValue(TagExifIfd, out var exifPointer) && reader.Pointer(exifPointer) is { } exifOffset
+            ? reader.ReadIfd(exifOffset)
+            : null;
+        var gps = ifd0.TryGetValue(TagGpsIfd, out var gpsPointer) && reader.Pointer(gpsPointer) is { } gpsOffset
+            ? reader.ReadIfd(gpsOffset)
+            : null;
+
+        // The time the photo was taken; older or edited files may only have when it was digitized or saved.
+        (DateTime? Taken, TimeSpan? Offset) time = (null, null);
+        foreach (var (ifd, dateTag, offsetTag) in new[]
+                 {
+                     (exif, TagDateTimeOriginal, TagOffsetTimeOriginal),
+                     (exif, TagDateTimeDigitized, TagOffsetTimeDigitized),
+                     (ifd0, TagDateTime, TagOffsetTime),
+                 })
+        {
+            if (ifd is not null && ifd.TryGetValue(dateTag, out var dateEntry) && ParseDateTime(reader.Ascii(dateEntry)) is { } taken)
+            {
+                // OffsetTime belongs to IFD0's DateTime but is stored in the Exif IFD.
+                var offsets = offsetTag == TagOffsetTime ? exif : ifd;
+                var offset = offsets is not null && offsets.TryGetValue(offsetTag, out var offsetEntry)
+                    ? ParseOffset(reader.Ascii(offsetEntry))
+                    : null;
+                time = (taken, offset);
+                break;
+            }
+        }
+
+        return new ExifData(time.Taken, time.Offset, gps is null ? null : ReadPosition(reader, gps));
+    }
+
+    private static GeoPosition? ReadPosition(TiffReader reader, Dictionary<ushort, TiffEntry> gps)
+    {
+        if (!gps.TryGetValue(TagGpsLatitudeRef, out var latRef) || !gps.TryGetValue(TagGpsLatitude, out var lat) ||
+            !gps.TryGetValue(TagGpsLongitudeRef, out var lonRef) || !gps.TryGetValue(TagGpsLongitude, out var lon))
+        {
+            return null; // Without the hemisphere a position could be on the wrong side of the world.
+        }
+
+        var latSign = reader.Ascii(latRef) switch { "N" => 1, "S" => -1, _ => 0 };
+        var lonSign = reader.Ascii(lonRef) switch { "E" => 1, "W" => -1, _ => 0 };
+        if (latSign == 0 || lonSign == 0 || reader.Degrees(lat) is not { } latitude || reader.Degrees(lon) is not { } longitude)
+        {
+            return null;
+        }
+
+        return GeoPosition.Create(latSign * latitude, lonSign * longitude);
+    }
+
+    /// <summary>"2025:06:12 14:03:22"; cameras without a set clock write zeros or blanks, which give null.</summary>
+    internal static DateTime? ParseDateTime(string? value) =>
+        value is { Length: >= 19 } &&
+        DateTime.TryParseExact(value[..19], "yyyy':'MM':'dd HH':'mm':'ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var result) &&
+        result.Year >= 1900
+            ? result
+            : null;
+
+    /// <summary>"+02:00" or "-05:30".</summary>
+    internal static TimeSpan? ParseOffset(string? value)
+    {
+        if (value is not { Length: 6 } || value[0] is not ('+' or '-') || value[3] != ':' ||
+            !int.TryParse(value.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var hours) ||
+            !int.TryParse(value.AsSpan(4, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) ||
+            hours > 14 || minutes > 59)
+        {
+            return null;
+        }
+
+        var offset = new TimeSpan(hours, minutes, 0);
+        return value[0] == '-' ? -offset : offset;
+    }
+
+    /// <summary>One IFD entry: its type, value count, and where its value is in the TIFF data.</summary>
+    private readonly record struct TiffEntry(ushort Type, uint Count, int ValueOffset);
+
+    private readonly ref struct TiffReader(ReadOnlySpan<byte> data, bool littleEndian)
+    {
+        private readonly ReadOnlySpan<byte> _data = data;
+
+        /// <summary>The entries of the IFD at <paramref name="offset"/>; entries that do not fit are left out.</summary>
+        public Dictionary<ushort, TiffEntry>? ReadIfd(uint offset)
+        {
+            if (offset < 8 || offset > _data.Length - 2)
+            {
+                return null;
+            }
+
+            var start = (int)offset;
+            var count = Math.Min((int)StreamBytes.U16(_data, start, littleEndian), MaxIfdEntries);
+            var entries = new Dictionary<ushort, TiffEntry>();
+            for (var i = 0; i < count; i++)
+            {
+                var at = start + 2 + (i * 12);
+                if (at > _data.Length - 12)
+                {
+                    break; // Truncated: keep the entries that were complete.
+                }
+
+                var tag = StreamBytes.U16(_data, at, littleEndian);
+                var type = StreamBytes.U16(_data, at + 2, littleEndian);
+                var valueCount = StreamBytes.U32(_data, at + 4, littleEndian);
+                var size = TypeSize(type) * (long)valueCount;
+                if (size == 0 || size > _data.Length)
+                {
+                    continue;
+                }
+
+                long valueOffset = size <= 4 ? at + 8 : StreamBytes.U32(_data, at + 8, littleEndian);
+                if (valueOffset + size > _data.Length)
+                {
+                    continue;
+                }
+
+                entries.TryAdd(tag, new TiffEntry(type, valueCount, (int)valueOffset));
+            }
+
+            return entries;
+        }
+
+        /// <summary>The offset a LONG or IFD pointer entry holds.</summary>
+        public uint? Pointer(TiffEntry entry) =>
+            entry.Type is 4 or 13 && entry.Count == 1 ? StreamBytes.U32(_data, entry.ValueOffset, littleEndian) : null;
+
+        /// <summary>An ASCII value up to its first NUL, trimmed.</summary>
+        public string? Ascii(TiffEntry entry)
+        {
+            if (entry.Type is not (2 or 7))
+            {
+                return null;
+            }
+
+            var bytes = _data.Slice(entry.ValueOffset, (int)entry.Count);
+            var end = bytes.IndexOf((byte)0);
+            return Encoding.ASCII.GetString(end >= 0 ? bytes[..end] : bytes).Trim();
+        }
+
+        /// <summary>Degrees, minutes and seconds (three RATIONALs) as degrees.</summary>
+        public double? Degrees(TiffEntry entry)
+        {
+            if (entry.Type != 5 || entry.Count < 3)
+            {
+                return null;
+            }
+
+            var total = 0.0;
+            var scale = 1.0;
+            for (var i = 0; i < 3; i++, scale *= 60)
+            {
+                var numerator = StreamBytes.U32(_data, entry.ValueOffset + (i * 8), littleEndian);
+                var denominator = StreamBytes.U32(_data, entry.ValueOffset + (i * 8) + 4, littleEndian);
+                if (denominator == 0)
+                {
+                    if (numerator == 0 && i > 0)
+                    {
+                        continue; // 0/0 minutes or seconds: written as "not used" by some devices.
+                    }
+
+                    return null;
+                }
+
+                total += (double)numerator / denominator / scale;
+            }
+
+            return total;
+        }
+
+        private static int TypeSize(ushort type) => type switch
+        {
+            1 or 2 or 6 or 7 => 1, // BYTE, ASCII, SBYTE, UNDEFINED
+            3 or 8 => 2, // SHORT, SSHORT
+            4 or 9 or 11 or 13 => 4, // LONG, SLONG, FLOAT, IFD
+            5 or 10 or 12 => 8, // RATIONAL, SRATIONAL, DOUBLE
+            _ => 0, // Unknown types are skipped.
+        };
+    }
+}
