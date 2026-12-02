@@ -1,0 +1,376 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using PhotoSift.Core.Import;
+using PhotoSift.Desktop.Services;
+
+namespace PhotoSift.Desktop.Platform;
+
+public static class SystemThumbnailsFactory
+{
+    /// <summary>The operating system's own previews (videos, and formats PhotoSift cannot decode), or null where there are none.</summary>
+    public static ISystemThumbnails? Create()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new WindowsShellThumbnails();
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return new MacQuickLookThumbnails();
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return new LinuxVideoThumbnails();
+        }
+
+        return null;
+    }
+}
+
+/// <summary>
+/// The thumbnails File Explorer shows, from the Windows shell (IShellItemImageFactory). Videos get a
+/// frame from the video, using the codecs Windows has (MP4 and MOV out of the box); HEIC works when the
+/// HEIF extension is installed. Only real thumbnails are returned, never the file type's icon.
+/// </summary>
+/// <remarks>Shell thumbnail handlers expect a single-threaded apartment, so the work runs on two STA threads of our own.</remarks>
+[SupportedOSPlatform("windows")]
+public sealed class WindowsShellThumbnails : ISystemThumbnails
+{
+    private const int SIIGBF_THUMBNAILONLY = 0x08;
+    private const int BI_RGB = 0;
+    private const uint DIB_RGB_COLORS = 0;
+
+    private readonly BlockingCollection<Action> _work = new();
+
+    public WindowsShellThumbnails(int threads = 2)
+    {
+        for (var i = 0; i < threads; i++)
+        {
+            var thread = new Thread(() =>
+            {
+                foreach (var work in _work.GetConsumingEnumerable())
+                {
+                    work();
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "PhotoSift shell thumbnails",
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+        }
+    }
+
+    /// <summary>A stuck thumbnail handler gives no preview after this, instead of "Loading…" for ever.</summary>
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
+
+    public async Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await Queue(path, size, cancellationToken).WaitAsync(Timeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    private Task<Bitmap?> Queue(string path, int size, CancellationToken cancellationToken)
+    {
+        var result = new TaskCompletionSource<Bitmap?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _work.Add(() =>
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                result.TrySetCanceled(cancellationToken);
+                return;
+            }
+
+            try
+            {
+                result.TrySetResult(Extract(Path.GetFullPath(path), size));
+            }
+            catch (Exception ex)
+            {
+                result.TrySetException(ex);
+            }
+        }, cancellationToken);
+        return result.Task;
+    }
+
+    private static Bitmap? Extract(string path, int size)
+    {
+        var iid = typeof(IShellItemImageFactory).GUID;
+        if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory) != 0 || factory is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (factory.GetImage(new NativeSize(size, size), SIIGBF_THUMBNAILONLY, out var hbitmap) != 0 || hbitmap == IntPtr.Zero)
+            {
+                return null; // no thumbnail handler for this format (or it failed)
+            }
+
+            try
+            {
+                return ToBitmap(hbitmap);
+            }
+            finally
+            {
+                DeleteObject(hbitmap);
+            }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(factory);
+        }
+    }
+
+    /// <summary>Copies the pixels of a GDI bitmap into an Avalonia bitmap.</summary>
+    private static Bitmap? ToBitmap(IntPtr hbitmap)
+    {
+        if (GetObject(hbitmap, Marshal.SizeOf<NativeBitmap>(), out var info) == 0 || info.Width <= 0 || info.Height == 0)
+        {
+            return null;
+        }
+
+        var width = info.Width;
+        var height = Math.Abs(info.Height);
+        var header = new BitmapInfoHeader
+        {
+            Size = Marshal.SizeOf<BitmapInfoHeader>(),
+            Width = width,
+            Height = -height, // top-down rows
+            Planes = 1,
+            BitCount = 32,
+            Compression = BI_RGB,
+        };
+        var pixels = new byte[width * height * 4];
+        var dc = GetDC(IntPtr.Zero);
+        try
+        {
+            if (GetDIBits(dc, hbitmap, 0, (uint)height, pixels, ref header, DIB_RGB_COLORS) == 0)
+            {
+                return null;
+            }
+        }
+        finally
+        {
+            ReleaseDC(IntPtr.Zero, dc);
+        }
+
+        // Thumbnails of photos and videos often leave the alpha channel empty: they are opaque.
+        var hasAlpha = false;
+        for (var i = 3; i < pixels.Length; i += 4)
+        {
+            if (pixels[i] != 0)
+            {
+                hasAlpha = true;
+                break;
+            }
+        }
+
+        if (!hasAlpha)
+        {
+            for (var i = 3; i < pixels.Length; i += 4)
+            {
+                pixels[i] = 255;
+            }
+        }
+
+        var bitmap = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        using (var buffer = bitmap.Lock())
+        {
+            for (var row = 0; row < height; row++)
+            {
+                Marshal.Copy(pixels, row * width * 4, buffer.Address + row * buffer.RowBytes, width * 4);
+            }
+        }
+
+        return bitmap;
+    }
+
+    [ComImport]
+    [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemImageFactory
+    {
+        [PreserveSig]
+        int GetImage(NativeSize size, int flags, out IntPtr hbitmap);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct NativeSize(int Width, int Height);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeBitmap
+    {
+        public int Type;
+        public int Width;
+        public int Height;
+        public int WidthBytes;
+        public ushort Planes;
+        public ushort BitsPixel;
+        public IntPtr Bits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfoHeader
+    {
+        public int Size;
+        public int Width;
+        public int Height;
+        public ushort Planes;
+        public ushort BitCount;
+        public int Compression;
+        public int SizeImage;
+        public int XPelsPerMeter;
+        public int YPelsPerMeter;
+        public int ClrUsed;
+        public int ClrImportant;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHCreateItemFromParsingName(
+        string path, IntPtr bindContext, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory? factory);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetObject(IntPtr handle, int size, out NativeBitmap bitmap);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(IntPtr dc, IntPtr hbitmap, uint start, uint lines, [Out] byte[] bits, ref BitmapInfoHeader info, uint usage);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr window, IntPtr dc);
+}
+
+/// <summary>Runs a command that writes a PNG preview, then reads it. Shared by the macOS and Linux previews.</summary>
+public abstract class CommandThumbnails : ISystemThumbnails
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
+    private readonly SemaphoreSlim _gate = new(2);
+
+    public abstract Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default);
+
+    /// <summary>Runs <paramref name="command"/> in a new empty folder and returns the first PNG it wrote there, or null.</summary>
+    protected async Task<Bitmap?> RunAsync(string command, Func<string, IEnumerable<string>> arguments, int size, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var folder = Directory.CreateTempSubdirectory("photosift-thumb-").FullName;
+        try
+        {
+            var start = new ProcessStartInfo(command)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            foreach (var argument in arguments(folder))
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            Process? process;
+            try
+            {
+                process = Process.Start(start);
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                return null; // the tool is not installed
+            }
+
+            if (process is null)
+            {
+                return null;
+            }
+
+            using (process)
+            {
+                _ = process.StandardOutput.ReadToEndAsync(cancellationToken);
+                _ = process.StandardError.ReadToEndAsync(cancellationToken);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(Timeout);
+                try
+                {
+                    await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    process.Kill(entireProcessTree: true);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return null;
+                }
+            }
+
+            var png = Directory.EnumerateFiles(folder, "*.png").FirstOrDefault();
+            if (png is null)
+            {
+                return null;
+            }
+
+            await using var stream = File.OpenRead(png);
+            return Bitmap.DecodeToWidth(stream, size, BitmapInterpolationMode.MediumQuality);
+        }
+        finally
+        {
+            _gate.Release();
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover preview in the temp folder is harmless.
+            }
+        }
+    }
+}
+
+/// <summary>The previews Finder shows, from Quick Look (<c>qlmanage</c>, part of macOS).</summary>
+public sealed class MacQuickLookThumbnails : CommandThumbnails
+{
+    public override Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default) =>
+        RunAsync("qlmanage", folder => ["-t", "-s", size.ToString(System.Globalization.CultureInfo.InvariantCulture), "-o", folder, Path.GetFullPath(path)],
+            size, cancellationToken);
+}
+
+/// <summary>A frame from a video, with ffmpegthumbnailer or ffmpeg when one is installed; otherwise none.</summary>
+public sealed class LinuxVideoThumbnails : CommandThumbnails
+{
+    public override async Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default)
+    {
+        if (!MediaFormats.IsVideo(path))
+        {
+            return null;
+        }
+
+        var full = Path.GetFullPath(path);
+        var pixels = size.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return await RunAsync("ffmpegthumbnailer", folder => ["-i", full, "-o", Path.Combine(folder, "thumb.png"), "-s", pixels],
+                   size, cancellationToken).ConfigureAwait(false)
+               ?? await RunAsync("ffmpeg", folder =>
+                   [
+                       "-nostdin", "-loglevel", "error", "-i", full, "-frames:v", "1",
+                       "-vf", $"thumbnail,scale={pixels}:-2", Path.Combine(folder, "thumb.png"),
+                   ], size, cancellationToken).ConfigureAwait(false);
+    }
+}
