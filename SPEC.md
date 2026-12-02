@@ -273,11 +273,14 @@ Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicat
 * Support for additional cloud services (OneDrive, Dropbox).
 * **Capture time and place (groundwork for event-based organization and a timeline):** PhotoSift reads when and where a photo or video was taken with its own small reader (no external library), reading only the start of a file and a video's header:
   * **JPEG:** EXIF capture time (`DateTimeOriginal`, else when digitized or saved), its UTC offset when the camera wrote one, the GPS position, the camera (make and model), and the size from the frame header (turned by the EXIF orientation).
+  * **HEIC/HEIF (iPhone and many Android phones; also AVIF):** the same EXIF data as JPEG (from the photo's `Exif` item, stored in the file or inside its `meta` box), and the primary image's size (`ispe`), turned by its rotation (`irot`); the EXIF orientation is not applied again.
+  * **Time zone from GPS:** when a photo has no UTC offset but has a GPS date and time (always UTC), the offset is the difference between the camera's clock and the GPS time, if that is a whole quarter hour within 3 minutes and at most 14 hours; otherwise it stays unknown. An offset written by the camera always wins.
+  * **Fractions of a second** (`SubSecTimeOriginal` and its siblings) are added to the time, so burst photos keep their order.
   * **PNG:** the size only.
   * **MP4/MOV videos:** Apple's local creation date, ISO 6709 location and camera when present; otherwise the movie header's creation time (UTC, shown in the computer's time zone) and the `©xyz` location (Android). Also the length, and the video track's size (turned when the track is rotated, as phones do when filming upright).
   * **When the contents say nothing:** a date in the file name (`IMG_20250612_140322`, `PXL_…`, `IMG-20250612-WA0001` (date only), `Screenshot_2025-06-12-14-03-22`, …), else the file's modified date, marked as uncertain.
   * Damaged or unexpected files give no or partial metadata and never stop the app; files that cannot be read are reported. A 0,0 position or an all-zero date counts as none.
-  * **Not yet:** HEIC photos (iPhone), PNG and WebP.
+  * **Not yet:** WebP, EXIF in PNG, and RAW files (issue #31).
 * **Event-based photo organization:** The user enters a folder name (e.g., "Vacation" or "Party") and selects a reference photo. The app suggests related photos, which the user can review and select; the user can also add photos manually. After confirmation, the app creates the named folder and moves the selected photos into it. This feature supports both local folders and Google Drive.
 
 ---

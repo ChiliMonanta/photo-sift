@@ -141,7 +141,7 @@ public sealed class MediaMetadataTests : IDisposable
 
     // ---- Damaged files ----------------------------------------------------------------------------
 
-    public static TheoryData<string> Samples => ["jpeg", "mp4", "mov"];
+    public static TheoryData<string> Samples => ["jpeg", "mp4", "mov", "heic"];
 
     [Theory]
     [MemberData(nameof(Samples))]
@@ -153,6 +153,7 @@ public sealed class MediaMetadataTests : IDisposable
                 ifd0: [Exif.Ascii(0x010F, "Google"), Exif.Short(0x0112, 6)]), frame: (4032, 3024)),
             "mp4" => Mp4.File("mp42", Mp4.Box("moov", Mp4.MovieHeader(DateTime.UtcNow, timeScale: 600, duration: 6000),
                 Mp4.Track(1920, 1080, rotated: true), Mp4.Box("udta", Mp4.Xyz("+59.3293+018.0686/")))),
+            "heic" => Heic.File(Exif.Build(false, Exif.Taken("2025:06:12 14:03:22", "+02:00"), Exif.Gps('N', 59, 19, 45, 'E', 18, 4, 7)), rotation: 1),
             _ => Mp4.File("qt  ", Mp4.Box("moov", Mp4.MovieHeader(DateTime.UtcNow), Mp4.AppleMetadata(("com.apple.quicktime.creationdate", "2025-06-12T22:03:22+1000")))),
         };
 
@@ -305,6 +306,134 @@ public sealed class MediaMetadataTests : IDisposable
         Assert.Equal((CaptureTimeSource.FileModified, new DateTime(2021, 5, 6, 8, 8, 9)), (fromDate.Source, fromDate.DateTime));
     }
 
+    // ---- HEIC ---------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_heic_photo_gives_its_time_place_camera_and_size()
+    {
+        var tiff = Exif.Build(true, Exif.Taken("2025:06:12 14:03:22", "+02:00"), Exif.Gps('N', 59, 19, 45.48, 'E', 18, 4, 6.96),
+            ifd0: [Exif.Ascii(0x010F, "Apple"), Exif.Ascii(0x0110, "iPhone 15 Pro")]);
+
+        var metadata = Read(Heic.File(tiff, size: (4032, 3024)));
+
+        Assert.Equal(new DateTime(2025, 6, 12, 14, 3, 22), metadata.Taken!.DateTime);
+        Assert.Equal(TimeSpan.FromHours(2), metadata.Taken.Offset);
+        Assert.Equal(CaptureTimeSource.Exif, metadata.Taken.Source);
+        Assert.Equal(59.3293, metadata.Position!.Value.Latitude, 4);
+        Assert.Equal("Apple iPhone 15 Pro", metadata.Camera);
+        Assert.Equal((4032, 3024), (metadata.Width, metadata.Height));
+    }
+
+    [Fact]
+    public void A_heic_photo_taken_upright_gives_its_size_as_shown_once()
+    {
+        // irot turns it a quarter; the EXIF orientation says the same and must not turn it back.
+        var tiff = Exif.Build(true, Exif.Taken("2025:06:12 14:03:22", null), gps: null, ifd0: [Exif.Short(0x0112, 6)]);
+
+        var metadata = Read(Heic.File(tiff, size: (4032, 3024), rotation: 3));
+
+        Assert.Equal((3024, 4032), (metadata.Width, metadata.Height));
+    }
+
+    [Fact]
+    public void Exif_stored_inside_the_meta_box_is_read()
+    {
+        var tiff = Exif.Build(false, Exif.Taken("2024:12:24 18:00:00", null), gps: null);
+
+        var metadata = Read(Heic.File(tiff, exifInItemData: true));
+
+        Assert.Equal(new DateTime(2024, 12, 24, 18, 0, 0), metadata.Taken!.DateTime);
+    }
+
+    [Fact]
+    public void A_heic_photo_without_exif_gives_its_size_only()
+    {
+        var metadata = Read(Heic.File(tiff: null, size: (1920, 1440)));
+
+        Assert.Equal((1920, 1440), (metadata.Width, metadata.Height));
+        Assert.Null(metadata.Taken);
+        Assert.Null(metadata.Camera);
+    }
+
+    [Fact]
+    public void Avif_and_other_heif_brands_are_read_the_same_way()
+    {
+        var tiff = Exif.Build(true, Exif.Taken("2025:01:02 03:04:05", null), gps: null);
+
+        Assert.Equal(new DateTime(2025, 1, 2, 3, 4, 5), Read(Heic.File(tiff, brand: "mif1")).Taken!.DateTime);
+        Assert.Equal(new DateTime(2025, 1, 2, 3, 4, 5), Read(Heic.File(tiff, brand: "avif")).Taken!.DateTime);
+    }
+
+    // ---- Better times: the time zone from the GPS time, fractions of a second -------------------
+
+    [Fact]
+    public void Without_an_offset_the_time_zone_is_worked_out_from_the_gps_time()
+    {
+        // 14:03:22 on the camera's clock, 12:03:10 UTC by GPS (fixed a few seconds before): UTC+02:00.
+        var gps = Exif.Gps('N', 59, 19, 45, 'E', 18, 4, 7).Concat([Exif.Ascii(0x001D, "2025:06:12"), Exif.Rationals(0x0007, 12, 3, 10)]).ToArray();
+
+        var metadata = Read(Jpeg(Exif.Build(true, Exif.Taken("2025:06:12 14:03:22", null), gps)));
+
+        Assert.Equal(TimeSpan.FromHours(2), metadata.Taken!.Offset);
+        Assert.Equal(new DateTimeOffset(2025, 6, 12, 12, 3, 22, TimeSpan.Zero), metadata.Taken.Instant);
+    }
+
+    [Fact]
+    public void An_offset_written_by_the_camera_wins_over_the_gps_time()
+    {
+        var gps = Exif.Gps('N', 59, 19, 45, 'E', 18, 4, 7).Concat([Exif.Ascii(0x001D, "2025:06:12"), Exif.Rationals(0x0007, 12, 3, 10)]).ToArray();
+
+        var metadata = Read(Jpeg(Exif.Build(true, Exif.Taken("2025:06:12 14:03:22", "+03:00"), gps)));
+
+        Assert.Equal(TimeSpan.FromHours(3), metadata.Taken!.Offset);
+    }
+
+    [Theory]
+    [InlineData("2025-06-12 14:03:22", "2025-06-12 12:03:10", 120)] // Stockholm, summer
+    [InlineData("2025-06-12 17:33:22", "2025-06-12 12:03:20", 330)] // India
+    [InlineData("2025-06-12 17:48:00", "2025-06-12 12:03:00", 345)] // Nepal
+    [InlineData("2025-06-12 08:33:00", "2025-06-12 12:03:00", -210)] // Newfoundland
+    [InlineData("2025-06-13 00:30:00", "2025-06-12 14:30:00", 600)] // Sydney, across midnight
+    public void Gps_times_give_whole_quarter_hour_zones(string local, string utc, int minutes)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        Assert.Equal(TimeSpan.FromMinutes(minutes), ExifReader_OffsetFromGps(DateTime.Parse(local, culture), DateTime.Parse(utc, culture)));
+    }
+
+    [Theory]
+    [InlineData("2025-06-12 14:03:22", "2025-06-12 11:43:00")] // 2 h 20 min: a stale fix, not a time zone
+    [InlineData("2025-06-12 14:03:22", "2025-06-10 12:03:22")] // two days apart
+    public void Gps_times_that_do_not_fit_a_time_zone_are_ignored(string local, string utc)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        Assert.Null(ExifReader_OffsetFromGps(DateTime.Parse(local, culture), DateTime.Parse(utc, culture)));
+    }
+
+    [Fact]
+    public void Fractions_of_a_second_keep_burst_photos_in_order()
+    {
+        Exif.Entry[] Burst(string fraction) => [.. Exif.Taken("2025:06:12 14:03:22", null), Exif.Ascii(0x9291, fraction)];
+
+        var first = Read(Jpeg(Exif.Build(true, Burst("05"), gps: null))).Taken!.DateTime;
+        var second = Read(Jpeg(Exif.Build(true, Burst("45"), gps: null))).Taken!.DateTime;
+
+        Assert.Equal(new DateTime(2025, 6, 12, 14, 3, 22, 50), first);
+        Assert.Equal(new DateTime(2025, 6, 12, 14, 3, 22, 450), second);
+        Assert.True(first < second);
+        Assert.Equal(new DateTime(2025, 6, 12, 14, 3, 22), Read(Jpeg(Exif.Build(true, Burst("abc"), gps: null))).Taken!.DateTime);
+    }
+
+    private static TimeSpan? ExifReader_OffsetFromGps(DateTime local, DateTime utc)
+    {
+        // Through a JPEG, as the reader sees it: the clock time without an offset, and the GPS time.
+        var t = utc.TimeOfDay;
+        var gps = Exif.Gps('N', 1, 0, 0, 'E', 1, 0, 0)
+            .Concat([Exif.Ascii(0x001D, utc.ToString("yyyy':'MM':'dd", System.Globalization.CultureInfo.InvariantCulture)), Exif.Rationals(0x0007, t.Hours, t.Minutes, t.Seconds)])
+            .ToArray();
+        var taken = local.ToString("yyyy':'MM':'dd HH':'mm':'ss", System.Globalization.CultureInfo.InvariantCulture);
+        return Read(Jpeg(Exif.Build(true, Exif.Taken(taken, null), gps))).Taken?.Offset;
+    }
+
     // ---- File names and fallbacks -------------------------------------------------------------
 
     [Theory]
@@ -433,7 +562,7 @@ public sealed class MediaMetadataTests : IDisposable
             Rationals(0x0004, lonDeg, lonMin, lonSec),
         ];
 
-        private static Entry Rationals(ushort tag, params double[] values) => new(tag, 5, (uint)values.Length, little =>
+        public static Entry Rationals(ushort tag, params double[] values) => new(tag, 5, (uint)values.Length, little =>
         {
             var bytes = new byte[values.Length * 8];
             for (var i = 0; i < values.Length; i++)
@@ -626,5 +755,65 @@ public sealed class MediaMetadataTests : IDisposable
             }).ToArray());
             return Box("meta", hdlr, keys, list);
         }
+    }
+
+    /// <summary>Builds HEIF photos: ftyp, a meta box (hdlr, pitm, iinf, iloc, iprp, optional idat), and mdat.</summary>
+    internal static class Heic
+    {
+        public static byte[] File(byte[]? tiff, (int Width, int Height)? size = null, int rotation = 0, bool exifInItemData = false, string brand = "heic")
+        {
+            size ??= (4032, 3024);
+            byte[] exifItem = tiff is null ? [] : [.. BigEndian(6), .. "Exif\0\0"u8, .. tiff];
+            var ftyp = Mp4.Box("ftyp", Encoding.Latin1.GetBytes(brand), new byte[4], "mif1"u8.ToArray(), Encoding.Latin1.GetBytes(brand));
+            byte[] imageData = new byte[64];
+
+            byte[] Meta(uint exifOffset)
+            {
+                var hdlr = Mp4.Box("hdlr", new byte[8], "pict"u8.ToArray(), new byte[13]);
+                var pitm = Mp4.Box("pitm", [0, 0, 0, 0, 0, 1]);
+                var infes = new List<byte[]> { Infe(1, "hvc1") };
+                if (tiff is not null)
+                {
+                    infes.Add(Infe(2, "Exif"));
+                }
+
+                var iinf = Mp4.Box("iinf", [0, 0, 0, 0, 0, (byte)infes.Count, .. Mp4.Concat([.. infes])]);
+                var parts = new List<byte[]> { hdlr, pitm, iinf };
+                if (tiff is not null)
+                {
+                    // Version 1: 4-byte offsets and lengths, no base offset or index; one item with one extent.
+                    byte[] iloc = [1, 0, 0, 0, 0x44, 0x00, 0, 1, 0, 2, 0, (byte)(exifInItemData ? 1 : 0), 0, 0, 0, 1,
+                        .. BigEndian(exifOffset), .. BigEndian((uint)exifItem.Length)];
+                    parts.Add(Mp4.Box("iloc", iloc));
+                }
+
+                var properties = new List<byte[]> { Mp4.Box("ispe", [0, 0, 0, 0, .. BigEndian((uint)size.Value.Width), .. BigEndian((uint)size.Value.Height)]) };
+                if (rotation != 0)
+                {
+                    properties.Add(Mp4.Box("irot", [(byte)rotation]));
+                }
+
+                byte[] associations = [.. Enumerable.Range(1, properties.Count).Select(i => (byte)(0x80 | i))];
+                var ipma = Mp4.Box("ipma", [0, 0, 0, 0, .. BigEndian(1), 0, 1, (byte)associations.Length, .. associations]);
+                parts.Add(Mp4.Box("iprp", Mp4.Box("ipco", [.. properties.SelectMany(b => b)]), ipma));
+                if (exifInItemData && tiff is not null)
+                {
+                    parts.Add(Mp4.Box("idat", exifItem));
+                }
+
+                return Mp4.Box("meta", [0, 0, 0, 0, .. Mp4.Concat([.. parts])]);
+            }
+
+            if (exifInItemData || tiff is null)
+            {
+                return Mp4.Concat(ftyp, Meta(0), Mp4.Box("mdat", imageData));
+            }
+
+            var offset = (uint)(ftyp.Length + Meta(0).Length + 8);
+            return Mp4.Concat(ftyp, Meta(offset), Mp4.Box("mdat", exifItem, imageData));
+        }
+
+        private static byte[] Infe(ushort id, string type) =>
+            Mp4.Box("infe", [2, 0, 0, 0, (byte)(id >> 8), (byte)id, 0, 0, .. Encoding.Latin1.GetBytes(type), 0]);
     }
 }

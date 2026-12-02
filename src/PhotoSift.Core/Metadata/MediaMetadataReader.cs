@@ -2,9 +2,10 @@ namespace PhotoSift.Core.Metadata;
 
 /// <summary>
 /// Reads when and where a photo or video was taken, and its size, camera and length, from its contents:
-/// EXIF and the frame header in JPEG files, the header of PNG files (size only), and the movie header and
-/// metadata of MP4/MOV videos. Only the start of a file (and a video's header boxes) is read.
-/// Other formats (HEIC, WebP, …) give <see cref="MediaMetadata.Empty"/> for now.
+/// EXIF and the frame header in JPEG files, the EXIF item and image properties of HEIC/HEIF photos, the
+/// header of PNG files (size only), and the movie header and metadata of MP4/MOV videos. Only the start of a
+/// file (and the header boxes of HEIC and videos) is read. Other formats (WebP, RAW, …) give
+/// <see cref="MediaMetadata.Empty"/> for now.
 /// Damaged or unexpected contents never throw; they give empty or partial metadata. A file that cannot be
 /// opened or read throws the usual I/O exceptions, so callers can report it.
 /// </summary>
@@ -44,6 +45,19 @@ public static class MediaMetadataReader
                 quarterTurn ? jpeg.Height : jpeg.Width,
                 quarterTurn ? jpeg.Width : jpeg.Height,
                 MediaMetadata.CameraName(exif?.Make, exif?.Model));
+        }
+
+        if (IsoMediaReader.LooksLikeHeif(head))
+        {
+            // The size already accounts for the rotation (irot), so the EXIF orientation is not applied again.
+            return HeifReader.Read(stream) is { } heif
+                ? new MediaMetadata(
+                    heif.Exif?.Taken is { } heifTaken ? new CaptureTime(heifTaken, heif.Exif.Offset, CaptureTimeSource.Exif) : null,
+                    heif.Exif?.Position,
+                    heif.Width,
+                    heif.Height,
+                    MediaMetadata.CameraName(heif.Exif?.Make, heif.Exif?.Model))
+                : MediaMetadata.Empty;
         }
 
         if (ExifReader.ReadPngSize(head) is { } png)
