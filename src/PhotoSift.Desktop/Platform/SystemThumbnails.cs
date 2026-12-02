@@ -84,23 +84,6 @@ public sealed class WindowsShellThumbnails : ISystemThumbnails
         }
     }
 
-    /// <summary>Why Windows made no preview, from the error it returned (WTS_E_* and common COM errors).</summary>
-    public static string Reason(int hresult) => unchecked((uint)hresult) switch
-    {
-        0x8004B200 => "Windows could not read a picture from the file",
-        0x8004B201 => "Windows took too long to make a preview",
-        0x8004B202 => "Windows' preview service is not responding (restarting the computer often helps)",
-        0x8004B203 => "Windows has no quick preview for this file",
-        0x8004B204 => "the file is only in the cloud, not on this computer",
-        0x8004B205 => "Windows could not make a preview of this file",
-        0x8000000A => "Windows is still making the preview",
-        0x80004005 => "Windows could not make a preview of this file",
-        0x80040154 or 0x80004002 => "no preview app for this format is installed",
-        0x80070002 or 0x80070003 => "the file was not found",
-        0x80070005 => "access to the file was denied",
-        0x80070020 => "the file is in use by another program",
-        var code => $"Windows could not make a preview (0x{code:X8})",
-    };
 
     private Task<Bitmap?> Queue(string path, int size, CancellationToken cancellationToken)
     {
@@ -131,7 +114,7 @@ public sealed class WindowsShellThumbnails : ISystemThumbnails
         var created = SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory);
         if (created != 0 || factory is null)
         {
-            throw new IOException(Reason(created));
+            throw new IOException(WindowsPreviewErrors.Reason(created));
         }
 
         try
@@ -140,7 +123,7 @@ public sealed class WindowsShellThumbnails : ISystemThumbnails
             if (got != 0 || hbitmap == IntPtr.Zero)
             {
                 // No thumbnail (no handler for the format, or it failed): say why, so the tile can show it.
-                throw new IOException(Reason(got != 0 ? got : unchecked((int)0x80004005)));
+                throw new IOException(WindowsPreviewErrors.Reason(got != 0 ? got : unchecked((int)0x80004005)));
             }
 
             try
@@ -394,4 +377,26 @@ public sealed class LinuxVideoThumbnails : CommandThumbnails
                        "-vf", $"thumbnail,scale={pixels}:-2", Path.Combine(folder, "thumb.png"),
                    ], size, cancellationToken).ConfigureAwait(false);
     }
+}
+
+/// <summary>Explains the errors Windows' preview (thumbnail) service returns; plain text, usable on every platform.</summary>
+public static class WindowsPreviewErrors
+{
+    /// <summary>Why Windows made no preview, from the error it returned (WTS_E_* and common COM errors).</summary>
+    public static string Reason(int hresult) => unchecked((uint)hresult) switch
+    {
+        0x8004B200 => "Windows could not read a picture from the file",
+        0x8004B201 => "Windows took too long to make a preview",
+        0x8004B202 => "Windows' preview service is not responding (restarting the computer often helps)",
+        0x8004B203 => "Windows has no quick preview for this file",
+        0x8004B204 => "the file is only in the cloud, not on this computer",
+        0x8004B205 => "Windows could not make a preview of this file",
+        0x8000000A => "Windows is still making the preview",
+        0x80004005 => "Windows could not make a preview of this file",
+        0x80040154 or 0x80004002 => "no preview app for this format is installed",
+        0x80070002 or 0x80070003 => "the file was not found",
+        0x80070005 => "access to the file was denied",
+        0x80070020 => "the file is in use by another program",
+        var code => $"Windows could not make a preview (0x{code:X8})",
+    };
 }

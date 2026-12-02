@@ -143,9 +143,9 @@ public sealed class SortVideoPreviewTests : IDisposable
     [Fact]
     public void Windows_preview_errors_are_explained()
     {
-        Assert.Equal("the file is only in the cloud, not on this computer", PhotoSift.Desktop.Platform.WindowsShellThumbnails.Reason(unchecked((int)0x8004B204)));
-        Assert.Equal("Windows' preview service is not responding (restarting the computer often helps)", PhotoSift.Desktop.Platform.WindowsShellThumbnails.Reason(unchecked((int)0x8004B202)));
-        Assert.Equal("Windows could not make a preview (0x80001234)", PhotoSift.Desktop.Platform.WindowsShellThumbnails.Reason(unchecked((int)0x80001234)));
+        Assert.Equal("the file is only in the cloud, not on this computer", PhotoSift.Desktop.Platform.WindowsPreviewErrors.Reason(unchecked((int)0x8004B204)));
+        Assert.Equal("Windows' preview service is not responding (restarting the computer often helps)", PhotoSift.Desktop.Platform.WindowsPreviewErrors.Reason(unchecked((int)0x8004B202)));
+        Assert.Equal("Windows could not make a preview (0x80001234)", PhotoSift.Desktop.Platform.WindowsPreviewErrors.Reason(unchecked((int)0x80001234)));
     }
 
     private sealed class ReasonThumbnails(string reason) : ISystemThumbnails
