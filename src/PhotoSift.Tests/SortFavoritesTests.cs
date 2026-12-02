@@ -46,6 +46,44 @@ public sealed class SortFavoritesTests : IDisposable
     }
 
     [Fact]
+    public async Task The_star_in_the_tree_adds_and_removes_a_favorite_without_selecting_the_folder()
+    {
+        var vm = await OpenAsync();
+        var inbox = Folder(vm, "Photos/Inbox");
+        var kids = Folder(vm, "Photos/Kids");
+        vm.SelectedFolder = inbox;
+        Assert.True(inbox.IsCurrent);
+        Assert.False(kids.IsCurrent);
+        Assert.Equal("☆", kids.Star);
+
+        vm.ToggleFavorite(kids);
+
+        Assert.Same(inbox, vm.SelectedFolder);
+        Assert.True(kids.IsFavorite);
+        Assert.Equal("★", kids.Star);
+        Assert.Equal(["Kids"], vm.Favorites.Select(f => f.Label));
+
+        vm.ToggleFavorite(kids);
+        Assert.False(kids.IsFavorite);
+        Assert.Empty(vm.Favorites);
+        Assert.True(Directory.Exists(kids.Path));
+    }
+
+    [Fact]
+    public async Task Stars_stay_filled_after_the_tree_is_read_again_and_follow_the_list()
+    {
+        var vm = await OpenAsync();
+        vm.ToggleFavorite(Folder(vm, "Photos/Kids"));
+        await vm.RefreshCommand.ExecuteAsync(null);
+
+        Assert.True(Folder(vm, "Photos/Kids").IsFavorite);
+        Assert.False(Folder(vm, "Photos/Inbox").IsFavorite);
+
+        vm.RemoveFavorite(vm.Favorites[0]);
+        Assert.False(Folder(vm, "Photos/Kids").IsFavorite);
+    }
+
+    [Fact]
     public async Task Ctrl_number_moves_the_selected_photos_to_that_favorite_and_can_be_undone()
     {
         var vm = await OpenAsync();

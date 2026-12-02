@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         SortFavoriteList.AddHandler(DragDrop.DropEvent, OnFolderDrop);
         SortFavoriteList.AddHandler(TappedEvent, OnFavoriteTapped);
         SortFavoriteList.AddHandler(ContextRequestedEvent, OnFavoriteContextRequested, RoutingStrategies.Tunnel);
+        SortFolderTree.AddHandler(Button.ClickEvent, OnFolderStarClick);
         SortFolderTree.AddHandler(DragDrop.DragOverEvent, OnFolderDragOver);
         SortFolderTree.AddHandler(DragDrop.DragLeaveEvent, OnFolderDragLeave);
         SortFolderTree.AddHandler(DragDrop.DropEvent, OnFolderDrop);
@@ -268,6 +269,19 @@ public partial class MainWindow : Window
         menu.Open(target);
     }
 
+    /// <summary>The star next to a folder: adds it to or removes it from favorites, without selecting it.</summary>
+    private void OnFolderStarClick(object? sender, RoutedEventArgs e)
+    {
+        if (Sort is { } sort && e.Source is Button { DataContext: SortFolderViewModel folder } button && button.Classes.Contains("folderStar"))
+        {
+            e.Handled = true;
+            sort.ToggleFavorite(folder);
+        }
+    }
+
+    private static bool IsFolderStar(object? source) =>
+        (source as Visual)?.GetSelfAndVisualAncestors().OfType<Button>().Any(b => b.Classes.Contains("folderStar")) == true;
+
     private static bool IsNewFolderGesture(KeyEventArgs e) =>
         e.Key == Key.N && e.KeyModifiers.HasFlag(KeyModifiers.Shift) && IsCtrl(e.KeyModifiers);
 
@@ -276,7 +290,8 @@ public partial class MainWindow : Window
     {
         _folderPressed = null;
         var point = e.GetCurrentPoint(SortFolderTree).Properties;
-        if (Sort is not { } sort || IsFolderNameBox(e.Source) || ItemAt<SortFolderViewModel>(e.Source) is not { IsNew: false } folder)
+        if (Sort is not { } sort || IsFolderNameBox(e.Source) || IsFolderStar(e.Source) ||
+            ItemAt<SortFolderViewModel>(e.Source) is not { IsNew: false } folder)
         {
             return;
         }

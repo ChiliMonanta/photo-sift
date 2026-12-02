@@ -23,11 +23,30 @@ public sealed partial class SortViewModel
     /// <summary>The selected folder is a favorite (the folder menu then offers Remove instead of Add).</summary>
     public bool IsSelectedFolderFavorite => SelectedFolder is { } folder && FavoriteFor(folder.Path) is not null;
 
-    /// <summary>Right-click a folder → Add to favorites (also the star above the tree).</summary>
+    /// <summary>Right-click a folder → Add to favorites.</summary>
     [RelayCommand(CanExecute = nameof(CanAddFavorite))]
-    private void AddFavorite()
+    private void AddFavorite() => AddFavorite(SelectedFolder!);
+
+    /// <summary>The star next to a folder in the tree: makes it a favorite, or removes the favorite (not the folder).</summary>
+    public void ToggleFavorite(SortFolderViewModel folder)
     {
-        var folder = SelectedFolder!;
+        if (folder.IsNew)
+        {
+            return;
+        }
+
+        if (FavoriteFor(folder.Path) is { } favorite)
+        {
+            RemoveFavorite(favorite);
+        }
+        else
+        {
+            AddFavorite(folder);
+        }
+    }
+
+    private void AddFavorite(SortFolderViewModel folder)
+    {
         Favorites.Add(new SortFavoriteViewModel(folder.Path) { Folder = folder });
         FavoritesChanged();
         var number = Favorites.Count;
@@ -199,6 +218,13 @@ public sealed partial class SortViewModel
                 ? $"{parent}/{favorite.Name}"
                 : favorite.Name;
             favorite.IsCurrent = SelectedFolder is { } selected && PathUtil.Comparer.Equals(selected.Path, favorite.Path);
+        }
+
+        // The filled stars in the tree.
+        var paths = Favorites.Select(f => f.Path).ToHashSet(PathUtil.Comparer);
+        foreach (var folder in AllFolders)
+        {
+            folder.IsFavorite = paths.Contains(folder.Path);
         }
 
         if (save && LibraryFolder is { } library && FavoritesSetting is { } key && _settings is not null)
