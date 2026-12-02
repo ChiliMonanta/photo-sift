@@ -299,10 +299,12 @@ public sealed class UploadViewModelTests : IDisposable
 
         Assert.Equal("Upload finished: 3 uploaded.", upload.StatusText);
         Assert.Equal(
-            [_temp.PathOf("Library/Pixel 8/DCIM/IMG_1.jpg"), _temp.PathOf("Library/Pixel 8/DCIM/IMG_2.jpg")],
+            [_temp.PathOf("Library/Pixel 8/DCIM"), _temp.PathOf("Library/Pixel 8/DCIM/IMG_1.jpg"), _temp.PathOf("Library/Pixel 8/DCIM/IMG_2.jpg")],
             _trash.Trashed.Order());
-        Assert.EndsWith("2 file(s) (8 KB) moved to this computer's trash.", upload.Queue[0].StatusText);
-        Assert.True(File.Exists(_temp.PathOf("Library/Pixel 8/notes.txt")));
+        Assert.EndsWith("2 file(s) (8 KB) and 1 emptied folder(s) moved to this computer's trash.", upload.Queue[0].StatusText);
+        Assert.Contains("Folders that are left empty are moved to the trash too.", upload.UploadConfirmationText);
+        Assert.True(File.Exists(_temp.PathOf("Library/Pixel 8/notes.txt"))); // so "Pixel 8" is not empty and stays
+        Assert.DoesNotContain(Flatten(upload.LocalFolders, f => f.Children), f => f.Name == "DCIM"); // the tree was read again
         Assert.True(File.Exists(_temp.PathOf("Library/Camera/IMG_3.jpg")));
     }
 
@@ -338,8 +340,61 @@ public sealed class UploadViewModelTests : IDisposable
         await upload.StartCommand.ExecuteAsync(null);
         await upload.ConfirmUploadCommand.ExecuteAsync(null);
 
-        Assert.Equal([_temp.PathOf("Library/Camera/IMG_3.jpg")], _trash.Trashed);
+        Assert.Equal([_temp.PathOf("Library/Camera/IMG_3.jpg"), _temp.PathOf("Library/Camera")], _trash.Trashed);
         Assert.Single(_api.StartedUploads);
+    }
+
+    [Fact]
+    public async Task Only_folders_the_move_emptied_go_to_the_trash_and_never_the_tabs_folder()
+    {
+        _temp.WriteImage("Library/Pixel 8/DCIM/Camera/2025/IMG_4.jpg", seed: 4);
+        _temp.WriteBytes("Library/Pixel 8/DCIM/Thumbs.db", [1]); // Windows' own file: does not keep the folder
+        Directory.CreateDirectory(_temp.PathOf("Library/Pixel 8/To sort")); // empty already: kept
+        var (_, upload) = await CreateAsync();
+        upload.RemoveAfterUploadDefault = true;
+        upload.Drop(Local(upload, "Library"), Drive(upload, "My Drive/Photos"));
+
+        await upload.StartCommand.ExecuteAsync(null);
+        await upload.ConfirmUploadCommand.ExecuteAsync(null);
+
+        Assert.False(Directory.Exists(_temp.PathOf("Library/Pixel 8/DCIM")));
+        Assert.False(Directory.Exists(_temp.PathOf("Library/Camera")));
+        Assert.True(Directory.Exists(_temp.PathOf("Library/Pixel 8/To sort")));
+        Assert.True(Directory.Exists(_temp.PathOf("Library/Pixel 8"))); // it still holds "To sort"
+        Assert.True(Directory.Exists(_temp.PathOf("Library")));
+        // The deepest folders go first, so their parents are found empty after them.
+        var trashed = _trash.Trashed.ToList();
+        Assert.True(trashed.IndexOf(_temp.PathOf("Library/Pixel 8/DCIM/Camera/2025")) < trashed.IndexOf(_temp.PathOf("Library/Pixel 8/DCIM/Camera")));
+        Assert.Contains(_temp.PathOf("Library/Pixel 8/DCIM"), trashed);
+    }
+
+    [Fact]
+    public async Task A_queued_folder_left_empty_goes_too_unless_it_is_the_tabs_folder()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.RemoveAfterUploadDefault = true;
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"));
+
+        await upload.StartCommand.ExecuteAsync(null);
+        await upload.ConfirmUploadCommand.ExecuteAsync(null);
+
+        Assert.False(Directory.Exists(_temp.PathOf("Library/Pixel 8")));
+        Assert.EndsWith("2 file(s) (8 KB) and 2 emptied folder(s) moved to this computer's trash.", upload.Queue[0].StatusText);
+    }
+
+    [Fact]
+    public async Task An_empty_folder_that_cannot_be_moved_is_reported()
+    {
+        var (_, upload) = await CreateAsync();
+        upload.RemoveAfterUploadDefault = true;
+        _trash.FailFor.Add(_temp.PathOf("Library/Camera"));
+        upload.Drop(Local(upload, "Camera"), Drive(upload, "My Drive/Photos"));
+
+        await upload.StartCommand.ExecuteAsync(null);
+        await upload.ConfirmUploadCommand.ExecuteAsync(null);
+
+        Assert.Contains(upload.Problems, p => p.Contains("Camera (folder): it is empty but could not be moved to the trash"));
+        Assert.EndsWith("1 file(s) (4 KB) moved to this computer's trash, 1 kept (see Problems).", upload.Queue[0].StatusText);
     }
 
     [Fact]
@@ -393,8 +448,10 @@ public sealed class UploadViewModelTests : IDisposable
         await upload.CleanUpCommand.ExecuteAsync(null);
         await upload.ConfirmCleanUpCommand.ExecuteAsync(null);
 
-        Assert.Equal("2 file(s) (8 KB) moved to this computer's trash.", upload.StatusText);
-        Assert.Equal(2, _trash.Trashed.Count);
+        Assert.Equal("2 file(s) (8 KB) and 2 emptied folder(s) moved to this computer's trash.", upload.StatusText);
+        Assert.Equal(4, _trash.Trashed.Count); // the photos, then DCIM and Pixel 8, left empty
+        Assert.Contains("Folders that are left empty are moved to the trash too.", upload.CleanUpConfirmationText);
+        Assert.DoesNotContain(Flatten(upload.LocalFolders, f => f.Children), f => f.Name == "Pixel 8");
     }
 
     [Fact]
@@ -412,7 +469,7 @@ public sealed class UploadViewModelTests : IDisposable
         await again.CleanUpCommand.ExecuteAsync(null);
         await again.ConfirmCleanUpCommand.ExecuteAsync(null);
 
-        Assert.Equal([_temp.PathOf("Library/Camera/IMG_3.jpg")], _trash.Trashed);
+        Assert.Equal([_temp.PathOf("Library/Camera/IMG_3.jpg"), _temp.PathOf("Library/Camera")], _trash.Trashed);
     }
 
     [Fact]
