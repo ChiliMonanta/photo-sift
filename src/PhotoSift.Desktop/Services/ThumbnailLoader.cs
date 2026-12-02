@@ -99,7 +99,7 @@ public sealed class ThumbnailLoader(
                 }
                 catch (Exception ex)
                 {
-                    lastProblem = $"Preview could not be generated: {ex.Message}";
+                    lastProblem = ex is IOException ? $"No preview: {ex.Message}." : $"Preview could not be generated: {ex.Message}";
                 }
             }
         }

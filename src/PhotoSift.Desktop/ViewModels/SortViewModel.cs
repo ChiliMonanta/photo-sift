@@ -1244,7 +1244,12 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     {
         // Videos get a frame from the operating system's preview, as in its file manager, when it has one.
         var result = await thumbnails.LoadFileAsync(Path);
-        ThumbnailStatus = result.Bitmap is not null ? string.Empty : IsVideo ? "Video" : result.Problem ?? "No preview";
+        // Without a preview, a video says so, with Windows' reason when there is one (e.g. the file is only in the cloud).
+        ThumbnailStatus = result.Bitmap is not null ? string.Empty
+            : IsVideo ? (result.Problem is { } why && why.StartsWith("No preview:", StringComparison.Ordinal)
+                ? $"Video{Environment.NewLine}{why}"
+                : "Video")
+            : result.Problem ?? "No preview";
         HasThumbnail = result.Bitmap is not null;
         Thumbnail = result.Bitmap;
     }
