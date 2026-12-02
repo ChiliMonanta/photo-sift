@@ -183,7 +183,7 @@ public sealed partial class GoogleDriveViewModel : ObservableObject
 
     private string ConnectedText(DriveAccount account) => _connection.CanUpload
         ? $"Connected to Google Drive as {account.Email}."
-        : $"Connected to Google Drive as {account.Email} (read-only). Click \"Allow uploads…\" to upload photos.";
+        : $"Connected to Google Drive as {account.Email} (read-only). Click \"Allow uploads…\" to upload photos and to move Drive duplicates to the Drive trash.";
 }
 
 public sealed record DriveFolderNode(string Id, string Name);

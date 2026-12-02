@@ -10,12 +10,13 @@ public sealed partial class FileEntryViewModel : ObservableObject
 {
     private readonly DuplicateGroupViewModel _group;
     private bool _isMarked;
+    private string? _readOnlyReason;
 
     internal FileEntryViewModel(ScannedFile file, DuplicateGroupViewModel group, string? readOnlyReason)
     {
         File = file;
         _group = group;
-        ReadOnlyReason = readOnlyReason;
+        _readOnlyReason = readOnlyReason;
     }
 
     public ScannedFile File { get; }
@@ -31,9 +32,38 @@ public sealed partial class FileEntryViewModel : ObservableObject
     public bool IsGoogleDrive => File.SourceId == GoogleDriveFileSource.SourceId;
 
     /// <summary>Why this copy cannot be moved to the trash (e.g. read-only Google Drive), or null.</summary>
-    public string? ReadOnlyReason { get; }
+    public string? ReadOnlyReason
+    {
+        get => _readOnlyReason;
+        private set
+        {
+            if (SetProperty(ref _readOnlyReason, value))
+            {
+                OnPropertyChanged(nameof(IsReadOnly));
+                OnPropertyChanged(nameof(IsWritableDrive));
+                _group.RefreshMarkAvailability();
+            }
+        }
+    }
 
     public bool IsReadOnly => ReadOnlyReason is not null;
+
+    /// <summary>A Google Drive copy that can be moved to the Drive trash.</summary>
+    public bool IsWritableDrive => IsGoogleDrive && !IsReadOnly;
+
+    /// <summary>
+    /// Updates whether the copy can be moved to the trash, e.g. after Google Drive was connected again with
+    /// more access, or disconnected. A copy that becomes read-only is unmarked.
+    /// </summary>
+    internal void SetReadOnlyReason(string? reason)
+    {
+        if (reason is not null && IsMarked)
+        {
+            IsMarked = false;
+        }
+
+        ReadOnlyReason = reason;
+    }
 
     /// <summary>
     /// Marks the file for deletion. Marking is refused for read-only copies, and when it would

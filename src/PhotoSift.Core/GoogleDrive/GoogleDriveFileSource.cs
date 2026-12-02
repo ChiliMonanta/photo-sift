@@ -6,9 +6,10 @@ using PhotoSift.Core.Sources;
 namespace PhotoSift.Core.GoogleDrive;
 
 /// <summary>
-/// Image files in the signed-in user's My Drive, read-only. Hashes come from Drive's
-/// <c>md5Checksum</c> metadata, so no file contents are downloaded. Previews use the small
-/// thumbnails Drive generates, which also exist for formats PhotoSift cannot decode (HEIC, RAW).
+/// Image files in the signed-in user's My Drive. Hashes come from Drive's <c>md5Checksum</c>
+/// metadata, so no file contents are downloaded. Previews use the small thumbnails Drive generates,
+/// which also exist for formats PhotoSift cannot decode (HEIC, RAW). Duplicates can be moved to the
+/// Drive trash (never deleted permanently) when the sign-in allows changes (the <c>drive</c> scope).
 /// </summary>
 public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, IThumbnailProvider
 {
@@ -18,7 +19,11 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
     public const string SourceId = "gdrive";
 
     public const string ReadOnlyReason =
-        "Google Drive is connected read-only; this version cannot move Drive files to the trash.";
+        "Google Drive is connected read-only. Click \"Allow uploads…\" to connect again with access that can also move Drive files to the Drive trash.";
+
+    public const string NotConnectedReason = "Google Drive is not connected, so Drive files cannot be moved to the trash.";
+
+    public const string NotAllowedReason = "Google Drive does not let you move this file to the trash (usually only its owner can).";
 
     // Folder ids containing each scanned file (all ancestors up to My Drive), for master folder checks.
     private readonly ConcurrentDictionary<string, IReadOnlySet<string>> _ancestorsByFile = new(StringComparer.Ordinal);
@@ -29,7 +34,8 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
 
     public string Id => SourceId;
 
-    public string? TrashUnavailableReason => ReadOnlyReason;
+    public string? TrashUnavailableReason =>
+        session.Account is null ? NotConnectedReason : session.CanUpload ? null : ReadOnlyReason;
 
     public bool Owns(string location) => DriveLocations.IsDrive(location);
 
@@ -180,8 +186,39 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
             : "File contents have changed since the scan.";
     }
 
-    public Task MoveToTrashAsync(ScannedFile file, CancellationToken cancellationToken) =>
-        throw new InvalidOperationException(ReadOnlyReason);
+    /// <summary>
+    /// Moves the file to the Drive trash, where it can be restored (Drive empties it after 30 days).
+    /// The caller has verified it against the scan just before.
+    /// </summary>
+    public async Task MoveToTrashAsync(ScannedFile file, CancellationToken cancellationToken)
+    {
+        if (TrashUnavailableReason is { } unavailable)
+        {
+            throw new InvalidOperationException(unavailable);
+        }
+
+        var (api, _, fileId, problem) = Resolve(file.Path, expectFolder: false);
+        if (problem is not null)
+        {
+            throw new InvalidOperationException(problem);
+        }
+
+        // Files shared into My Drive by others usually cannot be trashed by the user; say so plainly.
+        var item = await api!.GetItemAsync(fileId, cancellationToken).ConfigureAwait(false);
+        if (!item.CanTrash)
+        {
+            throw new InvalidOperationException(NotAllowedReason);
+        }
+
+        try
+        {
+            await api.TrashAsync(fileId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DriveApiException ex) when (ex.StatusCode == 403)
+        {
+            throw new InvalidOperationException($"{NotAllowedReason} ({ex.Message})", ex);
+        }
+    }
 
     /// <summary>Whether Google refused several thumbnails in a row, so no more are requested.</summary>
     public bool ThumbnailsRefused => Volatile.Read(ref _refusedThumbnailsInARow) >= MaxRefusedThumbnails;

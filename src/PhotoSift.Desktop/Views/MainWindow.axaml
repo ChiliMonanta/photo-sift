@@ -303,6 +303,8 @@
                                 <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" />
                                 <TextBlock Text="(Google Drive · read-only, kept)" IsVisible="{Binding IsReadOnly}"
                                            ToolTip.Tip="{Binding ReadOnlyReason}" Foreground="SteelBlue" />
+                                <TextBlock Text="(Google Drive)" IsVisible="{Binding IsWritableDrive}" Foreground="SteelBlue"
+                                           ToolTip.Tip="Marked copies in Google Drive go to the Google Drive trash, where they can be restored for 30 days." />
                                 <TextBlock Text="(master folder)" IsVisible="{Binding IsInMasterFolder}" Foreground="SeaGreen" />
                                 <TextBlock Text="(moved to trash)" IsVisible="{Binding IsTrashed}" Foreground="IndianRed" />
                                 <TextBlock Text="(kept — at least one copy must remain)" IsVisible="{Binding IsLastKeptCopy}" Classes="muted" />
@@ -700,6 +702,7 @@
               <TextBlock Classes="heading" Text="Move these files to the trash?" />
               <TextBlock TextWrapping="Wrap"
                          Text="Each file is checked against its scanned hash first. Changed, missing, or unreadable files are skipped and reported. At least one verified copy of every image is always kept." />
+              <TextBlock TextWrapping="Wrap" FontWeight="SemiBold" Text="{Binding PendingDriveText}" IsVisible="{Binding HasPendingDrive}" />
             </StackPanel>
             <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,12,0,0">
               <Button Content="Cancel" Command="{Binding CancelDeletionCommand}" IsCancel="True" />

@@ -28,7 +28,7 @@ public sealed class DriveRestClient(
     public const string BaseUri = "https://www.googleapis.com/drive/v3/";
     public const string UploadUri = "https://www.googleapis.com/upload/drive/v3/files";
 
-    private const string ItemFields = "id,name,mimeType,size,md5Checksum,modifiedTime,parents,trashed,thumbnailLink";
+    private const string ItemFields = "id,name,mimeType,size,md5Checksum,modifiedTime,parents,trashed,thumbnailLink,capabilities/canTrash";
     private const int MaxThumbnailBytes = 2 * 1024 * 1024;
     private const int MaxAttempts = 4;
 
@@ -343,6 +343,9 @@ public sealed class DriveRestClient(
                 : DateTime.Parse(modified, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal),
             parents,
             e.TryGetProperty("trashed", out var t) && t.ValueKind == JsonValueKind.True,
-            Str("thumbnailLink"));
+            Str("thumbnailLink"),
+            // Only "false" counts as no: if Google leaves it out, the trash request itself is refused when not allowed.
+            !(e.TryGetProperty("capabilities", out var c) && c.ValueKind == JsonValueKind.Object &&
+              c.TryGetProperty("canTrash", out var ct) && ct.ValueKind == JsonValueKind.False));
     }
 }

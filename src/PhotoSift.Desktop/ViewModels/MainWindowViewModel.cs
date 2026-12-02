@@ -39,6 +39,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (drive is not null)
         {
             drive.AddFolder = AddDriveFolder;
+
+            // Connecting with more access (or disconnecting) changes which Drive copies can be moved to the trash.
+            drive.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName is nameof(GoogleDriveViewModel.CanUpload) or nameof(GoogleDriveViewModel.IsConnected))
+                {
+                    RefreshTrashAvailability();
+                }
+            };
         }
 
         Folders.CollectionChanged += (_, _) => ScanCommand.NotifyCanExecuteChanged();
@@ -400,6 +409,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public ObservableCollection<FileEntryViewModel> PendingDeletion { get; } = [];
 
+    /// <summary>Said in the question when some of the files are in Google Drive.</summary>
+    [ObservableProperty]
+    public partial string PendingDriveText { get; private set; } = string.Empty;
+
+    public bool HasPendingDrive => PendingDriveText.Length > 0;
+
+    partial void OnPendingDriveTextChanged(string value) => OnPropertyChanged(nameof(HasPendingDrive));
+
     public ObservableCollection<string> DeletionReportLines { get; } = [];
 
     public bool CanReviewDeletion => CurrentScan is { IsComplete: true } && MarkedCount > 0 && IsIdle();
@@ -424,6 +441,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             PendingDeletion.Add(entry);
         }
 
+        var inDrive = PendingDeletion.Count(e => e.IsGoogleDrive);
+        PendingDriveText = inDrive == 0
+            ? string.Empty
+            : $"{inDrive:N0} of them are in Google Drive and go to the Google Drive trash, where they can be restored for 30 days.";
         IsConfirmingDeletion = true;
     }
 
@@ -503,6 +524,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void OnMarkChanged(bool marked) => MarkedCount += marked ? 1 : -1;
 
+    /// <summary>Asks each file's source again whether it can be moved to the trash.</summary>
+    public void RefreshTrashAvailability()
+    {
+        foreach (var entry in AllFiles())
+        {
+            entry.SetReadOnlyReason(ReadOnlyReason(entry.File));
+        }
+    }
+
     private string? ReadOnlyReason(ScannedFile file) =>
         _deleter.Sources.Get(file.SourceId) is { } source ? source.TrashUnavailableReason : "The file's source is not available.";
 
@@ -520,7 +550,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         foreach (var folder in Folders.Where(f => PathUtil.IsLocal(f) && DriveForDesktop.IsInside(f)))
         {
             Issues.Add($"Warning: {folder} looks like a Google Drive for desktop folder. Its files may also be found through " +
-                       "Google Drive and show up as duplicates of themselves; moving such a local copy to the trash also deletes it from Drive.");
+                       "Google Drive and show up as duplicates of themselves; moving such a local copy to the trash also deletes it from Drive. " +
+                       "PhotoSift never counts such a copy and a Drive copy as each other's kept copy.");
         }
     }
 
