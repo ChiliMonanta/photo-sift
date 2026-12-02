@@ -229,6 +229,32 @@ public sealed class UploadViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_local_tree_shows_how_many_photos_each_folder_holds()
+    {
+        _temp.WriteBytes("Library/Camera/notes.txt", [1]); // not a photo: not counted
+        var (_, upload) = await CreateAsync();
+
+        Assert.Equal(
+            ["Library", "Camera (1)", "Pixel 8", "DCIM (2)"],
+            Flatten(upload.LocalFolders, f => f.Children).Select(f => f.Label));
+    }
+
+    [Fact]
+    public async Task The_counts_follow_files_moved_to_the_trash_after_upload()
+    {
+        _temp.WriteBytes("Library/Pixel 8/DCIM/notes.txt", [1]); // keeps DCIM, so its count can be seen
+        var (_, upload) = await CreateAsync();
+        upload.RemoveAfterUploadDefault = true;
+        upload.Drop(Local(upload, "Pixel 8"), Drive(upload, "My Drive/Photos"), intoFolder: false);
+        Assert.Equal("DCIM (2)", Local(upload, "DCIM").Label);
+
+        await upload.StartCommand.ExecuteAsync(null);
+        await upload.ConfirmUploadCommand.ExecuteAsync(null);
+
+        Assert.Equal("DCIM", Local(upload, "DCIM").Label);
+    }
+
+    [Fact]
     public async Task Check_counts_the_new_files_without_uploading()
     {
         var (_, upload) = await CreateAsync();
