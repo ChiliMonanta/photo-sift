@@ -613,7 +613,11 @@ public sealed partial class SortViewModel : ObservableObject
 
     private bool CanDeletePhotos() => !IsBusy && SelectedCount > 0 && _sorter.CanMoveToTrash;
 
-    /// <summary>Removes photos from the grid; a removed focus goes to the next remaining photo (or else the previous one).</summary>
+    /// <summary>
+    /// Removes photos from the grid; a removed focus goes to the next remaining photo (or else the previous one).
+    /// When no photo is left selected, that photo is selected, as in File Explorer, so Delete or Ctrl+1 … 9 can
+    /// be pressed again for it.
+    /// </summary>
     private void RemovePhotos(IReadOnlyCollection<SortPhotoViewModel> removed, int focusIndex)
     {
         if (FocusedPhoto is { } focused && removed.Contains(focused))
@@ -631,6 +635,12 @@ public sealed partial class SortViewModel : ObservableObject
         if (_anchor is { } anchor && removed.Contains(anchor))
         {
             _anchor = FocusedPhoto;
+        }
+
+        if (FocusedPhoto is { } next && !Photos.Any(p => p.IsSelected))
+        {
+            Select(p => ReferenceEquals(p, next));
+            _anchor = next;
         }
     }
 
