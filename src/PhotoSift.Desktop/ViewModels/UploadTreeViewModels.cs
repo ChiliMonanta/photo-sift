@@ -4,11 +4,17 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace PhotoSift.Desktop.ViewModels;
 
 /// <summary>A folder on this computer in the Upload tab's tree; it can be dragged onto a Google Drive folder.</summary>
-public sealed partial class LocalUploadFolderViewModel(string path, string name) : ObservableObject
+/// <param name="photoCount">Photos and videos directly in the folder (those an upload would send).</param>
+public sealed partial class LocalUploadFolderViewModel(string path, string name, int photoCount = 0) : ObservableObject
 {
     public string Path { get; } = path;
 
     public string Name { get; } = name;
+
+    public int PhotoCount { get; } = photoCount;
+
+    /// <summary>"Inbox (12)", or just the name when the folder has no photos or videos (as in Sort photos).</summary>
+    public string Label => PhotoCount > 0 ? $"{Name} ({PhotoCount:N0})" : Name;
 
     public ObservableCollection<LocalUploadFolderViewModel> Children { get; } = [];
 

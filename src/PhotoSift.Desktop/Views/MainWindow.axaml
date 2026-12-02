@@ -705,7 +705,7 @@
                     </TreeView.Styles>
                     <TreeView.ItemTemplate>
                       <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:LocalUploadFolderViewModel">
-                        <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Path}" />
+                        <TextBlock Text="{Binding Label}" ToolTip.Tip="{Binding Path}" />
                       </TreeDataTemplate>
                     </TreeView.ItemTemplate>
                   </TreeView>

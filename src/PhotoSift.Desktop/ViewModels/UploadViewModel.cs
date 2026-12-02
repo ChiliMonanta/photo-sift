@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PhotoSift.Core;
 using PhotoSift.Core.GoogleDrive;
+using PhotoSift.Core.Import;
 using PhotoSift.Core.Upload;
 using PhotoSift.Desktop.Services;
 
@@ -275,23 +276,30 @@ public sealed partial class UploadViewModel : ObservableObject
         }
     }
 
-    /// <summary>Folders only; hidden and system folders and symbolic links are skipped. Unreadable subfolders show without children.</summary>
+    /// <summary>
+    /// Folders, with the number of photos and videos directly in each (counted as the upload picks files:
+    /// supported formats, no links). Hidden and system folders and symbolic links are skipped. Unreadable
+    /// subfolders show without children or count.
+    /// </summary>
     private static LocalUploadFolderViewModel ReadLocalFolder(string path, string name, bool isRoot = false)
     {
-        var folder = new LocalUploadFolderViewModel(path, name);
-        IEnumerable<DirectoryInfo> subfolders;
+        List<DirectoryInfo> subfolders;
+        int photos;
         try
         {
-            subfolders = new DirectoryInfo(path).EnumerateDirectories()
-                .Where(d => d.LinkTarget is null && !d.Attributes.HasFlag(FileAttributes.Hidden) &&
-                            !d.Attributes.HasFlag(FileAttributes.System))
+            var entries = new DirectoryInfo(path).EnumerateFileSystemInfos().Where(e => e.LinkTarget is null).ToList();
+            photos = entries.Count(e => e is FileInfo && MediaFormats.IsSupported(e.Name));
+            subfolders = entries.OfType<DirectoryInfo>()
+                .Where(d => !d.Attributes.HasFlag(FileAttributes.Hidden) && !d.Attributes.HasFlag(FileAttributes.System))
                 .OrderBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && !isRoot)
         {
-            return folder;
+            return new LocalUploadFolderViewModel(path, name);
         }
+
+        var folder = new LocalUploadFolderViewModel(path, name, photos);
 
         foreach (var subfolder in subfolders)
         {
@@ -788,7 +796,7 @@ public sealed partial class UploadViewModel : ObservableObject
         try
         {
             var report = await _remover.RemoveAsync(plan, status, cancellationToken, keepFolder: LocalFolder);
-            _foldersRemoved |= report.FoldersMoved > 0;
+            _foldersRemoved |= report.FoldersMoved > 0 || report.Moved > 0; // the tree's counts changed too
             foreach (var reason in report.Kept)
             {
                 AddProblem($"{item.LocalName}/{reason}");
@@ -932,9 +940,9 @@ public sealed partial class UploadViewModel : ObservableObject
 
             StatusText = $"{report.Moved:N0} file(s) ({Formatting.FileSize(report.BytesMoved)}){FoldersText(report)} moved to this computer's trash" +
                          (report.Kept.Count > 0 ? $", {report.Kept.Count:N0} kept (see Problems)." : ".") + FoldersKeptText(report);
-            if (report.FoldersMoved > 0)
+            if (report.FoldersMoved > 0 || report.Moved > 0)
             {
-                await RefreshLocalAsync(); // the emptied folders are gone from the tree
+                await RefreshLocalAsync(); // emptied folders are gone, and the counts changed
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
