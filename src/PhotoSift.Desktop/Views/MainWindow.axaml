@@ -472,10 +472,11 @@
                       <Border Classes="folderRow" CornerRadius="3" Padding="4,1" Margin="-4,0"
                               Background="{Binding IsDropTarget, Converter={x:Static svc:DropTargetBrush.Converter}}">
                         <DockPanel>
-                        <!-- Click to add to or remove from favorites (handled in code; does not select the folder) -->
+                        <!-- Click to add to or remove from favorites (handled in code; does not select the folder).
+                             The right margin keeps it clear of the scrollbar, which is drawn over the tree and is 16 px wide when expanded. -->
                         <Button DockPanel.Dock="Right" Classes="folderStar" Classes.favorite="{Binding IsFavorite}"
                                 Classes.current="{Binding IsCurrent}" Content="{Binding Star}" ToolTip.Tip="{Binding StarToolTip}"
-                                IsVisible="{Binding !IsEditing}" Focusable="False" Margin="6,0,0,0" />
+                                IsVisible="{Binding !IsEditing}" Focusable="False" Margin="6,0,16,0" />
                         <Panel>
                           <TextBlock Text="{Binding Label}" IsVisible="{Binding !IsEditing}" />
                           <!-- Typing a new folder's name, or renaming: Enter saves, Esc cancels -->
