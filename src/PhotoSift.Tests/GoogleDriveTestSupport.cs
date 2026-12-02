@@ -128,6 +128,12 @@ public sealed class FakeDriveApi : IDriveApi
     /// <summary>The most chunks that were being sent at the same time.</summary>
     public int MostChunksAtOnce { get; private set; }
 
+    /// <summary>
+    /// Holds each chunk until this many are being sent at once (or 5 seconds pass), so a test can check how
+    /// many the uploader sends together without depending on the speed of the machine. 0: no holding.
+    /// </summary>
+    public int HoldUntilChunksAtOnce { get; set; }
+
     public byte[] ContentOf(string id) => _contents[id];
 
     public IEnumerable<DriveItem> Items => _items.Values;
@@ -181,6 +187,11 @@ public sealed class FakeDriveApi : IDriveApi
             if (ChunkLatency > TimeSpan.Zero)
             {
                 await Task.Delay(ChunkLatency, cancellationToken);
+            }
+
+            for (var waited = 0; HoldUntilChunksAtOnce > 0 && MostChunksAtOnce < HoldUntilChunksAtOnce && waited < 5000; waited += 10)
+            {
+                await Task.Delay(10, cancellationToken);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
