@@ -248,7 +248,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanReviewDeletion))]
     [NotifyCanExecuteChangedFor(nameof(ScanCommand), nameof(AddFoldersCommand), nameof(RemoveFolderCommand),
         nameof(AddMasterFoldersCommand), nameof(RemoveMasterFolderCommand), nameof(ClearMasterFoldersCommand),
-        nameof(ApplyMasterFoldersCommand), nameof(ReviewDeletionCommand), nameof(ClearMarksCommand))]
+        nameof(ApplyMasterFoldersCommand), nameof(ReviewDeletionCommand), nameof(ConfirmDeletionCommand), nameof(ClearMarksCommand))]
     public partial bool IsScanning { get; private set; }
 
     partial void OnIsScanningChanged(bool value) => Drive?.SetAppBusy(!IsIdle());
@@ -267,7 +267,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanReviewDeletion), nameof(IsScanIncomplete), nameof(ScanSummary))]
-    [NotifyCanExecuteChangedFor(nameof(ReviewDeletionCommand))]
+    // The confirm button is created with the window, before any scan: it must hear when a scan result arrives.
+    [NotifyCanExecuteChangedFor(nameof(ReviewDeletionCommand), nameof(ConfirmDeletionCommand))]
     public partial ScanResult? CurrentScan { get; private set; }
 
     public bool IsScanIncomplete => CurrentScan is { IsComplete: false };

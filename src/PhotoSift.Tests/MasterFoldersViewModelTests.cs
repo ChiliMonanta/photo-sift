@@ -50,6 +50,24 @@ public sealed class MasterFoldersViewModelTests : IDisposable
         _vm.Groups.SelectMany(g => g.Files).Single(f => f.Path == path);
 
     [Fact]
+    public async Task The_confirm_button_is_enabled_after_the_first_scan()
+    {
+        // The window's "Move to trash" button asks once at start-up (no scan yet: off) and then only
+        // when told that the answer may have changed.
+        var confirm = _vm.ConfirmDeletionCommand;
+        Assert.False(confirm.CanExecute(null));
+        var lastAnswer = false;
+        confirm.CanExecuteChanged += (_, _) => lastAnswer = confirm.CanExecute(null);
+
+        await ScanAsync();
+        await AddMastersAsync("Pictures");
+        _vm.ReviewDeletionCommand.Execute(null);
+
+        Assert.True(_vm.IsConfirmingDeletion);
+        Assert.True(lastAnswer);
+    }
+
+    [Fact]
     public async Task Copies_in_every_master_folder_are_kept()
     {
         await ScanAsync();
