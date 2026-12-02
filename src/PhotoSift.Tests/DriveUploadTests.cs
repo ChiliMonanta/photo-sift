@@ -109,12 +109,12 @@ public sealed class DriveUploadTests : IDisposable
             _temp.WriteImage($"Pixel 8/DCIM/Camera/IMG_{i}.jpg", seed: i);
         }
 
-        _drive.ChunkLatency = TimeSpan.FromMilliseconds(60);
+        _drive.HoldUntilChunksAtOnce = DriveUploader.DefaultParallelUploads; // reached only if three are sent together
 
         var report = await UploadAsync();
 
         Assert.Equal(9, report.UploadedCount);
-        Assert.Equal(DriveUploader.DefaultParallelUploads, _drive.MostChunksAtOnce);
+        Assert.Equal(DriveUploader.DefaultParallelUploads, _drive.MostChunksAtOnce); // and never more
         Assert.Single(_drive.Items, i => i.Name == "Pixel 8");
         Assert.Single(_drive.Items, i => i.Name == "DCIM");
         Assert.Single(_drive.Items, i => i.Name == "Camera");
