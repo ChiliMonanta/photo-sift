@@ -190,9 +190,12 @@ public sealed partial class UploadViewModel : ObservableObject
         }
     }
 
+    /// <summary>Reads the local folders again; open folders stay open and the selected folder stays selected (as in Sort photos).</summary>
     [RelayCommand(CanExecute = nameof(CanRefreshLocal))]
     private async Task RefreshLocalAsync()
     {
+        var expanded = FlattenLocal().Where(f => f.IsExpanded).Select(f => f.Path).ToHashSet(PathUtil.Comparer);
+        var selected = SelectedLocalFolder?.Path;
         LocalFolders.Clear();
         SelectedLocalFolder = null;
         foreach (var item in Queue)
@@ -210,6 +213,12 @@ public sealed partial class UploadViewModel : ObservableObject
             var root = await Task.Run(() => ReadLocalFolder(folder, Path.GetFileName(folder) is { Length: > 0 } name ? name : folder, isRoot: true));
             root.IsExpanded = true;
             LocalFolders.Add(root);
+            foreach (var f in FlattenLocal())
+            {
+                f.IsExpanded |= expanded.Contains(f.Path);
+            }
+
+            SelectedLocalFolder = selected is null ? null : FlattenLocal().FirstOrDefault(f => PathUtil.Comparer.Equals(f.Path, selected));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -218,6 +227,53 @@ public sealed partial class UploadViewModel : ObservableObject
     }
 
     private bool CanRefreshLocal() => IsIdle && LocalFolder is not null;
+
+    /// <summary>Opens every local folder (the "+" button above the tree).</summary>
+    [RelayCommand]
+    private void ExpandAllLocal()
+    {
+        foreach (var folder in FlattenLocal().Where(f => f.Children.Count > 0))
+        {
+            folder.IsExpanded = true;
+        }
+    }
+
+    /// <summary>Closes every local folder except the top one, so its folders stay visible (the "−" button).</summary>
+    [RelayCommand]
+    private void CollapseAllLocal()
+    {
+        foreach (var folder in FlattenLocal())
+        {
+            folder.IsExpanded = LocalFolders.Contains(folder);
+        }
+    }
+
+    /// <summary>
+    /// Closes every Google Drive folder except My Drive (the "−" button). There is no "expand all" for Drive:
+    /// it would read every folder in Drive.
+    /// </summary>
+    [RelayCommand]
+    private void CollapseAllDrive()
+    {
+        foreach (var folder in AllDriveFolders().Where(f => !f.IsPlaceholder))
+        {
+            folder.IsExpanded = DriveFolders.Contains(folder);
+        }
+    }
+
+    private IEnumerable<LocalUploadFolderViewModel> FlattenLocal()
+    {
+        var stack = new Stack<LocalUploadFolderViewModel>(LocalFolders);
+        while (stack.Count > 0)
+        {
+            var folder = stack.Pop();
+            yield return folder;
+            foreach (var child in folder.Children)
+            {
+                stack.Push(child);
+            }
+        }
+    }
 
     /// <summary>Folders only; hidden and system folders and symbolic links are skipped. Unreadable subfolders show without children.</summary>
     private static LocalUploadFolderViewModel ReadLocalFolder(string path, string name, bool isRoot = false)
