@@ -488,7 +488,8 @@ public sealed partial class UploadViewModel : ObservableObject
         {
             UploadConfirmationText =
                 $"After uploading, the photos and videos of {string.Join(", ", removing.Select(i => $"\"{i.LocalDisplay}\""))} " +
-                "whose contents are in Google Drive are moved to this computer's trash, where they can be restored. Continue?";
+                "whose contents are in Google Drive are moved to this computer's trash, where they can be restored. " +
+                "Folders that are left empty are moved to the trash too. Continue?";
             IsConfirmingUpload = true;
             StatusText = "Nothing is uploaded or moved until you click Upload and move.";
             return;
@@ -601,8 +602,16 @@ public sealed partial class UploadViewModel : ObservableObject
         {
             SaveQueue();
             SetBusy(false);
+            if (_foldersRemoved)
+            {
+                _foldersRemoved = false;
+                await RefreshLocalAsync(); // emptied folders are gone from the tree
+            }
         }
     }
+
+    // Set when moving uploaded files to the trash also removed emptied folders, so the local tree is read again.
+    private bool _foldersRemoved;
 
     private bool CanStart() => !IsBusy && _drive.CanUpload && Queue.Any(i => !i.IsFinished);
 
@@ -647,13 +656,14 @@ public sealed partial class UploadViewModel : ObservableObject
         });
         try
         {
-            var report = await _remover.RemoveAsync(plan, status, cancellationToken);
+            var report = await _remover.RemoveAsync(plan, status, cancellationToken, keepFolder: LocalFolder);
+            _foldersRemoved |= report.FoldersMoved > 0;
             foreach (var reason in report.Kept)
             {
                 AddProblem($"{item.LocalName}/{reason}");
             }
 
-            item.StatusText += $" {report.Moved:N0} file(s) ({Formatting.FileSize(report.BytesMoved)}) moved to this computer's trash" +
+            item.StatusText += $" {report.Moved:N0} file(s) ({Formatting.FileSize(report.BytesMoved)}){FoldersText(report)} moved to this computer's trash" +
                                (report.Kept.Count > 0 ? $", {report.Kept.Count:N0} kept (see Problems)." : ".");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -729,7 +739,8 @@ public sealed partial class UploadViewModel : ObservableObject
             _cleanUp = (plan, check.InDrive);
             CleanUpConfirmationText =
                 $"Move {check.InDrive.Count:N0} file(s) ({Formatting.FileSize(check.Bytes)}) in \"{target.Name}\" to this computer's trash? " +
-                $"Their contents are in Google Drive ({target.DrivePath}). You can restore them from the trash." +
+                $"Their contents are in Google Drive ({target.DrivePath}). Folders that are left empty are moved to the trash too. " +
+                "You can restore them from the trash." +
                 (check.Kept.Count > 0 ? $" {check.Kept.Count:N0} file(s) are kept (see Problems)." : string.Empty);
             IsConfirmingCleanUp = true;
             StatusText = "Nothing is moved until you click Move to trash.";
@@ -776,15 +787,19 @@ public sealed partial class UploadViewModel : ObservableObject
         });
         try
         {
-            var report = await _remover.MoveAsync(cleanUp.Plan, cleanUp.Files, status, cancellationToken);
+            var report = await _remover.MoveAsync(cleanUp.Plan, cleanUp.Files, status, cancellationToken, keepFolder: LocalFolder);
             _step++;
             foreach (var reason in report.Kept)
             {
                 AddProblem(reason);
             }
 
-            StatusText = $"{report.Moved:N0} file(s) ({Formatting.FileSize(report.BytesMoved)}) moved to this computer's trash" +
+            StatusText = $"{report.Moved:N0} file(s) ({Formatting.FileSize(report.BytesMoved)}){FoldersText(report)} moved to this computer's trash" +
                          (report.Kept.Count > 0 ? $", {report.Kept.Count:N0} kept (see Problems)." : ".");
+            if (report.FoldersMoved > 0)
+            {
+                await RefreshLocalAsync(); // the emptied folders are gone from the tree
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -921,6 +936,10 @@ public sealed partial class UploadViewModel : ObservableObject
             IsProgressIndeterminate = false;
         }
     }
+
+    /// <summary>" and 2 emptied folder(s)", or nothing.</summary>
+    private static string FoldersText(LocalRemovalReport report) =>
+        report.FoldersMoved > 0 ? $" and {report.FoldersMoved:N0} emptied folder(s)" : string.Empty;
 
     private static string Summary(UploadPlan plan) =>
         $"{plan.ToUpload.Count:N0} new files ({Formatting.FileSize(plan.BytesToUpload)}) · " +

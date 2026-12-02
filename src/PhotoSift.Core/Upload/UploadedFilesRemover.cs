@@ -4,8 +4,9 @@ using PhotoSift.Core.Import;
 
 namespace PhotoSift.Core.Upload;
 
-/// <param name="Kept">Files that stay on this computer, with the reason.</param>
-public sealed record LocalRemovalReport(int Moved, long BytesMoved, IReadOnlyList<string> Kept);
+/// <param name="Kept">Files (and folders) that stay on this computer, with the reason.</param>
+/// <param name="FoldersMoved">Folders left empty by the move, moved to the trash too.</param>
+public sealed record LocalRemovalReport(int Moved, long BytesMoved, IReadOnlyList<string> Kept, int FoldersMoved = 0);
 
 /// <summary>The local files whose contents are in Google Drive, found without moving anything.</summary>
 /// <param name="Kept">Files that would stay on this computer, with the reason.</param>
@@ -19,16 +20,24 @@ public sealed record LocalRemovalCheck(IReadOnlyList<ImportItem> InDrive, IReadO
 /// trash, to free space on this computer. Each file is hashed again (not from the cache) right
 /// before it is moved, and moved only if Drive has a file with that MD5 in the Drive folder of the
 /// upload (<see cref="UploadPlan.IsInDrive"/>). Files that failed, were not uploaded, or changed
-/// are kept; folders and other files are left as they are.
+/// are kept, and other files (e.g. <c>.txt</c>, sidecar files) are left as they are.
+/// Folders this move left empty are moved to the trash too, deepest first: only folders that held a
+/// moved file (or such a folder), never one that was empty already, and never <c>keepFolder</c>.
+/// Windows' own hidden files (<c>Thumbs.db</c>, <c>desktop.ini</c>) and macOS's <c>.DS_Store</c> do not
+/// count as contents; they go to the trash with the folder.
 /// </summary>
 public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hasher = null)
 {
     private readonly IFileHasher _hasher = hasher ?? new Md5FileHasher();
 
+    /// <summary>Files that do not make a folder "not empty": created by the OS, not by the user.</summary>
+    private static readonly HashSet<string> SystemFiles = new(StringComparer.OrdinalIgnoreCase) { "Thumbs.db", "desktop.ini", ".DS_Store" };
+
     /// <summary>Checks and moves in one pass, e.g. right after an upload the user already confirmed.</summary>
+    /// <param name="keepFolder">A folder never moved to the trash, even when left empty (e.g. the folder shown in the Upload tab).</param>
     public async Task<LocalRemovalReport> RemoveAsync(
-        UploadPlan plan, IProgress<string>? status = null, CancellationToken cancellationToken = default) =>
-        await MoveAsync(plan, await ListAsync(plan, cancellationToken).ConfigureAwait(false), status, cancellationToken)
+        UploadPlan plan, IProgress<string>? status = null, CancellationToken cancellationToken = default, string? keepFolder = null) =>
+        await MoveAsync(plan, await ListAsync(plan, cancellationToken).ConfigureAwait(false), status, cancellationToken, keepFolder)
             .ConfigureAwait(false);
 
     /// <summary>Finds the files that can be moved, without moving anything (to ask the user first).</summary>
@@ -56,13 +65,18 @@ public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hashe
         return new LocalRemovalCheck(inDrive, kept);
     }
 
-    /// <summary>Moves <paramref name="files"/> to the trash, each checked again right before.</summary>
+    /// <summary>
+    /// Moves <paramref name="files"/> to the trash, each checked again right before; then the folders this
+    /// left empty (except <paramref name="keepFolder"/>).
+    /// </summary>
     public async Task<LocalRemovalReport> MoveAsync(
-        UploadPlan plan, IReadOnlyList<ImportItem> files, IProgress<string>? status = null, CancellationToken cancellationToken = default)
+        UploadPlan plan, IReadOnlyList<ImportItem> files, IProgress<string>? status = null, CancellationToken cancellationToken = default,
+        string? keepFolder = null)
     {
         int moved = 0, done = 0;
         long bytes = 0;
         var kept = new List<string>();
+        var emptied = new List<string>();
         foreach (var file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -84,6 +98,10 @@ public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hashe
 
                 moved++;
                 bytes += file.Size;
+                if (Path.GetDirectoryName(file.Key) is { } folder)
+                {
+                    emptied.Add(folder);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -91,8 +109,82 @@ public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hashe
             }
         }
 
-        return new LocalRemovalReport(moved, bytes, kept);
+        var folders = await MoveEmptyFoldersAsync(plan.LocalFolder, emptied, keepFolder, kept, cancellationToken).ConfigureAwait(false);
+        return new LocalRemovalReport(moved, bytes, kept, folders);
     }
+
+    /// <summary>
+    /// Moves the folders that held moved files, and the folders above them up to the uploaded folder, to the
+    /// trash when they are now empty; deepest first, so a folder emptied by removing its subfolders goes too.
+    /// </summary>
+    private async Task<int> MoveEmptyFoldersAsync(
+        string uploadedFolder, List<string> foldersOfMovedFiles, string? keepFolder, List<string> kept, CancellationToken cancellationToken)
+    {
+        var top = PathUtil.Normalize(uploadedFolder);
+        var candidates = new HashSet<string>(PathUtil.Comparer);
+        foreach (var folder in foldersOfMovedFiles)
+        {
+            for (var f = PathUtil.Normalize(folder); PathUtil.Comparer.Equals(f, top) || PathUtil.IsInFolder(f, top); f = PathUtil.Normalize(Path.GetDirectoryName(f)!))
+            {
+                if (!candidates.Add(f) || PathUtil.Comparer.Equals(f, top))
+                {
+                    break; // the rest of the way up is already listed, or this is the top
+                }
+            }
+        }
+
+        var moved = 0;
+        foreach (var folder in candidates.OrderByDescending(f => f.Length))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (keepFolder is not null && PathUtil.Comparer.Equals(folder, PathUtil.Normalize(keepFolder)))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (!IsEmpty(folder))
+                {
+                    continue;
+                }
+
+                await trash.MoveToTrashAsync(folder, cancellationToken).ConfigureAwait(false);
+                if (Directory.Exists(folder))
+                {
+                    kept.Add($"{DisplayName(top, folder)} (folder): it is empty but could not be moved to the trash.");
+                    continue;
+                }
+
+                moved++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                kept.Add($"{DisplayName(top, folder)} (folder): it is empty but could not be moved to the trash: {ex.Message}");
+            }
+        }
+
+        return moved;
+    }
+
+    /// <summary>No subfolders and no files except the OS's own hidden files. Unreadable folders count as not empty.</summary>
+    private static bool IsEmpty(string folder)
+    {
+        try
+        {
+            return Directory.Exists(folder) &&
+                   !new DirectoryInfo(folder).EnumerateFileSystemInfos().Any(e => e is DirectoryInfo || !SystemFiles.Contains(e.Name));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static string DisplayName(string top, string folder) =>
+        PathUtil.Comparer.Equals(folder, top)
+            ? Path.GetFileName(top)
+            : $"{Path.GetFileName(top)}/{Path.GetRelativePath(top, folder).Replace(Path.DirectorySeparatorChar, '/')}";
 
     private static async Task<List<ImportItem>> ListAsync(UploadPlan plan, CancellationToken cancellationToken)
     {
