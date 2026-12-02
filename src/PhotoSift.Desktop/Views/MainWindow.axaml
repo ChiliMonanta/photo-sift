@@ -36,6 +36,16 @@
     <Style Selector="Border.photoTile.focused">
       <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
     </Style>
+    <!-- Favorite folders in Sort photos -->
+    <Style Selector="Border.favorite">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.favorite:pointerover">
+      <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListLowBrush}" />
+    </Style>
+    <Style Selector="Border.favorite.current">
+      <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
+    </Style>
     <Style Selector="TextBlock.muted">
       <Setter Property="Opacity" Value="0.7" />
     </Style>
@@ -368,6 +378,8 @@
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                   <!-- Small toolbar, as in VS Code's Explorer -->
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <Button Classes="treeTool" Content="☆" Command="{Binding AddFavoriteCommand}"
+                            ToolTip.Tip="Add the selected folder to favorites" />
                     <Button Classes="treeTool" Command="{Binding NewFolderCommand}" ToolTip.Tip="New folder in the selected folder (Ctrl+Shift+N)">
                       <!-- A folder with a plus -->
                       <Path Stroke="{DynamicResource SystemControlForegroundBaseHighBrush}" StrokeThickness="1.3" Width="16" Height="14" Stretch="None"
@@ -380,7 +392,40 @@
                   <TextBlock Classes="heading" Text="Folders" VerticalAlignment="Center" />
                 </DockPanel>
                 <TextBlock DockPanel.Dock="Bottom" Classes="muted" TextWrapping="Wrap" Margin="0,8,0,0"
-                           Text="Right-click a folder for New folder, Rename (F2) and Delete folder." />
+                           Text="Right-click a folder for New folder, Rename (F2), Delete folder and Add to favorites." />
+                <!-- Favorites: shortcuts to drop photos on, or Ctrl+1 … 9 (built-in drag and drop as in the tree) -->
+                <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8" IsVisible="{Binding LibraryFolder, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <TextBlock Text="★ Favorites" FontWeight="SemiBold" />
+                  <TextBlock Classes="muted" TextWrapping="Wrap" FontSize="12" IsVisible="{Binding !HasFavorites}"
+                             Text="Right-click a folder and choose Add to favorites, or click ☆. Then drag photos here, or press Ctrl+1 … 9." />
+                  <ScrollViewer MaxHeight="210" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="SortFavoriteList" ItemsSource="{Binding Favorites}" DragDrop.AllowDrop="True">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SortFavoriteViewModel">
+                          <Border Classes="favorite" Classes.current="{Binding IsCurrent}" CornerRadius="3" Cursor="Hand"
+                                  ToolTip.Tip="{Binding ToolTip}">
+                            <!-- Highlighted while photos are dragged over it (like its folder in the tree) -->
+                            <Border CornerRadius="3" Padding="6,3"
+                                    Background="{Binding Folder.IsDropTarget, Converter={x:Static svc:DropTargetBrush.Converter}, FallbackValue={x:Null}}">
+                              <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Shortcut}" Classes="muted" FontSize="12"
+                                           VerticalAlignment="Center" Margin="8,0,0,0" />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Folder.CountText, FallbackValue=''}"
+                                           Classes="muted" VerticalAlignment="Center" Margin="4,0,0,0"
+                                           IsVisible="{Binding !IsMissing}" />
+                                <TextBlock DockPanel.Dock="Right" Text="(not found)" Classes="muted" VerticalAlignment="Center"
+                                           Margin="4,0,0,0" IsVisible="{Binding IsMissing}" />
+                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                           Classes.muted="{Binding IsMissing}" />
+                              </DockPanel>
+                            </Border>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                  <Separator Margin="0,4,0,0" />
+                </StackPanel>
                 <TreeView x:Name="SortFolderTree" ItemsSource="{Binding Folders}" SelectedItem="{Binding SelectedFolder}"
                           DragDrop.AllowDrop="True">
                   <TreeView.ContextMenu>
@@ -388,6 +433,9 @@
                       <MenuItem Header="New folder" Command="{Binding NewFolderCommand}" InputGesture="Ctrl+Shift+N" />
                       <MenuItem x:Name="RenameFolderMenuItem" Header="Rename" Command="{Binding RenameFolderCommand}" InputGesture="F2" />
                       <MenuItem Header="Delete folder…" Command="{Binding DeleteFolderCommand}" InputGesture="Delete" />
+                      <Separator />
+                      <MenuItem Header="Add to favorites" Command="{Binding AddFavoriteCommand}" IsVisible="{Binding !IsSelectedFolderFavorite}" />
+                      <MenuItem Header="Remove from favorites" Command="{Binding RemoveSelectedFavoriteCommand}" IsVisible="{Binding IsSelectedFolderFavorite}" />
                       <Separator />
                       <MenuItem Header="Refresh" Command="{Binding RefreshCommand}" />
                     </ContextMenu>

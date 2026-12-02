@@ -251,6 +251,12 @@ Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicat
   * Cached hashes follow the moved files, so the next duplicate scan does not hash them again.
 * **Drag and drop:** photos can be dragged from the grid onto a folder in the tree; the folder is highlighted while it can take them. Dragging a selected photo moves all selected photos; dragging an unselected photo selects and moves only it. Dropping on the folder the photos are in does nothing. A drop moves files exactly like **Move**, and can be undone. Drags stay inside PhotoSift (photos are not offered to other apps, and files dropped from other apps are not accepted).
 * **Undo last move:** moves the photos of the last move back where they were, unless another file has taken that place (then it is reported and nothing is replaced).
+* **Favorite folders:** a **★ Favorites** section above the folder tree holds shortcuts to the folders the user sorts into most, so they need not be found in a large tree.
+  * **Adding:** right-click a folder → **Add to favorites**, or the ☆ button above the tree (for the selected folder). **Removing:** right-click the favorite (or the folder in the tree) → **Remove from favorites**; this removes only the shortcut, never the folder or its photos.
+  * **Using:** photos dropped on a favorite are moved exactly as when dropped on its folder in the tree (folders can be dropped on it too); both are highlighted during the drag. **Ctrl+1 … Ctrl+9** (⌘ on macOS) move the selected photos to favorites 1 to 9 (in the photo grid or the tree); the status line says why when nothing can be moved. Moves can be undone with **Undo last move**. Clicking a favorite shows its folder in the tree and its photos; the shown folder's favorite is highlighted.
+  * Favorites are listed in the order they were added, with their photo count and shortcut; two favorites with the same name also show their parent folder (`2024/Summer`, `2025/Summer`).
+  * They are remembered per photo folder (as paths relative to it). A folder renamed or moved in PhotoSift keeps its favorite; a folder deleted in PhotoSift loses it. A favorite whose folder disappeared outside PhotoSift is shown as "(not found)" until the folder is back (Refresh) or the favorite is removed.
+  * **Not yet:** reordering favorites, and favorites outside the photo folder.
 * **Not yet:** sorting Google Drive folders, and moving sidecar files (e.g. `.xmp`, `.aae`) with their photos.
 
 ---
