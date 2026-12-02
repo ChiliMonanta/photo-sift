@@ -46,6 +46,7 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         // Tunnel, so the photo tiles (toggle buttons) still see their clicks.
+        DuplicateGroupList.AddHandler(ContextRequestedEvent, OnDuplicateContextRequested);
         SortPhotoGrid.AddHandler(PointerPressedEvent, OnPhotoPointerPressed, RoutingStrategies.Tunnel);
         SortPhotoGrid.AddHandler(PointerMovedEvent, OnPhotoPointerMoved, RoutingStrategies.Tunnel);
         SortPhotoGrid.AddHandler(PointerReleasedEvent, OnPhotoPointerReleased, RoutingStrategies.Tunnel);
@@ -287,6 +288,45 @@ public partial class MainWindow : Window
         {
             browser.OpenCommand.Execute(null);
         }
+    }
+
+    /// <summary>
+    /// Right-click (or the menu key) on a file in the duplicate results: keep this copy and mark the others,
+    /// or keep everything in its folder or a folder above it (as a master folder).
+    /// </summary>
+    private void OnDuplicateContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        // The menu belongs to the file's row (its checkbox), wherever in the row the user clicked.
+        if (DataContext is not MainWindowViewModel vm || (e.Source as Control)?.GetSelfAndVisualAncestors().OfType<CheckBox>()
+                .FirstOrDefault(c => c.DataContext is FileEntryViewModel) is not { DataContext: FileEntryViewModel entry } target)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var idle = !vm.IsScanning && !vm.IsDeleting;
+        var keepOne = new MenuItem
+        {
+            Header = "Keep this copy, mark the others",
+            IsEnabled = idle && !entry.IsTrashed,
+        };
+        ToolTip.SetTip(keepOne, "Marks the other copies of this photo for deletion. Nothing is deleted until you review and confirm.");
+        keepOne.Click += (_, _) => vm.KeepOnly(entry);
+
+        var keepFolder = new MenuItem { Header = "Keep everything in folder (adds a master folder)" };
+        foreach (var folder in vm.KeepFolderChoices(entry))
+        {
+            var item = new MenuItem { Header = folder.DisplayPath, IsEnabled = idle };
+            item.Click += (_, _) => vm.KeepFolder(folder);
+            keepFolder.Items.Add(item);
+        }
+
+        keepFolder.IsEnabled = idle && keepFolder.Items.Count > 0;
+        ToolTip.SetTip(keepFolder, "In every group with a copy in the folder (or its subfolders), the copies elsewhere are marked for deletion.");
+
+        var menu = new ContextMenu { Items = { keepOne, keepFolder } };
+        target.ContextMenu = menu;
+        menu.Open(target);
     }
 
     private void OnPhotoPointerPressed(object? sender, PointerPressedEventArgs e)

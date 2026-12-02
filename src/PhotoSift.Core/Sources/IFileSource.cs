@@ -40,6 +40,13 @@ public interface IFileSource
     bool IsInFolder(ScannedFile file, string folder);
 
     /// <summary>
+    /// The folders that contain <paramref name="file"/>, innermost first, as far up as the source knows
+    /// (local files: up to the drive root; Google Drive: up to My Drive). Used to offer a file's folder,
+    /// or one above it, as a master folder.
+    /// </summary>
+    IReadOnlyList<SourceFolder> ContainingFolders(ScannedFile file) => [];
+
+    /// <summary>
     /// Re-checks the file just before deletion. Returns null when it still exists with the size and
     /// hash recorded during the scan, otherwise the reason it does not. May throw if it cannot be checked.
     /// </summary>
@@ -51,6 +58,9 @@ public interface IFileSource
     /// <summary>Moves the file to the source's trash. Never deletes permanently; throws on failure.</summary>
     Task MoveToTrashAsync(ScannedFile file, CancellationToken cancellationToken);
 }
+
+/// <summary>A folder in a source: its location (as used for scanning and master folders) and the path shown to the user.</summary>
+public sealed record SourceFolder(string Location, string DisplayPath);
 
 /// <summary>A file found by a source during enumeration, before it has been hashed.</summary>
 /// <param name="Location">Unique location (see <see cref="IFileSource"/>).</param>

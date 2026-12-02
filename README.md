@@ -6,6 +6,8 @@ Cross-platform desktop app (.NET 10, Avalonia) that finds exact duplicate photos
 
 _Screenshots show generated demo images._
 
+Scan folders, then tick the copies to delete, or let PhotoSift mark them: add **master folders** (copies outside them are marked), or right-click a file and choose **Keep this copy, mark the others** or **Keep everything in folder**, which makes that folder (or one above it) a master folder. Nothing is deleted until you review the list and confirm; files go to the trash.
+
 ## Run
 
 Requires the .NET 10 SDK. From the repository root:

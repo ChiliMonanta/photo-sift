@@ -6,6 +6,7 @@ using PhotoSift.Core.Deletion;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Scanning;
 using PhotoSift.Core.Selection;
+using PhotoSift.Core.Sources;
 using PhotoSift.Desktop.Services;
 
 namespace PhotoSift.Desktop.ViewModels;
@@ -58,6 +59,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ApplyMasterFoldersCommand.NotifyCanExecuteChanged();
         };
         Issues.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasIssues));
+        Groups.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasGroups));
         if (startupWarning is not null)
         {
             Issues.Add(startupWarning);
@@ -82,6 +84,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool HasSort => Sort is not null;
 
+    /// <summary>The scan found duplicates to show.</summary>
+    public bool HasGroups => Groups.Count > 0;
+
     public bool HasImport => Import is not null;
 
     // ---- Folders -------------------------------------------------------------
@@ -103,6 +108,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Files marked by the master rule (not by the user), so the rule can be undone when masters change.</summary>
     private readonly HashSet<string> _markedByMasterRule = new(PathUtil.Comparer);
+
+    /// <summary>Copies the user chose to keep ("Keep this copy"); the master rule never marks them.</summary>
+    private readonly HashSet<string> _keptByUser = new(PathUtil.Comparer);
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task AddFoldersAsync()
@@ -223,7 +231,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _markedByMasterRule.Remove(entry.Path);
         }
 
-        foreach (var entry in AllFiles().Where(f => !f.IsTrashed && !f.IsMarked && toMark.Contains(f.Path)))
+        foreach (var entry in AllFiles().Where(f => !f.IsTrashed && !f.IsMarked && toMark.Contains(f.Path) && !_keptByUser.Contains(f.Path)))
         {
             if (entry.IsReadOnly)
             {
@@ -250,6 +258,90 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     private bool CanChangeMasterFolders() => MasterFolders.Count > 0 && IsIdle();
+
+    // ---- Keeping from the results (right-click a file) ------------------------
+
+    /// <summary>
+    /// "Keep this copy": marks the other copies in its group for deletion and keeps this one, also when
+    /// master folders are applied later. Read-only and trashed copies are left as they are.
+    /// </summary>
+    public void KeepOnly(FileEntryViewModel entry)
+    {
+        if (!IsIdle() || entry.IsTrashed || Groups.FirstOrDefault(g => g.Files.Contains(entry)) is not { } group)
+        {
+            return;
+        }
+
+        _keptByUser.Add(entry.Path);
+        _markedByMasterRule.Remove(entry.Path);
+        entry.IsMarked = false;
+
+        var readOnly = 0;
+        foreach (var other in group.Files.Where(f => !ReferenceEquals(f, entry) && !f.IsTrashed))
+        {
+            if (other.IsReadOnly)
+            {
+                readOnly++;
+                continue;
+            }
+
+            _keptByUser.Remove(other.Path);
+            other.IsMarked = true;
+        }
+
+        var marked = group.Files.Count(f => !ReferenceEquals(f, entry) && f.IsMarked);
+        StatusText = $"Keeping {entry.FileName} in {entry.DirectoryPath}: {marked} other copy(ies) of it marked for deletion." +
+                     (readOnly > 0 ? $" {readOnly} read-only Google Drive copy(ies) are kept." : string.Empty);
+    }
+
+    /// <summary>
+    /// The folders offered for "Keep everything in folder": the file's folder and the folders above it,
+    /// up to the scanned folder it was found in (innermost first).
+    /// </summary>
+    public IReadOnlyList<SourceFolder> KeepFolderChoices(FileEntryViewModel entry)
+    {
+        var all = _scanner.Sources.Get(entry.File.SourceId)?.ContainingFolders(entry.File) ?? [];
+        var choices = new List<SourceFolder>();
+        foreach (var folder in all)
+        {
+            choices.Add(folder);
+            if (Folders.Contains(folder.Location, PathUtil.Comparer))
+            {
+                // Local paths are shown from the scanned folder's name on (e.g. "Photos/2024/Summer"), not in full.
+                var above = PathUtil.IsLocal(folder.Location) ? Path.GetDirectoryName(folder.Location) : null;
+                return string.IsNullOrEmpty(above)
+                    ? choices
+                    : choices.Select(c => c with { DisplayPath = Path.GetRelativePath(above, c.Location) }).ToList();
+            }
+        }
+
+        // The scanned folder is no longer in the list (or was not found): offer only the file's own folder.
+        return all.Count > 0 ? [all[0]] : [];
+    }
+
+    /// <summary>
+    /// "Keep everything in folder": adds the folder as a master folder and applies the rule to all groups,
+    /// as "Add master folders…" does.
+    /// </summary>
+    public void KeepFolder(SourceFolder folder)
+    {
+        if (!IsIdle())
+        {
+            return;
+        }
+
+        if (DriveLocations.IsDrive(folder.Location))
+        {
+            LocationLabels.Register(folder.Location, $"Google Drive: {folder.DisplayPath}");
+        }
+
+        if (!MasterFolders.Contains(folder.Location, PathUtil.Comparer))
+        {
+            MasterFolders.Add(folder.Location);
+        }
+
+        ApplyMasterFolders();
+    }
 
     // ---- Scanning ------------------------------------------------------------
 
@@ -346,6 +438,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void ShowResult(ScanResult result)
     {
         _markedByMasterRule.Clear();
+        _keptByUser.Clear();
         foreach (var group in result.Groups)
         {
             Groups.Add(new DuplicateGroupViewModel(group, _thumbnailLoader, OnMarkChanged, ReadOnlyReason));
@@ -424,6 +517,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanClearMarks))]
     private void ClearMarks()
     {
+        _keptByUser.Clear();
         foreach (var entry in AllFiles())
         {
             entry.IsMarked = false;
