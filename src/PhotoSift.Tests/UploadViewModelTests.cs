@@ -208,6 +208,27 @@ public sealed class UploadViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task After_uploading_the_new_folders_show_in_the_Drive_tree()
+    {
+        var (_, upload) = await CreateAsync();
+        var year = Drive(upload, "My Drive/Photos/2024"); // opens My Drive and Photos
+        year.IsExpanded = true;
+        upload.SelectedDriveFolder = year;
+        var photos = upload.DriveFolders.Single().Children.Single(c => c.Name == "Photos");
+        Assert.Equal(["2024"], photos.Children.Select(c => c.Name));
+        upload.Drop(Local(upload, "Pixel 8"), photos, intoFolder: false);
+
+        await upload.StartCommand.ExecuteAsync(null);
+
+        photos = upload.DriveFolders.Single().Children.Single(c => c.Name == "Photos");
+        Assert.True(photos.IsExpanded);
+        Assert.Equal(["2024", "Pixel 8"], photos.Children.Select(c => c.Name).Order());
+        Assert.True(photos.Children.Single(c => c.Name == "2024").IsExpanded); // open folders stay open
+        Assert.Equal("My Drive/Photos/2024", upload.SelectedDriveFolder?.Path); // and the selection stays
+        Assert.Same(photos.Children.Single(c => c.Name == "2024"), upload.SelectedDriveFolder);
+    }
+
+    [Fact]
     public async Task Check_counts_the_new_files_without_uploading()
     {
         var (_, upload) = await CreateAsync();
