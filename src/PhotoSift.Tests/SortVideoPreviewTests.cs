@@ -133,6 +133,28 @@ public sealed class SortVideoPreviewTests : IDisposable
     }
 
     [Fact]
+    public async Task A_video_without_a_preview_says_why_when_the_system_tells()
+    {
+        await OpenAsync(new ReasonThumbnails("the file is only in the cloud, not on this computer"));
+
+        Assert.Equal($"Video{Environment.NewLine}No preview: the file is only in the cloud, not on this computer.", await StatusAsync(Photo("B.mp4")));
+    }
+
+    [Fact]
+    public void Windows_preview_errors_are_explained()
+    {
+        Assert.Equal("the file is only in the cloud, not on this computer", PhotoSift.Desktop.Platform.WindowsShellThumbnails.Reason(unchecked((int)0x8004B204)));
+        Assert.Equal("Windows' preview service is not responding (restarting the computer often helps)", PhotoSift.Desktop.Platform.WindowsShellThumbnails.Reason(unchecked((int)0x8004B202)));
+        Assert.Equal("Windows could not make a preview (0x80001234)", PhotoSift.Desktop.Platform.WindowsShellThumbnails.Reason(unchecked((int)0x80001234)));
+    }
+
+    private sealed class ReasonThumbnails(string reason) : ISystemThumbnails
+    {
+        public Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default) =>
+            Task.FromException<Bitmap?>(new IOException(reason));
+    }
+
+    [Fact]
     public async Task The_system_launcher_never_starts_anything_but_a_photo_or_video()
     {
         // Programs, scripts and other files are refused before anything is started.
