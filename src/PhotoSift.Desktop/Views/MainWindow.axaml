@@ -501,6 +501,8 @@
               <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <ToggleButton Content="ⓘ Info" IsChecked="{Binding ShowInfo}" Margin="0,0,8,0"
+                                  ToolTip.Tip="Show the size, date, place and camera of the selected photo under the photos" />
                     <Button Content="Select all" Command="{Binding SelectAllCommand}" />
                     <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
                     <Button Content="Move to trash" Command="{Binding DeletePhotosCommand}" Margin="8,0,0,0"
@@ -524,6 +526,17 @@
                     </ComboBox.ItemTemplate>
                   </ComboBox>
                 </DockPanel>
+                <!-- Info bar: the focused photo's size, date, place and camera (or a summary of the selection) -->
+                <Border x:Name="SortInfoBar" DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="8,4" CornerRadius="4"
+                        Background="{DynamicResource SystemControlBackgroundBaseLowBrush}" IsVisible="{Binding IsInfoBarVisible}">
+                  <DockPanel>
+                    <HyperlinkButton DockPanel.Dock="Right" Content="Map ↗" Command="{Binding OpenMapCommand}" IsVisible="{Binding HasMap}"
+                                     Padding="6,0" VerticalAlignment="Center" Focusable="False"
+                                     ToolTip.Tip="Opens the place on OpenStreetMap in your web browser (this sends the position to openstreetmap.org)" />
+                    <TextBlock DockPanel.Dock="Left" Text="ⓘ" Classes="muted" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <SelectableTextBlock Text="{Binding InfoText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                  </DockPanel>
+                </Border>
                 <!-- Focusable, so the arrow keys, Space, Ctrl+A, Esc and Delete work on the photos -->
                 <Border x:Name="SortPhotoArea" Focusable="True" Background="Transparent" FocusAdorner="{x:Null}">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">

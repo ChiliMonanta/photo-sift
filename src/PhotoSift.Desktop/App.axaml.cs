@@ -46,7 +46,8 @@ public partial class App : Application
             var folderPicker = new FolderPicker(window);
             var (import, importWarning) = OpenImport(cache, folderPicker);
             var (upload, uploadWarning) = OpenUpload(cache, driveViewModel, folderPicker);
-            var sort = new SortViewModel(new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(), import?.Journal);
+            var sort = new SortViewModel(new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(), import?.Journal,
+                uri => window.Launcher.LaunchUriAsync(uri));
             _ = sort.InitializeAsync();
             _ = upload?.InitializeAsync();
 

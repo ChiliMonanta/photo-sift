@@ -6,7 +6,12 @@ namespace PhotoSift.Core.Metadata;
 /// <summary>The parts of an EXIF block PhotoSift uses.</summary>
 /// <param name="Taken">The capture time as written by the camera (local clock time).</param>
 /// <param name="Offset">The offset from UTC of <paramref name="Taken"/>, when the camera wrote one.</param>
-internal sealed record ExifData(DateTime? Taken, TimeSpan? Offset, GeoPosition? Position);
+/// <param name="Orientation">The EXIF orientation (1-8); 5-8 mean the image is shown turned a quarter.</param>
+internal sealed record ExifData(DateTime? Taken, TimeSpan? Offset, GeoPosition? Position,
+    string? Make = null, string? Model = null, int? Orientation = null);
+
+/// <summary>A JPEG's EXIF data (if any) and its stored size in pixels (if its frame header was found).</summary>
+internal sealed record JpegData(ExifData? Exif, int? Width, int? Height);
 
 /// <summary>
 /// Reads the capture time and GPS position from EXIF data: in JPEG files (an APP1 segment) and, for other
@@ -19,6 +24,9 @@ internal static class ExifReader
     private const int MaxSegments = 256;
     private const int MaxIfdEntries = 1024;
 
+    private const ushort TagMake = 0x010F;
+    private const ushort TagModel = 0x0110;
+    private const ushort TagOrientation = 0x0112;
     private const ushort TagDateTime = 0x0132;
     private const ushort TagExifIfd = 0x8769;
     private const ushort TagGpsIfd = 0x8825;
@@ -34,8 +42,11 @@ internal static class ExifReader
 
     private static ReadOnlySpan<byte> ExifHeader => "Exif\0\0"u8;
 
-    /// <summary>The EXIF data of a JPEG stream positioned at its start; null when there is none.</summary>
-    public static ExifData? ReadJpeg(Stream stream)
+    /// <summary>
+    /// The EXIF data and size of a JPEG stream positioned at its start; null when it is not a JPEG. Reads the
+    /// segments before the image data only (EXIF comes first, then the frame header with the size).
+    /// </summary>
+    public static JpegData? ReadJpeg(Stream stream)
     {
         Span<byte> two = stackalloc byte[2];
         if (!StreamBytes.TryRead(stream, two) || two[0] != 0xFF || two[1] != 0xD8)
@@ -43,11 +54,12 @@ internal static class ExifReader
             return null;
         }
 
+        ExifData? exif = null;
         for (var i = 0; i < MaxSegments; i++)
         {
             if (!StreamBytes.TryRead(stream, two) || two[0] != 0xFF)
             {
-                return null;
+                return new JpegData(exif, null, null);
             }
 
             var marker = two[1];
@@ -56,7 +68,7 @@ internal static class ExifReader
                 // Markers may be preceded by any number of 0xFF fill bytes.
                 if (fill > 64 || !StreamBytes.TryRead(stream, two[..1]))
                 {
-                    return null;
+                    return new JpegData(exif, null, null);
                 }
 
                 marker = two[0];
@@ -64,7 +76,8 @@ internal static class ExifReader
 
             if (marker is 0xD9 or 0xDA)
             {
-                return null; // End of image, or the image data starts: EXIF always comes before it.
+                // End of image, or the image data starts: EXIF and the size always come before it.
+                return new JpegData(exif, null, null);
             }
 
             if (marker is 0x01 or (>= 0xD0 and <= 0xD7))
@@ -74,39 +87,73 @@ internal static class ExifReader
 
             if (!StreamBytes.TryRead(stream, two))
             {
-                return null;
+                return new JpegData(exif, null, null);
             }
 
             var length = (two[0] << 8) | two[1];
             if (length < 2)
             {
-                return null;
+                return new JpegData(exif, null, null);
             }
 
             var payloadLength = length - 2;
-            if (marker == 0xE1 && payloadLength > ExifHeader.Length)
+            if (marker == 0xE1 && exif is null && payloadLength > ExifHeader.Length)
             {
                 var payload = new byte[payloadLength];
                 if (!StreamBytes.TryRead(stream, payload))
                 {
-                    return null;
+                    return new JpegData(exif, null, null);
                 }
 
                 if (payload.AsSpan().StartsWith(ExifHeader))
                 {
-                    return ParseTiff(payload.AsSpan(ExifHeader.Length));
+                    exif = ParseTiff(payload.AsSpan(ExifHeader.Length));
                 }
 
-                continue; // Another APP1 segment, such as XMP.
+                continue; // Also another APP1 segment, such as XMP.
+            }
+
+            if (IsStartOfFrame(marker) && payloadLength >= 5)
+            {
+                // Precision, height, width.
+                Span<byte> frame = stackalloc byte[5];
+                if (!StreamBytes.TryRead(stream, frame))
+                {
+                    return new JpegData(exif, null, null);
+                }
+
+                var height = (frame[1] << 8) | frame[2];
+                var width = (frame[3] << 8) | frame[4];
+                return width > 0 && height > 0 ? new JpegData(exif, width, height) : new JpegData(exif, null, null);
             }
 
             if (!StreamBytes.TrySkip(stream, payloadLength))
             {
-                return null;
+                return new JpegData(exif, null, null);
             }
         }
 
-        return null;
+        return new JpegData(exif, null, null);
+    }
+
+    /// <summary>Start-of-frame markers (baseline, progressive, lossless, arithmetic); not DHT (C4), JPG (C8) or DAC (CC).</summary>
+    private static bool IsStartOfFrame(byte marker) =>
+        marker is >= 0xC0 and <= 0xCF && marker is not (0xC4 or 0xC8 or 0xCC);
+
+    private static ReadOnlySpan<byte> PngSignature => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+    /// <summary>The size of a PNG from its first chunk (IHDR); null when it is not a PNG.</summary>
+    public static (int Width, int Height)? ReadPngSize(ReadOnlySpan<byte> head)
+    {
+        // Signature (8), chunk length (4), "IHDR" (4), width (4), height (4).
+        if (head.Length < 24 || !head.StartsWith(PngSignature) || !head.Slice(12, 4).SequenceEqual("IHDR"u8))
+        {
+            return null;
+        }
+
+        var width = StreamBytes.U32(head, 16, littleEndian: false);
+        var height = StreamBytes.U32(head, 20, littleEndian: false);
+        return width is > 0 and <= int.MaxValue && height is > 0 and <= int.MaxValue ? ((int)width, (int)height) : null;
     }
 
     /// <summary>Parses a TIFF structure (the body of an EXIF block); null when it is not one.</summary>
@@ -171,7 +218,11 @@ internal static class ExifReader
             }
         }
 
-        return new ExifData(time.Taken, time.Offset, gps is null ? null : ReadPosition(reader, gps));
+        var orientation = ifd0.TryGetValue(TagOrientation, out var orientationEntry) ? reader.Short(orientationEntry) : null;
+        return new ExifData(time.Taken, time.Offset, gps is null ? null : ReadPosition(reader, gps),
+            ifd0.TryGetValue(TagMake, out var make) ? reader.Ascii(make) : null,
+            ifd0.TryGetValue(TagModel, out var model) ? reader.Ascii(model) : null,
+            orientation is >= 1 and <= 8 ? orientation : null);
     }
 
     private static GeoPosition? ReadPosition(TiffReader reader, Dictionary<ushort, TiffEntry> gps)
@@ -265,6 +316,10 @@ internal static class ExifReader
         /// <summary>The offset a LONG or IFD pointer entry holds.</summary>
         public uint? Pointer(TiffEntry entry) =>
             entry.Type is 4 or 13 && entry.Count == 1 ? StreamBytes.U32(_data, entry.ValueOffset, littleEndian) : null;
+
+        /// <summary>A single SHORT value.</summary>
+        public int? Short(TiffEntry entry) =>
+            entry.Type == 3 && entry.Count >= 1 ? StreamBytes.U16(_data, entry.ValueOffset, littleEndian) : null;
 
         /// <summary>An ASCII value up to its first NUL, trimmed.</summary>
         public string? Ascii(TiffEntry entry)

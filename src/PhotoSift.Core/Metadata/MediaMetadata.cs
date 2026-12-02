@@ -45,8 +45,31 @@ public readonly record struct GeoPosition(double Latitude, double Longitude)
             : null;
 }
 
-/// <summary>What could be read from a photo's or video's contents. Both parts are optional.</summary>
-public sealed record MediaMetadata(CaptureTime? Taken, GeoPosition? Position)
+/// <summary>What could be read from a photo's or video's contents. Every part is optional.</summary>
+/// <param name="Width">Width in pixels as the photo or video is shown (turned when the camera says it is rotated).</param>
+/// <param name="Height">Height in pixels as shown.</param>
+/// <param name="Camera">The camera or phone, e.g. "Google Pixel 8" (make and model).</param>
+/// <param name="Duration">A video's length.</param>
+public sealed record MediaMetadata(
+    CaptureTime? Taken,
+    GeoPosition? Position,
+    int? Width = null,
+    int? Height = null,
+    string? Camera = null,
+    TimeSpan? Duration = null)
 {
     public static MediaMetadata Empty { get; } = new(null, null);
+
+    /// <summary>"Google" and "Pixel 8" give "Google Pixel 8"; "Apple" and "Apple iPhone" give "Apple iPhone".</summary>
+    internal static string? CameraName(string? make, string? model)
+    {
+        make = string.IsNullOrWhiteSpace(make) ? null : make.Trim();
+        model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        if (make is null || model is null)
+        {
+            return model ?? make;
+        }
+
+        return model.StartsWith(make, StringComparison.OrdinalIgnoreCase) ? model : $"{make} {model}";
+    }
 }

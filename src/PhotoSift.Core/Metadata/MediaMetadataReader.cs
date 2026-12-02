@@ -1,9 +1,10 @@
 namespace PhotoSift.Core.Metadata;
 
 /// <summary>
-/// Reads when and where a photo or video was taken, from its contents: EXIF in JPEG files, and the movie
-/// header and metadata of MP4/MOV videos. Only the start of a file (and a video's header boxes) is read.
-/// Other formats (HEIC, PNG, …) give <see cref="MediaMetadata.Empty"/> for now.
+/// Reads when and where a photo or video was taken, and its size, camera and length, from its contents:
+/// EXIF and the frame header in JPEG files, the header of PNG files (size only), and the movie header and
+/// metadata of MP4/MOV videos. Only the start of a file (and a video's header boxes) is read.
+/// Other formats (HEIC, WebP, …) give <see cref="MediaMetadata.Empty"/> for now.
 /// Damaged or unexpected contents never throw; they give empty or partial metadata. A file that cannot be
 /// opened or read throws the usual I/O exceptions, so callers can report it.
 /// </summary>
@@ -25,21 +26,35 @@ public static class MediaMetadataReader
             throw new ArgumentException("The stream must be seekable.", nameof(stream));
         }
 
-        var head = StreamBytes.TryReadAt(stream, 0, (int)Math.Min(12, stream.Length)) ?? [];
+        var head = StreamBytes.TryReadAt(stream, 0, (int)Math.Min(24, stream.Length)) ?? [];
         stream.Position = 0;
 
         if (head is [0xFF, 0xD8, ..])
         {
-            return ExifReader.ReadJpeg(stream) is { } exif
-                ? new MediaMetadata(
-                    exif.Taken is { } taken ? new CaptureTime(taken, exif.Offset, CaptureTimeSource.Exif) : null,
-                    exif.Position)
-                : MediaMetadata.Empty;
+            if (ExifReader.ReadJpeg(stream) is not { } jpeg)
+            {
+                return MediaMetadata.Empty;
+            }
+
+            var exif = jpeg.Exif;
+            var quarterTurn = exif?.Orientation is >= 5 and <= 8;
+            return new MediaMetadata(
+                exif?.Taken is { } taken ? new CaptureTime(taken, exif.Offset, CaptureTimeSource.Exif) : null,
+                exif?.Position,
+                quarterTurn ? jpeg.Height : jpeg.Width,
+                quarterTurn ? jpeg.Width : jpeg.Height,
+                MediaMetadata.CameraName(exif?.Make, exif?.Model));
+        }
+
+        if (ExifReader.ReadPngSize(head) is { } png)
+        {
+            return new MediaMetadata(null, null, png.Width, png.Height);
         }
 
         if (IsoMediaReader.LooksLikeVideo(head) && IsoMediaReader.Read(stream) is { } video)
         {
-            return new MediaMetadata(VideoTime(video, localZone ?? TimeZoneInfo.Local), video.Position);
+            return new MediaMetadata(VideoTime(video, localZone ?? TimeZoneInfo.Local), video.Position,
+                video.Width, video.Height, MediaMetadata.CameraName(video.Make, video.Model), video.Duration);
         }
 
         return MediaMetadata.Empty;
@@ -49,19 +64,26 @@ public static class MediaMetadataReader
     /// When the file at <paramref name="path"/> was taken: from its metadata, else a date in its name, else
     /// its last modified date (marked <see cref="CaptureTime.IsUncertain"/>).
     /// </summary>
-    public static CaptureTime GetCaptureTime(string path, TimeZoneInfo? localZone = null)
+    public static CaptureTime GetCaptureTime(string path, TimeZoneInfo? localZone = null) =>
+        CaptureTimeOf(Read(path, localZone), Path.GetFileName(path), File.GetLastWriteTimeUtc(path), localZone);
+
+    /// <summary>
+    /// When a file was taken, from metadata already read: the metadata's time, else a date in
+    /// <paramref name="fileName"/>, else <paramref name="modifiedUtc"/> (marked <see cref="CaptureTime.IsUncertain"/>).
+    /// </summary>
+    public static CaptureTime CaptureTimeOf(MediaMetadata metadata, string fileName, DateTime modifiedUtc, TimeZoneInfo? localZone = null)
     {
-        if (Read(path, localZone).Taken is { } taken)
+        if (metadata.Taken is { } taken)
         {
             return taken;
         }
 
-        if (FileNameDates.FromFileName(Path.GetFileName(path)) is { } fromName)
+        if (FileNameDates.FromFileName(fileName) is { } fromName)
         {
             return fromName;
         }
 
-        var modifiedUtc = File.GetLastWriteTimeUtc(path);
+        modifiedUtc = DateTime.SpecifyKind(modifiedUtc, DateTimeKind.Utc);
         var zone = localZone ?? TimeZoneInfo.Local;
         var local = TimeZoneInfo.ConvertTimeFromUtc(modifiedUtc, zone);
         return new CaptureTime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), zone.GetUtcOffset(modifiedUtc), CaptureTimeSource.FileModified);
