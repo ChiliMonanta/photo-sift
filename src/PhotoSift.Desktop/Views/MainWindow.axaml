@@ -682,9 +682,12 @@
               <Border Classes="card">
                 <DockPanel>
                   <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
-                      <Button Content="Refresh" Command="{Binding RefreshLocalCommand}" />
-                      <Button Content="Change…" Command="{Binding ChangeLocalFolderCommand}" />
+                    <!-- Small toolbar, as in Sort photos -->
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Top">
+                      <Button Classes="treeTool" Content="+" Command="{Binding ExpandAllLocalCommand}" ToolTip.Tip="Expand all folders" />
+                      <Button Classes="treeTool" Content="−" Command="{Binding CollapseAllLocalCommand}" ToolTip.Tip="Collapse all folders" />
+                      <Button Classes="treeTool" Content="⟳" Command="{Binding RefreshLocalCommand}" ToolTip.Tip="Refresh: read the folders again" />
+                      <Button Content="Change…" Command="{Binding ChangeLocalFolderCommand}" Margin="8,0,0,0" />
                     </StackPanel>
                     <StackPanel Spacing="2">
                       <TextBlock Classes="heading" Text="On this computer" />
@@ -712,6 +715,11 @@
                 <DockPanel>
                   <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                      <!-- Small toolbar, as in Sort photos (no "expand all": it would read every folder in Drive) -->
+                      <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Classes="treeTool" Content="−" Command="{Binding CollapseAllDriveCommand}" ToolTip.Tip="Collapse all folders" />
+                        <Button Classes="treeTool" Content="⟳" Command="{Binding RefreshDriveCommand}" ToolTip.Tip="Refresh: read the Google Drive folders again" />
+                      </StackPanel>
                       <!-- Two ways to add: into the Drive folder, or as a new folder in it (as when dropping) -->
                       <Button x:Name="AddToQueueButton" Content="Add to queue ▾"
                               IsEnabled="{Binding CanAdd}"
@@ -723,7 +731,6 @@
                           </MenuFlyout>
                         </Button.Flyout>
                       </Button>
-                      <Button Content="Refresh" Command="{Binding RefreshDriveCommand}" />
                     </StackPanel>
                     <TextBlock Classes="heading" Text="Google Drive" VerticalAlignment="Center" />
                   </DockPanel>

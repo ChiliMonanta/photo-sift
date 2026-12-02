@@ -153,6 +153,42 @@ public sealed class UploadViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_local_tree_can_be_expanded_and_collapsed_and_refresh_keeps_it()
+    {
+        var (_, upload) = await CreateAsync();
+        var library = upload.LocalFolders.Single();
+        Assert.True(library.IsExpanded);
+        Assert.False(Local(upload, "Pixel 8").IsExpanded);
+
+        upload.ExpandAllLocalCommand.Execute(null);
+        Assert.True(Local(upload, "Pixel 8").IsExpanded);
+        Assert.False(Local(upload, "DCIM").IsExpanded); // no subfolders: nothing to open
+
+        upload.SelectedLocalFolder = Local(upload, "DCIM");
+        await upload.RefreshLocalCommand.ExecuteAsync(null);
+        Assert.True(Local(upload, "Pixel 8").IsExpanded);
+        Assert.Same(Local(upload, "DCIM"), upload.SelectedLocalFolder);
+
+        upload.CollapseAllLocalCommand.Execute(null);
+        Assert.True(upload.LocalFolders.Single().IsExpanded); // the top folder stays open
+        Assert.False(Local(upload, "Pixel 8").IsExpanded);
+    }
+
+    [Fact]
+    public async Task The_Drive_tree_can_be_collapsed()
+    {
+        var (_, upload) = await CreateAsync();
+        Drive(upload, "My Drive/Photos/2024"); // opens My Drive and Photos on the way
+        var myDrive = upload.DriveFolders.Single();
+        Assert.True(myDrive.Children.Single(c => c.Name == "Photos").IsExpanded);
+
+        upload.CollapseAllDriveCommand.Execute(null);
+
+        Assert.True(myDrive.IsExpanded);
+        Assert.False(myDrive.Children.Single(c => c.Name == "Photos").IsExpanded);
+    }
+
+    [Fact]
     public async Task Check_counts_the_new_files_without_uploading()
     {
         var (_, upload) = await CreateAsync();
