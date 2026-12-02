@@ -13,13 +13,14 @@ public sealed class GoogleDriveViewModelTests : IDisposable
     private readonly TempFolder _temp = new();
     private readonly FakeDriveApi _drive = new();
     private readonly MainWindowViewModel _vm;
+    private readonly FakeDriveSession _session;
     private readonly string _phone;
 
     public GoogleDriveViewModelTests()
     {
         var sources = new FileSources(
             new LocalFileSource(new Md5FileHasher(), trash: new FakeTrashService()),
-            new GoogleDriveFileSource(new FakeDriveSession(_drive)));
+            new GoogleDriveFileSource(_session = new FakeDriveSession(_drive)));
         _vm = new MainWindowViewModel(new DuplicateScanner(sources), new SafeDeleter(sources), new NoFolderPicker(), new ThumbnailLoader());
         _phone = _drive.AddFolder("Phone");
     }
@@ -37,7 +38,7 @@ public sealed class GoogleDriveViewModelTests : IDisposable
         _vm.AddDriveFolder(DriveFolder(FakeDriveApi.RootId), "Google Drive: My Drive", asMaster: false);
 
         await _vm.ScanCommand.ExecuteAsync(null);
-        Assert.True(_vm.CurrentScan?.IsComplete);
+        Assert.True(_vm.CurrentScan?.IsComplete, _vm.StatusText + " / " + string.Join(" / ", _vm.Issues));
     }
 
     private FileEntryViewModel DriveEntry => _vm.Groups.Single().Files.Single(f => f.IsGoogleDrive);
@@ -45,8 +46,50 @@ public sealed class GoogleDriveViewModelTests : IDisposable
     private FileEntryViewModel LocalEntry => _vm.Groups.Single().Files.Single(f => !f.IsGoogleDrive);
 
     [Fact]
-    public async Task Drive_copies_are_read_only_and_cannot_be_marked()
+    public async Task With_full_access_a_Drive_copy_can_be_marked_and_the_question_names_the_Drive_trash()
     {
+        await ScanLocalAndDriveCopyAsync();
+
+        Assert.False(DriveEntry.IsReadOnly);
+        Assert.True(DriveEntry.IsWritableDrive);
+        Assert.True(DriveEntry.CanMark);
+
+        DriveEntry.IsMarked = true;
+        Assert.True(DriveEntry.IsMarked);
+        Assert.False(LocalEntry.CanMark); // the last kept copy
+
+        _vm.ReviewDeletionCommand.Execute(null);
+        Assert.True(_vm.HasPendingDrive);
+        Assert.StartsWith("1 of them are in Google Drive and go to the Google Drive trash", _vm.PendingDriveText);
+
+        await _vm.ConfirmDeletionCommand.ExecuteAsync(null);
+        Assert.True(DriveEntry.IsTrashed);
+        Assert.Single(_drive.Trashed);
+        Assert.StartsWith("1 moved to trash, 0 skipped, 0 failed.", _vm.DeletionReportSummary);
+    }
+
+    [Fact]
+    public async Task Losing_write_access_unmarks_Drive_copies_and_getting_it_back_allows_marking_again()
+    {
+        await ScanLocalAndDriveCopyAsync();
+        DriveEntry.IsMarked = true;
+
+        _session.AllowsChanges = false;
+        _vm.RefreshTrashAvailability();
+        Assert.True(DriveEntry.IsReadOnly);
+        Assert.False(DriveEntry.IsMarked);
+        Assert.Equal(0, _vm.MarkedCount);
+
+        _session.AllowsChanges = true;
+        _vm.RefreshTrashAvailability();
+        Assert.False(DriveEntry.IsReadOnly);
+        Assert.True(DriveEntry.CanMark);
+    }
+
+    [Fact]
+    public async Task Drive_copies_are_read_only_and_cannot_be_marked_with_a_read_only_sign_in()
+    {
+        _session.AllowsChanges = false;
         await ScanLocalAndDriveCopyAsync();
 
         Assert.True(DriveEntry.IsReadOnly);
@@ -61,8 +104,9 @@ public sealed class GoogleDriveViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task A_local_master_folder_keeps_Drive_copies_and_says_so()
+    public async Task A_local_master_folder_keeps_read_only_Drive_copies_and_says_so()
     {
+        _session.AllowsChanges = false;
         await ScanLocalAndDriveCopyAsync();
 
         _vm.MasterFolders.Add(_temp.PathOf("Pictures"));

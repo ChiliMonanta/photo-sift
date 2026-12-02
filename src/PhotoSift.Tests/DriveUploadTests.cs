@@ -288,6 +288,26 @@ public sealed class DriveRestUploadTests
     }
 
     [Fact]
+    public async Task Items_say_whether_they_can_be_trashed_and_trashing_is_an_update_never_a_delete()
+    {
+        var handler = new FakeHttpHandler((request, _) => request.Method == HttpMethod.Get
+            ? FakeHttpHandler.Json(HttpStatusCode.OK,
+                """{"id":"f-1","name":"a.jpg","mimeType":"image/jpeg","size":"10","md5Checksum":"abc","parents":["p"],"capabilities":{"canTrash":false}}""")
+            : FakeHttpHandler.Json(HttpStatusCode.OK, """{"id":"f-1"}"""));
+        var client = new DriveRestClient(new HttpClient(handler), new StaticTokens());
+
+        var item = await client.GetItemAsync("f-1", CancellationToken.None);
+        await client.TrashAsync("f-1", CancellationToken.None);
+
+        Assert.False(item.CanTrash);
+        Assert.Contains("canTrash", handler.Requests[0].Request.RequestUri!.ToString());
+        var (trash, body) = handler.Requests[1];
+        Assert.Equal(HttpMethod.Patch, trash.Method);
+        Assert.Contains("\"trashed\":true", body);
+        Assert.DoesNotContain(handler.Requests, r => r.Request.Method == HttpMethod.Delete);
+    }
+
+    [Fact]
     public async Task A_session_address_outside_Google_is_refused()
     {
         var handler = new FakeHttpHandler((_, _) =>

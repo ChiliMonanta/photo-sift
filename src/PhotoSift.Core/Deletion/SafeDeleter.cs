@@ -1,3 +1,4 @@
+using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Scanning;
 using PhotoSift.Core.Sources;
@@ -40,6 +41,8 @@ public sealed class DeletionReport(IReadOnlyList<DeletionOutcome> outcomes)
 /// the scanned hash, so the content is never lost. Kept copies may be in any source.</item>
 /// <item>Each file is verified and trashed by its own source; files from sources that cannot
 /// move files to the trash (e.g. read-only access) are skipped and reported.</item>
+/// <item>A Google Drive file and a local copy in a Google Drive for desktop folder may be the same
+/// file, so neither counts as the kept copy when the other is moved to the trash.</item>
 /// </list>
 /// </remarks>
 public sealed class SafeDeleter(FileSources sources)
@@ -88,16 +91,22 @@ public sealed class SafeDeleter(FileSources sources)
 
         foreach (var (group, filesToTrash) in byGroup)
         {
-            var kept = group.Files.Where(f => !selected.Contains(f.Path)).ToList();
+            var unselected = group.Files.Where(f => !selected.Contains(f.Path)).ToList();
+            var kept = unselected.Where(k => !filesToTrash.Any(t => MayBeSameFile(t, k))).ToList();
 
             string? groupSkipReason = null;
             if (cancellationToken.IsCancellationRequested)
             {
                 groupSkipReason = "Deletion was canceled.";
             }
-            else if (kept.Count == 0)
+            else if (unselected.Count == 0)
             {
                 groupSkipReason = "Every copy in this group is selected; at least one copy must be kept.";
+            }
+            else if (kept.Count == 0)
+            {
+                groupSkipReason = "The only kept copies are in a Google Drive for desktop folder and may be the same file as " +
+                                  "the Google Drive copy, so trashing one would remove both. Keep a copy somewhere else.";
             }
             else if (!await AnyCopyVerifiedAsync(kept, cancellationToken).ConfigureAwait(false))
             {
@@ -150,6 +159,14 @@ public sealed class SafeDeleter(FileSources sources)
             return Outcome(file, DeletionStatus.Failed, $"Could not move to trash: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// A file in Google Drive and a local file in a Google Drive for desktop folder may be one and the
+    /// same file, synced: trashing either also removes the other.
+    /// </summary>
+    private static bool MayBeSameFile(ScannedFile a, ScannedFile b) =>
+        (DriveLocations.IsDrive(a.Path) && PathUtil.IsLocal(b.Path) && DriveForDesktop.IsInside(b.Path)) ||
+        (DriveLocations.IsDrive(b.Path) && PathUtil.IsLocal(a.Path) && DriveForDesktop.IsInside(a.Path));
 
     private static DeletionOutcome Outcome(ScannedFile file, DeletionStatus status, string? reason) =>
         new(file.Path, status, reason) { DisplayPath = file.DisplayPath };

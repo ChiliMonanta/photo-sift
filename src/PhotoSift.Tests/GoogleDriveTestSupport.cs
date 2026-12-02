@@ -186,6 +186,11 @@ public sealed class FakeDriveApi : IDriveApi
 
     public Task TrashAsync(string id, CancellationToken cancellationToken)
     {
+        if (!_items[id].CanTrash)
+        {
+            throw new DriveApiException(403, "The user does not have sufficient permissions for this file (simulated).", "insufficientFilePermissions");
+        }
+
         Trashed.Add(id);
         Update(id, i => i with { Trashed = true });
         return Task.CompletedTask;
@@ -224,7 +229,10 @@ public sealed class FakeDriveSession(FakeDriveApi api) : IDriveSession
 
     public IDriveApi? Api => IsConnected ? api : null;
 
-    public bool CanUpload => IsConnected;
+    /// <summary>False for a read-only sign-in (the <c>drive.readonly</c> scope).</summary>
+    public bool AllowsChanges { get; set; } = true;
+
+    public bool CanUpload => IsConnected && AllowsChanges;
 }
 
 /// <summary>Answers HTTP requests with a function and records each request with its body.</summary>
