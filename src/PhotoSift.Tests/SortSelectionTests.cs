@@ -146,6 +146,28 @@ public sealed class SortSelectionTests : IDisposable
     }
 
     [Fact]
+    public async Task After_Delete_the_next_photo_is_selected_so_Delete_works_again()
+    {
+        await OpenAsync();
+        _vm.ClickPhoto(Photo(2), ctrl: false, shift: false);
+
+        await _vm.DeletePhotosCommand.ExecuteAsync(null);
+        Assert.Equal("IMG_3.jpg", _vm.FocusedPhoto?.FileName);
+        Assert.Equal(["IMG_3.jpg"], _vm.Photos.Where(p => p.IsSelected).Select(p => p.FileName));
+        Assert.Equal("1 of 7 selected", _vm.SelectionText);
+        Assert.True(_vm.DeletePhotosCommand.CanExecute(null));
+
+        await _vm.DeletePhotosCommand.ExecuteAsync(null);
+        Assert.Equal([_temp.PathOf("Photos/Inbox/IMG_2.jpg"), _temp.PathOf("Photos/Inbox/IMG_3.jpg")], _trash.Trashed.Order());
+        Assert.Equal(["IMG_4.jpg"], _vm.Photos.Where(p => p.IsSelected).Select(p => p.FileName));
+
+        // The last photo: the one before it is selected next.
+        _vm.ClickPhoto(_vm.Photos[^1], ctrl: false, shift: false);
+        await _vm.DeletePhotosCommand.ExecuteAsync(null);
+        Assert.Equal([_vm.Photos[^1].FileName], _vm.Photos.Where(p => p.IsSelected).Select(p => p.FileName));
+    }
+
+    [Fact]
     public async Task A_photo_changed_since_it_was_shown_is_kept()
     {
         await OpenAsync();

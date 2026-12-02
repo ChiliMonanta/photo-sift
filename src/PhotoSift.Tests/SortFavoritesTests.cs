@@ -67,6 +67,24 @@ public sealed class SortFavoritesTests : IDisposable
     }
 
     [Fact]
+    public async Task Ctrl_number_can_be_pressed_again_for_the_next_photo()
+    {
+        var vm = await OpenAsync();
+        AddFavorite(vm, "Photos/Kids");
+        await SelectFolderAsync(vm, Folder(vm, "Photos/Inbox"));
+        vm.ClickPhoto(vm.Photos[0], ctrl: false, shift: false);
+
+        await vm.MoveToFavoriteAsync(1);
+        Assert.Equal(["IMG_2.jpg"], vm.Photos.Where(p => p.IsSelected).Select(p => p.FileName));
+        await vm.MoveToFavoriteAsync(1);
+
+        Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_1.jpg")));
+        Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_2.jpg")));
+        Assert.Equal(["IMG_3.jpg"], vm.Photos.Select(p => p.FileName));
+        Assert.True(vm.Photos[0].IsSelected);
+    }
+
+    [Fact]
     public async Task Ctrl_number_explains_when_nothing_can_be_moved()
     {
         var vm = await OpenAsync();
