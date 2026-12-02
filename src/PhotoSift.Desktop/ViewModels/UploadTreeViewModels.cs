@@ -101,8 +101,9 @@ public enum UploadQueueState
 }
 
 /// <summary>A local folder waiting to be uploaded to a Google Drive folder.</summary>
-/// <param name="DrivePath">The Drive folder it goes into, e.g. "My Drive/Photos".</param>
-public sealed partial class UploadQueueItemViewModel(string localFolder, string accountId, string driveFolderId, string drivePath)
+/// <param name="drivePath">The Drive folder it goes into, e.g. "My Drive/Photos".</param>
+/// <param name="intoFolder">Its photos and subfolders go straight into the Drive folder, instead of into a folder named after it there.</param>
+public sealed partial class UploadQueueItemViewModel(string localFolder, string accountId, string driveFolderId, string drivePath, bool intoFolder = false)
     : ObservableObject
 {
     public string LocalFolder { get; } = localFolder;
@@ -115,15 +116,23 @@ public sealed partial class UploadQueueItemViewModel(string localFolder, string 
 
     public string LocalName => System.IO.Path.GetFileName(LocalFolder) is { Length: > 0 } name ? name : LocalFolder;
 
-    /// <summary>Where the folder ends up: the uploads keep their folders below a folder named after the local folder.</summary>
-    public string Destination => $"{DrivePath}/{LocalName}";
+    /// <summary>The photos go straight into the Drive folder (merged with what is there).</summary>
+    public bool IntoFolder { get; } = intoFolder;
+
+    /// <summary>
+    /// Where the photos end up: the Drive folder itself, or a folder named after the local folder inside it.
+    /// Subfolders keep their structure below that.
+    /// </summary>
+    public string Destination => IntoFolder ? DrivePath : $"{DrivePath}/{LocalName}";
 
     /// <summary>A short name for the local folder, e.g. "Pictures/Phone backup" (below the tree's folder); set when shown.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Title))]
     public partial string LocalDisplay { get; set; } = localFolder;
 
-    public string Title => $"{LocalDisplay}  →  {Destination}";
+    public string Title => IntoFolder
+        ? $"{LocalDisplay}  →  into {Destination}"
+        : $"{LocalDisplay}  →  {Destination}";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsFinished))]

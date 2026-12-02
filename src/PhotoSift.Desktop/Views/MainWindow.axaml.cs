@@ -655,16 +655,40 @@ public partial class MainWindow : Window
     {
         e.Handled = true;
         if (Upload is { } upload && ItemAt<DriveUploadFolderViewModel>(e.Source) is { } target &&
-            e.DataTransfer.TryGetValue(FolderFormat) is { } dragged)
+            e.DataTransfer.TryGetValue(FolderFormat) is { } dragged && upload.CanDropOn(target))
         {
             e.DragEffects = DragDropEffects.Copy;
-            upload.Drop(dragged.Folder, target);
+            ShowDropChoices(upload, dragged.Folder, target, (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<TreeViewItem>().FirstOrDefault());
         }
         else
         {
             e.DragEffects = DragDropEffects.None;
             Upload?.ShowDropTarget(null);
         }
+    }
+
+    /// <summary>
+    /// After dropping a folder on a Google Drive folder: a small menu at that folder, as Windows does for a
+    /// right-button drag. "Put the photos in …" or "Create the folder … in …"; Esc (or clicking elsewhere) adds nothing.
+    /// </summary>
+    private void ShowDropChoices(UploadViewModel upload, LocalUploadFolderViewModel local, DriveUploadFolderViewModel target, Control? row)
+    {
+        upload.ShowDropTarget(target); // keep it marked while the menu is open
+        var into = new MenuItem { Header = UploadViewModel.IntoFolderChoice(target) };
+        ToolTip.SetTip(into, $"The photos and subfolders of \"{local.Name}\" go straight into {target.Path}, next to what is already there.");
+        into.Click += (_, _) => upload.Drop(local, target, intoFolder: true);
+        var asFolder = new MenuItem { Header = UploadViewModel.AsFolderChoice(local, target) };
+        ToolTip.SetTip(asFolder, $"Everything goes into {target.Path}/{local.Name} (an existing folder with that name is used).");
+        asFolder.Click += (_, _) => upload.Drop(local, target, intoFolder: false);
+        var menu = new ContextMenu { Items = { into, asFolder } };
+        var anchor = row ?? (Control)UploadDriveTree;
+        menu.Closed += (_, _) =>
+        {
+            anchor.ContextMenu = null;
+            upload.ShowDropTarget(null);
+        };
+        anchor.ContextMenu = menu;
+        menu.Open(anchor);
     }
 
     /// <summary>The item of the tree item under the pointer.</summary>

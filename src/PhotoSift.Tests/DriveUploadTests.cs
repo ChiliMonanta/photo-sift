@@ -102,6 +102,42 @@ public sealed class DriveUploadTests : IDisposable
     }
 
     [Fact]
+    public async Task Into_the_folder_puts_the_photos_and_subfolders_straight_into_the_Drive_folder()
+    {
+        _temp.WriteImage("Pixel 8/IMG_1.jpg", seed: 1);
+        _temp.WriteImage("Pixel 8/Summer/IMG_2.jpg", seed: 2);
+        var summer = _drive.AddFolder("Summer", _photos);
+        _drive.AddFile("IMG_0.jpg", summer, md5: "already-there");
+
+        var uploader = Uploader();
+        var plan = await uploader.PlanAsync(_drive, Local, Target, intoFolder: true);
+        var report = await uploader.RunAsync(plan);
+
+        Assert.Equal(2, report.UploadedCount);
+        Assert.Equal("My Drive/Photos/IMG_1.jpg", _drive.PathOf(_drive.Find("IMG_1.jpg")!.Id));
+        Assert.Equal("My Drive/Photos/Summer/IMG_2.jpg", _drive.PathOf(_drive.Find("IMG_2.jpg")!.Id)); // the existing folder is used
+        Assert.Single(_drive.Items, i => i.Name == "Summer");
+        Assert.DoesNotContain(_drive.Items, i => i.Name == "Pixel 8");
+        Assert.Contains(report.Outcomes, o => o.DrivePath == "My Drive/Photos/Summer/IMG_2.jpg");
+    }
+
+    [Fact]
+    public async Task Into_the_folder_skips_photos_already_there_and_numbers_a_taken_name()
+    {
+        var same = _temp.WriteImage("Pixel 8/IMG_1.jpg", seed: 1);
+        _temp.WriteImage("Pixel 8/IMG_2.jpg", seed: 2);
+        _drive.AddFile("IMG_1.jpg", _photos, md5: Md5Of(same));
+        _drive.AddFile("IMG_2.jpg", _photos, md5: "another-photo");
+
+        var uploader = Uploader();
+        var plan = await uploader.PlanAsync(_drive, Local, Target, intoFolder: true);
+        Assert.Equal(1, plan.AlreadyOnDrive);
+        await uploader.RunAsync(plan);
+
+        Assert.Equal("My Drive/Photos/IMG_2 (2).jpg", _drive.PathOf(_drive.Find("IMG_2 (2).jpg")!.Id));
+    }
+
+    [Fact]
     public async Task A_different_file_with_a_taken_name_gets_a_new_name()
     {
         _temp.WriteImage("Pixel 8/IMG_1.jpg", seed: 1);
