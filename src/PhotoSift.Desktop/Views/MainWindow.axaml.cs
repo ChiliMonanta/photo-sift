@@ -46,7 +46,8 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         // Tunnel, so the photo tiles (toggle buttons) still see their clicks.
-        DuplicateGroupList.AddHandler(ContextRequestedEvent, OnDuplicateContextRequested);
+        // Tunnel, so the menu is always built for the row's current file before any other menu opens.
+        DuplicateGroupList.AddHandler(ContextRequestedEvent, OnDuplicateContextRequested, RoutingStrategies.Tunnel);
         SortPhotoGrid.AddHandler(PointerPressedEvent, OnPhotoPointerPressed, RoutingStrategies.Tunnel);
         SortPhotoGrid.AddHandler(PointerMovedEvent, OnPhotoPointerMoved, RoutingStrategies.Tunnel);
         SortPhotoGrid.AddHandler(PointerReleasedEvent, OnPhotoPointerReleased, RoutingStrategies.Tunnel);
@@ -324,7 +325,16 @@ public partial class MainWindow : Window
         keepFolder.IsEnabled = idle && keepFolder.Items.Count > 0;
         ToolTip.SetTip(keepFolder, "In every group with a copy in the folder (or its subfolders), the copies elsewhere are marked for deletion.");
 
+        // The list reuses row controls for other files (when scrolling or after a new scan), so the menu must
+        // not stay on the row: a menu left behind would offer the folders of the file it was built for.
         var menu = new ContextMenu { Items = { keepOne, keepFolder } };
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(target.ContextMenu, menu))
+            {
+                target.ContextMenu = null;
+            }
+        };
         target.ContextMenu = menu;
         menu.Open(target);
     }
