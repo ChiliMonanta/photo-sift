@@ -2,7 +2,7 @@
 
 PhotoSift's Google Drive support needs an **OAuth client** (a client ID and client secret) from a Google Cloud project. The official builds use the maintainer's client, but those credentials are **not in this repository**. If you fork PhotoSift or build it yourself, create your own client by following this guide. It takes about 15 minutes and is free.
 
-> **Status:** Google Drive support is being built (see [SPEC.md, section 8](../SPEC.md#8-google-drive-post-mvp-planned)). This guide prepares the credentials; the app starts using them when Drive sign-in is added.
+> **Status:** Google Drive sign-in, scanning and uploading are in the app (Windows only for now; see [SPEC.md, sections 8 and 10](../SPEC.md)). Without credentials, the app runs and says that Drive is not configured.
 
 Only the **developer** needs a Google Cloud project. People who use the app just sign in with their own Google account.
 
