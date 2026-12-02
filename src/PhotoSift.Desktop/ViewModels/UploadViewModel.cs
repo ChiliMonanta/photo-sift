@@ -177,6 +177,10 @@ public sealed partial class UploadViewModel : ObservableObject
     [ObservableProperty]
     public partial bool HasSpeedHistory { get; private set; }
 
+    /// <summary>The average speed over the upload (bytes per second), for the graph's dashed line.</summary>
+    [ObservableProperty]
+    public partial double SpeedAverage { get; private set; }
+
     // Bytes sent in this upload run: by the folders done before, and in total (for the speed graph).
     private long _bytesBeforeFolder;
     private long _bytesSent;
@@ -646,6 +650,7 @@ public sealed partial class UploadViewModel : ObservableObject
         ClearProblems();
         SummaryText = string.Empty;
         Speed.Clear();
+        SpeedAverage = 0;
         HasSpeedHistory = false;
         _bytesBeforeFolder = _bytesSent = 0;
         using var sampling = new CancellationTokenSource();
@@ -1146,6 +1151,7 @@ public sealed partial class UploadViewModel : ObservableObject
                 var now = clock.Elapsed;
                 var sent = _bytesSent;
                 Speed.Add((sent - lastBytes) / Math.Max(0.001, (now - lastTime).TotalSeconds));
+                SpeedAverage = Speed.Average;
                 HasSpeedHistory |= sent > 0;
                 (lastTime, lastBytes) = (now, sent);
             }
@@ -1158,6 +1164,7 @@ public sealed partial class UploadViewModel : ObservableObject
             if (_bytesSent > lastBytes)
             {
                 Speed.Add((_bytesSent - lastBytes) / Math.Max(0.001, (now - lastTime).TotalSeconds));
+                SpeedAverage = Speed.Average;
                 HasSpeedHistory = true;
             }
         }

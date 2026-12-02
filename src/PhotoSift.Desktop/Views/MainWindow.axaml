@@ -680,7 +680,7 @@
                 <!-- Upload speed over the whole upload: a flat line at the bottom means it is stuck -->
                 <StackPanel Spacing="2" IsVisible="{Binding HasSpeedHistory}">
                   <TextBlock Text="Upload speed" Classes="muted" FontSize="12" />
-                  <views:SpeedGraph Samples="{Binding Speed.Points}" Height="56" HorizontalAlignment="Stretch" />
+                  <views:SpeedGraph Samples="{Binding Speed.Points}" Average="{Binding SpeedAverage}" Height="56" HorizontalAlignment="Stretch" />
                 </StackPanel>
                 <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
                 <Expander Header="Problems" HorizontalAlignment="Stretch" IsVisible="{Binding HasProblems}" IsExpanded="True">
