@@ -91,7 +91,7 @@
     <Button x:Name="ShowTipsButton" Content="ⓘ Show tips" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,16,0"
             ZIndex="1" Padding="8,2" Background="Transparent" BorderThickness="0" Opacity="0.75"
             ToolTip.Tip="Shows all tips again" />
-    <TabControl Margin="8,0,8,8">
+    <TabControl Margin="8,0,8,8" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
       <!-- Import from phone -->
       <TabItem Header="Import from phone" IsVisible="{Binding HasImport}">
         <DockPanel Margin="8" DataContext="{Binding Import}" x:DataType="vm:ImportViewModel">

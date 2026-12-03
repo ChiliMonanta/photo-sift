@@ -27,7 +27,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         GoogleDriveViewModel? drive = null,
         ImportViewModel? import = null,
         UploadViewModel? upload = null,
-        SortViewModel? sort = null)
+        SortViewModel? sort = null,
+        ISettingsStore? settings = null)
     {
         Sort = sort;
         Import = import;
@@ -64,6 +65,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             Issues.Add(startupWarning);
         }
+
+        Remember(settings);
     }
 
     /// <summary>Google Drive connection and folder browser; null when the app runs without Drive support.</summary>
