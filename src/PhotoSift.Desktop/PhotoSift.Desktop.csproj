@@ -14,6 +14,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Icon of PhotoSift.exe in File Explorer and the taskbar on Windows. -->
+    <ApplicationIcon>Assets\photosift.ico</ApplicationIcon>
     <!-- Executable is named PhotoSift(.exe); code keeps the PhotoSift.Desktop namespace. -->
     <AssemblyName>PhotoSift</AssemblyName>
     <RootNamespace>PhotoSift.Desktop</RootNamespace>
@@ -42,6 +44,11 @@
   <ItemGroup Condition="'$(GoogleDriveClientId)' != ''">
     <AssemblyMetadata Include="GoogleDriveClientId" Value="$(GoogleDriveClientId)" />
     <AssemblyMetadata Include="GoogleDriveClientSecret" Value="$(GoogleDriveClientSecret)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The window icon (top-left corner of the window); see MainWindow.axaml. -->
+    <AvaloniaResource Include="Assets\photosift.ico" />
   </ItemGroup>
 
   <ItemGroup>
