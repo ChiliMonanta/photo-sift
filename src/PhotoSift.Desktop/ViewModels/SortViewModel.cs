@@ -149,8 +149,6 @@ public sealed partial class SortViewModel : ObservableObject
     private bool CanRefresh() => !IsBusy && LibraryFolder is not null;
 
     /// <summary>Loads the remembered library at startup.</summary>
-    public Task InitializeAsync() => LibraryFolder is null ? Task.CompletedTask : LoadTreeAsync(LibraryFolder);
-
     // ---- New folder and rename, typed in the tree ----------------------------------------
 
     /// <summary>
@@ -328,6 +326,7 @@ public sealed partial class SortViewModel : ObservableObject
 
         FolderToDelete = null;
         _ = LoadPhotosAsync(value);
+        RememberView();
     }
 
 
@@ -879,6 +878,7 @@ public sealed partial class SortViewModel : ObservableObject
                 ? r.To + f.Path[r.From.Length..]
                 : f.Path)
             .ToHashSet(PathUtil.Comparer);
+        AddRestoredExpanded(expanded);
 
         if (renamed is { } moved)
         {

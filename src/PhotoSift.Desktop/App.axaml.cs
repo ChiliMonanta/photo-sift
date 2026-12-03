@@ -63,11 +63,14 @@ public partial class App : Application
                 driveViewModel,
                 import,
                 upload,
-                sort);
+                sort,
+                import?.Journal);
 
+            window.RememberPlacement(import?.Journal);
             desktop.MainWindow = window;
             desktop.Exit += (_, _) =>
             {
+                sort.RememberView(); // the open folders in Sort photos; saved before the settings are closed
                 import?.Dispose();
                 import?.Journal.Dispose();
                 upload?.Journal.Dispose();
