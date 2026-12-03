@@ -46,6 +46,10 @@ Importing directly from a phone and Google Drive currently work on **Windows**. 
 
 PhotoSift is under active development. Feedback and bug reports are welcome on the [Issues page](https://github.com/ChiliMonanta/photo-sift/issues).
 
+## License
+
+PhotoSift is free and open source under the [MIT License](LICENSE).
+
 ---
 
 **Developers:** see [docs/development.md](docs/development.md) for building, testing, releasing and setting up Google Drive access.
