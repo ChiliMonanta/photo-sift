@@ -6,6 +6,7 @@
         x:Class="PhotoSift.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="PhotoSift"
+        Icon="/Assets/photosift.ico"
         Width="1100" Height="760" MinWidth="720" MinHeight="480">
 
   <Window.Styles>
