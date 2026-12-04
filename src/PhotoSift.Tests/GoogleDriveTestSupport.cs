@@ -55,6 +55,56 @@ public sealed class FakeDriveApi : IDriveApi
             ThumbnailLink: thumbnail ? $"https://lh3.googleusercontent.com/drive-storage/{id}=s220" : null));
     }
 
+    /// <summary>A file with real contents (its MD5 is computed), which can be downloaded.</summary>
+    public string AddFile(string name, string parentId, byte[] contents, DateTime? modifiedUtc = null)
+    {
+        var id = AddFile(name, parentId, Convert.ToHexStringLower(MD5.HashData(contents)), contents.Length);
+        _contents[id] = contents;
+        if (modifiedUtc is { } modified)
+        {
+            Update(id, i => i with { ModifiedUtc = modified });
+        }
+
+        return id;
+    }
+
+    /// <summary>Ids of every file downloaded (or attempted).</summary>
+    public List<string> Downloads { get; } = [];
+
+    /// <summary>Downloads of these files fail after half of the bytes arrived.</summary>
+    public HashSet<string> FailDownloadFor { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Downloads deliver other bytes than the file has, as if the data was damaged.</summary>
+    public bool CorruptDownloads { get; set; }
+
+    public async Task DownloadFileAsync(string id, Stream destination, IProgress<long>? progress, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            Downloads.Add(id);
+        }
+
+        if (!_contents.TryGetValue(id, out var bytes))
+        {
+            throw new DriveApiException(404, "File not found (simulated).");
+        }
+
+        if (CorruptDownloads)
+        {
+            bytes = [.. bytes.Take(bytes.Length - 1), (byte)(bytes[^1] ^ 0xff)];
+        }
+
+        if (FailDownloadFor.Contains(id))
+        {
+            await destination.WriteAsync(bytes.AsMemory(0, bytes.Length / 2), cancellationToken);
+            throw new DriveApiException(500, "Internal error (simulated).");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        await destination.WriteAsync(bytes, cancellationToken);
+        progress?.Report(bytes.Length);
+    }
+
     public void Update(string id, Func<DriveItem, DriveItem> change) => _items[id] = change(_items[id]);
 
     public void Remove(string id) => _items.Remove(id);

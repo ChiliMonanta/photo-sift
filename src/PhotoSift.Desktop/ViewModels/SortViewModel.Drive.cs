@@ -15,13 +15,15 @@ namespace PhotoSift.Desktop.ViewModels;
 /// <param name="ChooseFolder">Lets the user choose a folder in My Drive (with a hint); null when closed without choosing.</param>
 /// <param name="Uploader">Uploads the Upload queue (the Upload tab's engine); null when the upload journal could not be opened.</param>
 /// <param name="SetBusy">Tells the app an upload runs (Google Drive cannot be disconnected meanwhile).</param>
+/// <param name="Remover">Moves uploaded photos to the OS trash after upload (stage 4); null keeps everything on this computer.</param>
 public sealed record OrganizeDrive(
     IDriveSession Session,
     IHashCache Cache,
     IFileHasher Hasher,
     Func<string, Task<DriveFolderChoice?>> ChooseFolder,
     DriveUploader? Uploader = null,
-    Action<bool>? SetBusy = null);
+    Action<bool>? SetBusy = null,
+    UploadedFilesRemover? Remover = null);
 
 /// <summary>Which photos of a folder are shown, once the library is compared with Google Drive.</summary>
 public enum PhotoFilter
@@ -138,6 +140,8 @@ public sealed partial class SortViewModel
         _listing = null;
         await UpdateDriveStatusAsync(readDrive: true);
     }
+
+    partial void OnDriveFolderChanged(DrivePairing? value) => UpdateKeepMarks();
 
     private bool CanChangeDriveFolder() => _drive?.Session.Account is not null && LibraryFolder is not null;
 
@@ -344,6 +348,7 @@ public sealed partial class SortViewModel
 
         HasDriveStatus = true;
         UpdateUploadQueue();
+        UpdateDownload();
         if (_wantedDriveOnlyFolder is { } wantedPath &&
             existing.Values.FirstOrDefault(f => f.IsDriveOnly && PathUtil.Comparer.Equals(f.Path, wantedPath)) is { } restored)
         {
@@ -361,6 +366,7 @@ public sealed partial class SortViewModel
         _comparison = null;
         HasDriveStatus = false;
         UpdateUploadQueue();
+        UpdateDownload();
         if (Library is { } root)
         {
             foreach (var folder in Walk(root).ToList())

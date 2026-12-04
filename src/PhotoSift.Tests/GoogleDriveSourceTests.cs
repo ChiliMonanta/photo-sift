@@ -249,6 +249,9 @@ public sealed class GoogleDriveSourceTests : IDisposable
         public Task<byte[]> DownloadThumbnailAsync(string thumbnailLink, CancellationToken cancellationToken) =>
             inner.DownloadThumbnailAsync(thumbnailLink, cancellationToken);
 
+        public Task DownloadFileAsync(string id, Stream destination, IProgress<long>? progress, CancellationToken cancellationToken) =>
+            inner.DownloadFileAsync(id, destination, progress, cancellationToken);
+
         public Task<DriveItem> CreateFolderAsync(string name, string parentId, CancellationToken cancellationToken) =>
             inner.CreateFolderAsync(name, parentId, cancellationToken);
 

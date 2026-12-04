@@ -77,7 +77,8 @@ public sealed partial class SortViewModel
     [ObservableProperty]
     public partial double UploadProgressMaximum { get; private set; } = 1;
 
-    public bool IsUploadRunning => IsUploading || IsPreparingUpload;
+    /// <summary>Preparing, uploading or downloading: the progress panel with Cancel is shown.</summary>
+    public bool IsUploadRunning => IsUploading || IsPreparingUpload || IsDownloading;
 
     partial void OnIsUploadingChanged(bool value) => OnPropertyChanged(nameof(IsUploadRunning));
 
@@ -92,6 +93,7 @@ public sealed partial class SortViewModel
         ReviewUploadCommand.NotifyCanExecuteChanged();
         BackToInboxCommand.NotifyCanExecuteChanged();
         SelectAlreadyInDriveCommand.NotifyCanExecuteChanged();
+        DownloadFromDriveCommand.NotifyCanExecuteChanged();
     }
 
     // ---- The Inbox: Already in Drive or New ------------------------------------------------
@@ -336,7 +338,7 @@ public sealed partial class SortViewModel
             ReviewNotes.Add($"Not uploaded: {problem}");
         }
 
-        ReviewNotes.Add("On this computer: nothing changes. Every photo stays where it is.");
+        ReviewNotes.Add(ReviewComputerNote(plan));
         ReviewTitle = plan.ToUpload.Count == 0
             ? $"Nothing to upload to {pairing.DisplayPath}."
             : $"Upload {plan.ToUpload.Count:N0} photo(s) ({Formatting.FileSize(plan.BytesToUpload)}) to {pairing.DisplayPath}? " +
@@ -355,6 +357,9 @@ public sealed partial class SortViewModel
 
         IsReviewingUpload = false;
         _uploadPlan = null;
+        var trashAfter = _trashAfterUpload;
+        _trashAfterUpload = [];
+        string? trashed = null;
         var run = new CancellationTokenSource();
         _uploadRun = run;
         IsBusy = true;
@@ -378,6 +383,8 @@ public sealed partial class SortViewModel
                          (report.FailedCount > 0 ? $" {report.FailedCount:N0} could not be uploaded; see Problems." : string.Empty) +
                          (report.WasCanceled ? $" The upload was canceled; {report.NotStarted:N0} photo(s) were not sent." : string.Empty) +
                          (report.StopReason is { } why ? $" {why}" : string.Empty);
+            trashed = await MoveUploadedToTrashAsync(plan, report, trashAfter);
+            StatusText += trashed;
         }
         catch (Exception ex)
         {
@@ -390,6 +397,15 @@ public sealed partial class SortViewModel
             drive.SetBusy?.Invoke(false);
             UploadProgressText = string.Empty;
             UploadCurrentFile = string.Empty;
+        }
+
+        if (trashed is not null)
+        {
+            // Photos and folders went to the trash: the folders are read again, and Drive with them.
+            await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true, readDrive: true);
+            await PhotosTask;
+            await DriveTask;
+            return;
         }
 
         await UpdateDriveStatusAsync(readDrive: true); // what is in Drive now
@@ -413,7 +429,7 @@ public sealed partial class SortViewModel
         _uploadRun?.Cancel();
     }
 
-    private bool CanCancelUpload() => IsReviewingUpload || IsUploading || IsPreparingUpload;
+    private bool CanCancelUpload() => IsReviewingUpload || IsUploading || IsPreparingUpload || IsDownloading;
 
     partial void OnIsReviewingUploadChanged(bool value)
     {

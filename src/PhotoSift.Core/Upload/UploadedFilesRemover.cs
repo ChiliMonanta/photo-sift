@@ -68,11 +68,12 @@ public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hashe
 
     /// <summary>
     /// Moves <paramref name="files"/> to the trash, each checked again right before; then the folders this
-    /// left empty (except <paramref name="keepFolder"/>).
+    /// left empty (except <paramref name="keepFolder"/> and <paramref name="keepFolders"/>).
     /// </summary>
+    /// <param name="reportNonEmpty">Whether folders that held moved files but still have other contents are listed as kept, with what is left.</param>
     public async Task<LocalRemovalReport> MoveAsync(
         UploadPlan plan, IReadOnlyList<ImportItem> files, IProgress<string>? status = null, CancellationToken cancellationToken = default,
-        string? keepFolder = null)
+        string? keepFolder = null, IEnumerable<string>? keepFolders = null, bool reportNonEmpty = true)
     {
         int moved = 0, done = 0;
         long bytes = 0;
@@ -112,8 +113,9 @@ public sealed class UploadedFilesRemover(ITrashService trash, IFileHasher? hashe
 
         var foldersKept = new List<string>();
         var folders = await EmptiedFolders.MoveToTrashAsync(
-            trash, plan.LocalFolder, emptied, includeTop: true, keepFolder is null ? [] : [keepFolder], foldersKept,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            trash, plan.LocalFolder, emptied, includeTop: true,
+            (keepFolder is null ? [] : new[] { keepFolder }).Concat(keepFolders ?? []), foldersKept,
+            reportNonEmpty, cancellationToken).ConfigureAwait(false);
         return new LocalRemovalReport(moved, bytes, kept, folders, foldersKept);
     }
 

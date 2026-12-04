@@ -144,6 +144,7 @@ public sealed class DriveUploader(
         CancellationToken cancellationToken)
     {
         var toUpload = new List<UploadItem>();
+        var identical = new List<UploadItem>();
         var problems = new List<string>();
         var planned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int alreadyOnDrive = 0, uploadedBefore = 0, duplicates = 0, checkedFiles = 0;
@@ -184,6 +185,7 @@ public sealed class DriveUploader(
             if (!planned.Add(md5))
             {
                 duplicates++;
+                identical.Add(new UploadItem(file, md5));
                 continue;
             }
 
@@ -205,6 +207,7 @@ public sealed class DriveUploader(
             AlreadyOnDrive = alreadyOnDrive,
             UploadedBefore = uploadedBefore,
             DuplicatesInFolder = duplicates,
+            Identical = identical,
             Problems = problems,
             Tree = tree,
         };

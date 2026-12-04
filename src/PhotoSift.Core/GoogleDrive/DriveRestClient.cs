@@ -118,6 +118,52 @@ public sealed class DriveRestClient(
         }
     }
 
+    public async Task DownloadFileAsync(string id, Stream destination, IProgress<long>? progress, CancellationToken cancellationToken)
+    {
+        var refreshedToken = false;
+        for (var attempt = 1; ; attempt++)
+        {
+            var token = await tokens.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{BaseUri}files/{Uri.EscapeDataString(id)}?alt=media");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                var (message, reason) = ParseError(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+                if (response.StatusCode == HttpStatusCode.Unauthorized && !refreshedToken)
+                {
+                    tokens.InvalidateAccessToken(token);
+                    refreshedToken = true;
+                    continue;
+                }
+
+                if (IsRetryable(response.StatusCode, reason) && attempt < MaxAttempts)
+                {
+                    await _delay(TimeSpan.FromSeconds(Math.Pow(2, attempt - 1)), cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                throw Error(response, message, reason);
+            }
+
+            // Nothing is retried once bytes are written: the caller starts again with an empty file.
+            await using var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            var buffer = new byte[81920];
+            long written = 0;
+            int read;
+            while ((read = await body.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                written += read;
+                progress?.Report(written);
+            }
+
+            return;
+        }
+    }
+
     public async Task<DriveItem> CreateFolderAsync(string name, string parentId, CancellationToken cancellationToken)
     {
         using var json = await SendJsonAsync(() => new HttpRequestMessage(HttpMethod.Post, $"{BaseUri}files?fields={ItemFields}")
