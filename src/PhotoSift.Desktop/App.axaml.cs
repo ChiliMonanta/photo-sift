@@ -53,11 +53,13 @@ public partial class App : Application
                 uri => window.Launcher.LaunchUriAsync(uri), new FileLauncher(),
                 inboxFolder: () => import?.DestinationFolder, // the Inbox in Organize: where phone imports land
                 drive: driveViewModel.IsAvailable
-                    ? new OrganizeDrive(drive, cache, new Md5FileHasher(), driveViewModel.ChooseFolderAsync) // the paired Drive folder
+                    ? new OrganizeDrive(drive, cache, new Md5FileHasher(), driveViewModel.ChooseFolderAsync, // the paired Drive folder
+                        upload is null ? null : new DriveUploader(upload.Journal, hashCache: cache), // the Upload tab's engine and journal
+                        busy => driveViewModel.SetAppBusy(busy, "organize"))
                     : null);
             driveViewModel.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName == nameof(GoogleDriveViewModel.IsConnected))
+                if (e.PropertyName is nameof(GoogleDriveViewModel.IsConnected) or nameof(GoogleDriveViewModel.CanUpload))
                 {
                     _ = sort.OnDriveConnectionChangedAsync();
                 }

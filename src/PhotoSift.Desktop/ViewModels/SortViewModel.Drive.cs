@@ -7,13 +7,21 @@ using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Organize;
 using PhotoSift.Core.Scanning;
+using PhotoSift.Core.Upload;
 
 namespace PhotoSift.Desktop.ViewModels;
 
 /// <summary>What Organize needs to compare the library with Google Drive.</summary>
 /// <param name="ChooseFolder">Lets the user choose a folder in My Drive (with a hint); null when closed without choosing.</param>
+/// <param name="Uploader">Uploads the Upload queue (the Upload tab's engine); null when the upload journal could not be opened.</param>
+/// <param name="SetBusy">Tells the app an upload runs (Google Drive cannot be disconnected meanwhile).</param>
 public sealed record OrganizeDrive(
-    IDriveSession Session, IHashCache Cache, IFileHasher Hasher, Func<string, Task<DriveFolderChoice?>> ChooseFolder);
+    IDriveSession Session,
+    IHashCache Cache,
+    IFileHasher Hasher,
+    Func<string, Task<DriveFolderChoice?>> ChooseFolder,
+    DriveUploader? Uploader = null,
+    Action<bool>? SetBusy = null);
 
 /// <summary>Which photos of a folder are shown, once the library is compared with Google Drive.</summary>
 public enum PhotoFilter
@@ -89,7 +97,7 @@ public sealed partial class SortViewModel
     public bool IsFilterOnBoth { get => Filter == PhotoFilter.OnBoth; set { if (value) Filter = PhotoFilter.OnBoth; } }
 
     /// <summary>The filters are shown for a library folder (not the Inbox) once the library is compared.</summary>
-    public bool HasPhotoFilters => HasDriveStatus && SelectedFolder is { IsInbox: false };
+    public bool HasPhotoFilters => HasDriveStatus && SelectedFolder is { IsSpecial: false };
 
     [ObservableProperty]
     public partial string FilterAllText { get; private set; } = "All";
@@ -234,7 +242,8 @@ public sealed partial class SortViewModel
             });
             var exclude = Inbox?.Path;
             var current = _listing;
-            var comparison = await Task.Run(() => DriveMirror.CompareAsync(library, exclude, current, drive.Cache, drive.Hasher, hashed, token), token);
+            var comparison = await Task.Run(() => DriveMirror.CompareAsync(library, exclude, current, drive.Cache, drive.Hasher, hashed, token,
+                exclude is null ? null : ListInboxFiles(exclude, library, problems: null)), token);
             token.ThrowIfCancellationRequested();
             if (!PathUtil.Comparer.Equals(library, LibraryFolder ?? string.Empty))
             {
@@ -322,6 +331,7 @@ public sealed partial class SortViewModel
         }
 
         HasDriveStatus = true;
+        UpdateUploadQueue();
         if (_wantedDriveOnlyFolder is { } wantedPath &&
             existing.Values.FirstOrDefault(f => f.IsDriveOnly && PathUtil.Comparer.Equals(f.Path, wantedPath)) is { } restored)
         {
@@ -338,6 +348,7 @@ public sealed partial class SortViewModel
     {
         _comparison = null;
         HasDriveStatus = false;
+        UpdateUploadQueue();
         if (Library is { } root)
         {
             foreach (var folder in Walk(root).ToList())
@@ -358,7 +369,7 @@ public sealed partial class SortViewModel
     }
 
     /// <summary>The library folder (the tree's root below the Inbox).</summary>
-    private SortFolderViewModel? Library => Folders.FirstOrDefault(f => !f.IsInbox);
+    private SortFolderViewModel? Library => Folders.FirstOrDefault(f => !f.IsSpecial);
 
     private static IEnumerable<SortFolderViewModel> Walk(SortFolderViewModel folder) =>
         folder.Children.SelectMany(Walk).Prepend(folder);
@@ -372,7 +383,20 @@ public sealed partial class SortViewModel
     private void MergeDrivePhotos()
     {
         var folder = SelectedFolder;
-        var compared = folder is { IsInbox: false } && LibraryFolder is { } library && _comparison is { } comparison
+        if (folder is { IsUploadQueue: true })
+        {
+            _folderPhotos = QueuePhotos();
+            foreach (var photo in _folderPhotos)
+            {
+                photo.Status = MirrorStatus.NotInDrive;
+            }
+
+            folder.PhotoCount = _folderPhotos.Count;
+            ApplyFilter();
+            return;
+        }
+
+        var compared = folder is { IsSpecial: false } && LibraryFolder is { } library && _comparison is { } comparison
             ? comparison.Get(DriveMirror.RelativePathOf(library, folder.Path))
             : null;
         var statuses = compared?.Local.ToDictionary(f => f.Path, f => f.Status, PathUtil.Comparer);
@@ -398,6 +422,10 @@ public sealed partial class SortViewModel
         }
 
         ApplyFilter();
+        if (folder is { IsInbox: true })
+        {
+            MarkInboxPhotos();
+        }
     }
 
     private static ScannedFile DriveFileOf(string location, DriveItem item) =>

@@ -53,7 +53,29 @@ public sealed class UploadPlan
 
     public int Resumed => ToUpload.Count(i => i.Resume is not null);
 
-    internal DriveFolderTree Tree { get; init; } = new();
+    internal DriveFolderTree Tree { get; init; } = new(StringComparer.Ordinal);
+
+    /// <summary>The Drive folders the upload creates, e.g. "2024/Summer" (below the Drive folder), parents first.</summary>
+    public IReadOnlyList<string> FoldersToCreate()
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(Tree.Folders.Comparer);
+        foreach (var item in ToUpload)
+        {
+            var segments = new[] { TopFolderName }.Where(s => s.Length > 0)
+                .Concat(item.File.RelativePath.Split('/', StringSplitOptions.RemoveEmptyEntries)[..^1]).ToArray();
+            for (var i = 1; i <= segments.Length; i++)
+            {
+                var key = string.Join(DriveUploader.PathSeparator, segments[..i]);
+                if (!Tree.Folders.ContainsKey(key) && seen.Add(key))
+                {
+                    result.Add(string.Join("/", segments[..i]));
+                }
+            }
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// Whether Drive has a file with these contents in the Drive folder (or its subfolders): read
@@ -102,10 +124,10 @@ public sealed class UploadReport(IReadOnlyList<UploadOutcome> outcomes, bool was
 }
 
 /// <summary>The folders and file contents (MD5) in the Drive folder, read before uploading.</summary>
-internal sealed class DriveFolderTree
+internal sealed class DriveFolderTree(StringComparer folderNames)
 {
     /// <summary>Folders by their path below the Drive folder ("" is the Drive folder itself, "a/b" below it).</summary>
-    public Dictionary<string, DriveFolderNodeInfo> Folders { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, DriveFolderNodeInfo> Folders { get; } = new(folderNames);
 
     public HashSet<string> Md5s { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
