@@ -234,17 +234,23 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     }
 
     [Fact]
-    public async Task With_the_option_and_nothing_new_the_copied_files_are_still_deleted()
+    public async Task Start_copy_is_enabled_by_ticked_files_not_by_the_option()
     {
-        await ImportAllAsync();
         using var vm = await PhoneTabAsync();
+        Assert.False(vm.StartCommand.CanExecute(null)); // nothing listed yet
+        Assert.True(vm.CheckCommand.CanExecute(null));
+
         vm.RemoveAfterCopy = true;
+        Assert.False(vm.StartCommand.CanExecute(null));
 
-        await vm.StartCommand.ExecuteAsync(null);
-        await vm.ConfirmCopyCommand.ExecuteAsync(null);
+        await vm.CheckCommand.ExecuteAsync(null);
+        Assert.True(vm.StartCommand.CanExecute(null)); // the files not in the destination are ticked
 
-        Assert.Equal("Everything on this source is already in the destination folder. 3 file(s) deleted from Pixel 8.", vm.StatusText);
-        Assert.Empty(_phone.Paths);
+        vm.SelectNoneCommand.Execute(null);
+        Assert.False(vm.StartCommand.CanExecute(null));
+
+        vm.Files[0].IsSelected = true;
+        Assert.True(vm.StartCommand.CanExecute(null));
     }
 
     [Fact]
