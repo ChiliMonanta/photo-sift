@@ -50,7 +50,8 @@ public partial class App : Application
             var systemThumbnails = SystemThumbnailsFactory.Create();
             var sort = new SortViewModel(
                 new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(system: systemThumbnails), import?.Journal,
-                uri => window.Launcher.LaunchUriAsync(uri), new FileLauncher());
+                uri => window.Launcher.LaunchUriAsync(uri), new FileLauncher(),
+                inboxFolder: () => import?.DestinationFolder); // the Inbox in Organize: where phone imports land
             _ = sort.InitializeAsync();
             _ = upload?.InitializeAsync();
 
