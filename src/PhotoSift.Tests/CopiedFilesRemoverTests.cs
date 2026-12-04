@@ -248,6 +248,57 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     }
 
     [Fact]
+    public async Task Select_in_destination_then_remove_selected_asks_first_and_deletes_them_from_the_phone()
+    {
+        await ImportAllAsync();
+        _phone.Add("DCIM/Camera/IMG_4.jpg", seed: 4, Taken.AddDays(1));
+        using var vm = await PhoneTabAsync();
+        await vm.CheckCommand.ExecuteAsync(null);
+
+        vm.SelectInDestinationCommand.Execute(null);
+        Assert.Equal(["IMG_1.jpg", "IMG_2.jpg", "VID_3.mp4"], vm.Files.Where(f => f.IsSelected).Select(f => f.FileName).Order());
+        Assert.Equal("Remove selected from Pixel 8…", vm.RemoveSelectedText);
+
+        vm.RemoveSelectedCommand.Execute(null);
+        Assert.True(vm.IsConfirmingRemoveSelected);
+        Assert.StartsWith("Permanently delete 3 selected file(s) (", vm.RemoveSelectedConfirmationText);
+        Assert.EndsWith("Files deleted from a phone cannot be restored.", vm.RemoveSelectedConfirmationText);
+        vm.CancelRemoveSelectedCommand.Execute(null);
+        Assert.Equal(4, _phone.Paths.Count);
+
+        vm.RemoveSelectedCommand.Execute(null);
+        await vm.ConfirmRemoveSelectedCommand.ExecuteAsync(null);
+
+        Assert.Equal("3 file(s) deleted from Pixel 8.", vm.StatusText);
+        Assert.Equal(["DCIM/Camera/IMG_4.jpg"], _phone.Paths);
+        Assert.Equal(3, vm.Files.Count(f => f.State == ImportFileState.Removed));
+        Assert.True(File.Exists(Copy("IMG_1.jpg")));
+    }
+
+    [Fact]
+    public async Task Removing_selected_files_keeps_the_ones_without_a_matching_copy()
+    {
+        await ImportAllAsync();
+        _phone.Add("DCIM/Camera/IMG_4.jpg", seed: 4, Taken.AddDays(1)); // not copied
+        var changed = File.ReadAllBytes(Copy("IMG_2.jpg"));
+        changed[10] ^= 0xFF;
+        File.WriteAllBytes(Copy("IMG_2.jpg"), changed); // same size, other contents
+        using var vm = await PhoneTabAsync();
+        await vm.CheckCommand.ExecuteAsync(null);
+        vm.SelectAllCommand.Execute(null);
+
+        vm.RemoveSelectedCommand.Execute(null);
+        Assert.Contains("1 of them are not in the destination folder, so they will be kept.", vm.RemoveSelectedConfirmationText);
+        await vm.ConfirmRemoveSelectedCommand.ExecuteAsync(null);
+
+        Assert.Equal(["DCIM/Camera/IMG_2.jpg", "DCIM/Camera/IMG_4.jpg"], _phone.Paths);
+        Assert.StartsWith("2 file(s) deleted from Pixel 8.", vm.StatusText);
+        Assert.Contains("1 selected file(s) are not in the destination folder and were kept.", vm.StatusText);
+        Assert.Contains("1 were kept because their copy did not match", vm.StatusText);
+        Assert.Contains(vm.Problems, p => p.StartsWith("DCIM/Camera/IMG_2.jpg") && p.Contains("other contents"));
+    }
+
+    [Fact]
     public async Task The_option_is_remembered_and_off_at_first()
     {
         using (var vm = await PhoneTabAsync())
