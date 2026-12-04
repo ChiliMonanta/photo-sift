@@ -50,12 +50,14 @@ public sealed class CopiedFilesRemover(IFileHasher? hasher = null)
 
     /// <param name="destinationRoot">The import destination; the copies are below its folder named after the source.</param>
     /// <param name="justCopied">The import that just ran, whose verified copies need not be read from the source again.</param>
+    /// <param name="only">The paths on the source of the files to consider (e.g. the selected ones); null for all.</param>
     public async Task<RemovalPlan> PlanAsync(
         IRemovableImportSource source,
         string destinationRoot,
         ImportReport? justCopied = null,
         IProgress<string>? status = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<string>? only = null)
     {
         var sourceFolder = Path.Combine(Path.GetFullPath(destinationRoot), PhotoImporter.SafeName(source.DisplayName));
         var verified = (justCopied?.Outcomes ?? [])
@@ -66,7 +68,7 @@ public sealed class CopiedFilesRemover(IFileHasher? hasher = null)
         var items = new List<ImportItem>();
         await foreach (var item in source.EnumerateAsync(null, cancellationToken).ConfigureAwait(false))
         {
-            if (MediaFormats.IsSupported(item.FileName))
+            if (MediaFormats.IsSupported(item.FileName) && (only is null || only.Contains(item.RelativePath)))
             {
                 items.Add(item);
             }

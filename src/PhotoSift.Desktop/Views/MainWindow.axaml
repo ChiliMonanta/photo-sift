@@ -194,11 +194,22 @@
                   <Button Content="Start copy" Command="{Binding StartCommand}" Classes="accent" />
                   <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
                   <Button Content="Cancel" Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}" />
+                  <Button Content="Cancel" Command="{Binding ConfirmRemoveSelectedCancelCommand}" IsVisible="{Binding ConfirmRemoveSelectedCommand.IsRunning}" />
                 </StackPanel>
               </DockPanel>
               <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}"
                         Content="Remove from the phone after copying (only files whose copy in the destination folder is verified)"
                         ToolTip.Tip="After copying, files whose copies in the destination folder are verified are deleted from the phone (for good: phones have no trash), or moved to the trash for a folder or memory card. Files copied earlier are read again and compared with their copies. You are asked first." />
+              <!-- Removing the selected files from the phone: asked first, deleted for good -->
+              <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingRemoveSelected}">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                    <Button Content="Cancel" Command="{Binding CancelRemoveSelectedCommand}" />
+                    <Button Content="Remove" Command="{Binding ConfirmRemoveSelectedCommand}" Classes="accent" />
+                  </StackPanel>
+                  <TextBlock Text="{Binding RemoveSelectedConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
+              </Border>
               <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingCopy}">
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
@@ -240,6 +251,10 @@
                           ToolTip.Tip="Selects this share of the files not copied yet and nothing else: the newest ones, or files spread evenly from the oldest to the newest." />
                   <Button Content="Select all" Command="{Binding SelectAllCommand}" Margin="8,0,0,0" />
                   <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
+                  <Button Content="Select in destination" Command="{Binding SelectInDestinationCommand}"
+                          ToolTip.Tip="Selects exactly the files the destination folder has (In destination or Copied), e.g. to remove them from the phone." />
+                  <Button Content="{Binding RemoveSelectedText}" Command="{Binding RemoveSelectedCommand}" Margin="8,0,0,0"
+                          ToolTip.Tip="Removes the selected files from the phone to free space. Each is first compared with its copy in the destination folder; files without a matching copy are kept. You are asked first." />
                 </StackPanel>
                 <StackPanel Spacing="2" VerticalAlignment="Center">
                   <TextBlock Classes="heading" Text="Files on the source" />

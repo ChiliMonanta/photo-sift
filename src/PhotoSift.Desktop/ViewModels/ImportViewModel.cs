@@ -29,6 +29,9 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     private readonly ITrashService? _trash;
     private bool _copyConfirmed;
 
+    // The last copy run on the listed source: its verified copies need not be read from the source again.
+    private ImportReport? _lastReport;
+
     // Progress callbacks are posted to the UI thread and can arrive after a step finished; they are
     // ignored then, so they cannot overwrite the final status.
     private int _step;
@@ -97,7 +100,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand), nameof(RefreshPhonesCommand),
         nameof(AddFolderSourceCommand), nameof(ChangeDestinationCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
-        nameof(SelectSampleCommand))]
+        nameof(SelectSampleCommand), nameof(SelectInDestinationCommand), nameof(RemoveSelectedCommand))]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     public partial bool IsBusy { get; private set; }
 
@@ -316,6 +319,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                 _step++;
             }
 
+            _lastReport = report;
             ShowReport(report);
             if (RemoveAfterCopy && !report.WasCanceled && report.StopReason is null)
             {
@@ -345,6 +349,119 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
     [RelayCommand(CanExecute = nameof(CanSelect))]
     private void SelectNone() => Select(_ => false);
+
+    /// <summary>Selects exactly the files the destination folder has (In destination or Copied), e.g. to remove them from the phone.</summary>
+    [RelayCommand(CanExecute = nameof(CanSelect))]
+    private void SelectInDestination() => Select(f => f.IsDone && f.CanSelect);
+
+    // ---- Removing selected files from the source ------------------------------------------
+
+    /// <summary>"Remove selected from iPhone…", or "Move selected to the trash…" for a folder.</summary>
+    public string RemoveSelectedText => _plan?.Source is IRemovableImportSource { RemovesPermanently: false }
+        ? "Move selected to the trash…"
+        : $"Remove selected from {SelectedSource?.Phone?.Name ?? "the phone"}…";
+
+    /// <summary>Asking before removing the selected files; see <see cref="RemoveSelectedConfirmationText"/>.</summary>
+    [ObservableProperty]
+    public partial bool IsConfirmingRemoveSelected { get; private set; }
+
+    [ObservableProperty]
+    public partial string RemoveSelectedConfirmationText { get; private set; } = string.Empty;
+
+    /// <summary>Asks before removing the selected files from the source. Nothing is removed until it is confirmed.</summary>
+    [RelayCommand(CanExecute = nameof(CanRemoveSelected))]
+    private void RemoveSelected()
+    {
+        if (_plan?.Source is not IRemovableImportSource source)
+        {
+            return;
+        }
+
+        var selected = Files.Where(f => f.IsSelected && f.CanSelect).ToList();
+        var files = $"{selected.Count:N0} selected file(s) ({Formatting.FileSize(selected.Sum(f => f.Item.Size))})";
+        var notCopied = selected.Count(f => !f.IsDone);
+        RemoveSelectedConfirmationText =
+            (source.RemovesPermanently
+                ? $"Permanently delete {files} from {source.DisplayName}? "
+                : $"Move {files} from {source.DisplayName} to the trash? ") +
+            "Each is first compared with its copy in the destination folder; a file without a matching copy is kept." +
+            (notCopied > 0 ? $" {notCopied:N0} of them are not in the destination folder, so they will be kept." : string.Empty) +
+            (source.RemovesPermanently ? " Files deleted from a phone cannot be restored." : string.Empty);
+        IsConfirmingRemoveSelected = true;
+        StatusText = "Nothing is removed until you click Remove.";
+    }
+
+    private bool CanRemoveSelected() =>
+        !IsBusy && SelectedCount > 0 && _plan?.Source is IRemovableImportSource { RemoveUnavailableReason: null };
+
+    [RelayCommand]
+    private void CancelRemoveSelected()
+    {
+        IsConfirmingRemoveSelected = false;
+        StatusText = "Nothing was removed.";
+    }
+
+    /// <summary>Removes the selected files whose copies in the destination folder are verified now.</summary>
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task ConfirmRemoveSelectedAsync(CancellationToken cancellationToken)
+    {
+        IsConfirmingRemoveSelected = false;
+        if (_plan?.Source is not IRemovableImportSource source)
+        {
+            return;
+        }
+
+        var only = Files.Where(f => f.IsSelected && f.CanSelect).Select(f => f.Item.RelativePath).ToHashSet(StringComparer.Ordinal);
+        IsBusy = true;
+        IsCopying = true;
+        try
+        {
+            IsProgressIndeterminate = true;
+            var step = ++_step;
+            var status = new Progress<string>(text =>
+            {
+                if (step == _step)
+                {
+                    StatusText = text;
+                }
+            });
+            RemovalPlan plan;
+            try
+            {
+                plan = await _remover.PlanAsync(source, DestinationFolder, _lastReport, status, cancellationToken, only);
+            }
+            finally
+            {
+                _step++;
+                IsProgressIndeterminate = false;
+            }
+
+            foreach (var reason in plan.Kept)
+            {
+                AddProblem(reason);
+            }
+
+            var removed = plan.ToRemove.Count == 0
+                ? "No selected file has a matching copy in the destination folder, so nothing was removed."
+                : await RunRemovalAsync(plan, cancellationToken);
+            StatusText = removed +
+                         (plan.NotCopied > 0 ? $" {plan.NotCopied:N0} selected file(s) are not in the destination folder and were kept." : string.Empty) +
+                         (plan.Kept.Count > 0 ? $" {plan.Kept.Count:N0} were kept because their copy did not match (see Problems)." : string.Empty);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            StatusText = "Removing was canceled.";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Removing the selected files failed: {ex.Message}";
+        }
+        finally
+        {
+            IsCopying = false;
+            IsBusy = false;
+        }
+    }
 
     /// <summary>
     /// Selects <see cref="SamplePercent"/> % of the files not in the destination yet (newest, or spread over time),
@@ -390,6 +507,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedCount));
         OnPropertyChanged(nameof(SelectionText));
         StartCommand.NotifyCanExecuteChanged();
+        RemoveSelectedCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>Lists every file on the source, newest first; the ones not in the destination are selected.</summary>
@@ -421,6 +539,8 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     private void OnFilesChanged()
     {
         OnPropertyChanged(nameof(HasFiles));
+        OnPropertyChanged(nameof(RemoveSelectedText));
+        SelectInDestinationCommand.NotifyCanExecuteChanged();
         SelectAllCommand.NotifyCanExecuteChanged();
         SelectNoneCommand.NotifyCanExecuteChanged();
         SelectSampleCommand.NotifyCanExecuteChanged();
@@ -558,6 +678,8 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     {
         _plan?.Source.Dispose();
         _plan = null;
+        _lastReport = null;
+        IsConfirmingRemoveSelected = false;
         if (Files.Count > 0)
         {
             Files.Clear();
