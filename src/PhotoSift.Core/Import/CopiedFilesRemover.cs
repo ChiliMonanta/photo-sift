@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using PhotoSift.Core.Hashing;
 
 namespace PhotoSift.Core.Import;
@@ -14,10 +15,10 @@ public sealed class RemovalPlan
     /// <summary>Files whose copies were verified; only these are removed.</summary>
     public required IReadOnlyList<RemovableFile> ToRemove { get; init; }
 
-    /// <summary>Files on the source that were never imported; they are kept.</summary>
-    public required int NotImported { get; init; }
+    /// <summary>Files on the source with no copy in the destination (e.g. not selected); they are kept.</summary>
+    public required int NotCopied { get; init; }
 
-    /// <summary>Imported files that are kept because their copy could not be verified, with the reason.</summary>
+    /// <summary>Files with a copy that could not be verified, with the reason; they are kept.</summary>
     public required IReadOnlyList<string> Kept { get; init; }
 
     public long BytesToRemove => ToRemove.Sum(f => f.Item.Size);
@@ -26,31 +27,36 @@ public sealed class RemovalPlan
 public sealed record RemovalReport(int Removed, IReadOnlyList<string> Problems, bool WasCanceled, string? StopReason);
 
 /// <summary>
-/// Removes files from a phone (or folder) after they were imported, to free space on it. A file is
-/// removed only when PhotoSift copied it and the copy is verified:
+/// Removes files from a phone (or folder) after they were copied, to free space on it. There is no record of
+/// earlier imports: a file is removed only when its copy in the destination folder is verified now:
 /// <list type="bullet">
-/// <item>the import journal records that PhotoSift copied this file, with its size, date and MD5;</item>
-/// <item>the file on the source still has that size and date, so it has not changed since;</item>
-/// <item>the copy is still where it was imported to, and its MD5 is the one recorded when it was
-/// copied (the MD5 of the data read from the source).</item>
+/// <item>copied in this run: the copy on disk matched the MD5 of the data read from the source, and it is still
+/// there with the same size;</item>
+/// <item>otherwise: the destination has a file at its path (or a numbered name of it) with the same size, and the
+/// file is read from the source again and has the same MD5 as that copy.</item>
 /// </list>
-/// Everything else is kept and reported. Phones have no trash over USB, so files removed from a
-/// phone are gone for good; folders move them to the OS trash.
+/// Everything else is kept. Phones have no trash over USB, so files removed from a phone are gone for good;
+/// folders move them to the OS trash.
 /// </summary>
-public sealed class CopiedFilesRemover(ImportJournal journal, IFileHasher? hasher = null)
+public sealed class CopiedFilesRemover(IFileHasher? hasher = null)
 {
-    /// <summary>A source date this close to the recorded one counts as the same (file systems round dates).</summary>
-    private static readonly TimeSpan DateTolerance = TimeSpan.FromSeconds(2);
-
     private const int MaxFailuresInARow = 3;
 
     private readonly IFileHasher _hasher = hasher ?? new Md5FileHasher();
 
+    /// <param name="destinationRoot">The import destination; the copies are below its folder named after the source.</param>
+    /// <param name="justCopied">The import that just ran, whose verified copies need not be read from the source again.</param>
     public async Task<RemovalPlan> PlanAsync(
-        IRemovableImportSource source, IProgress<string>? status = null, CancellationToken cancellationToken = default)
+        IRemovableImportSource source,
+        string destinationRoot,
+        ImportReport? justCopied = null,
+        IProgress<string>? status = null,
+        CancellationToken cancellationToken = default)
     {
-        var entries = journal.GetEntries(source.Id).Values.Where(e => e.Status == JournalStatus.Done).ToList();
-        var byPath = entries.ToDictionary(e => e.RelativePath, StringComparer.Ordinal);
+        var sourceFolder = Path.Combine(Path.GetFullPath(destinationRoot), PhotoImporter.SafeName(source.DisplayName));
+        var verified = (justCopied?.Outcomes ?? [])
+            .Where(o => o.Status != ImportStatus.Failed && o is { DestinationPath: not null, Md5: not null })
+            .ToDictionary(o => o.Item.RelativePath, o => o.DestinationPath!, StringComparer.Ordinal);
 
         status?.Report("Reading the list of photos and videos…");
         var items = new List<ImportItem>();
@@ -62,61 +68,51 @@ public sealed class CopiedFilesRemover(ImportJournal journal, IFileHasher? hashe
             }
         }
 
-        // Each copy proves at most one file on the source. First by the same path; then, for a file
-        // the source now shows in another folder (an iPhone regroups its month folders), by a unique
-        // copy with the same name and size whose own path is no longer on the source.
-        var onSource = items.Select(i => i.RelativePath).ToHashSet(StringComparer.Ordinal);
-        var used = new HashSet<JournalEntry>();
-        var matches = new List<(ImportItem Item, JournalEntry Entry)>();
+        var toRemove = new List<RemovableFile>();
+        var toRead = new List<(ImportItem Item, string Copy)>();
         var kept = new List<string>();
-        var notImported = 0;
+        var notCopied = 0;
         foreach (var item in items)
         {
-            if (byPath.TryGetValue(item.RelativePath, out var entry))
+            if (verified.TryGetValue(item.RelativePath, out var copied))
             {
-                used.Add(entry);
-                matches.Add((item, entry));
+                var copy = new FileInfo(copied);
+                if (copy.Exists && copy.Length == item.Size)
+                {
+                    toRemove.Add(new RemovableFile(item, copied));
+                }
+                else
+                {
+                    kept.Add($"{item.RelativePath}: its copy at {copied} changed or is gone, so it is kept.");
+                }
             }
-        }
-
-        foreach (var item in items.Where(i => !byPath.ContainsKey(i.RelativePath)))
-        {
-            var candidates = entries
-                .Where(e => !used.Contains(e) && !onSource.Contains(e.RelativePath) && e.Size == item.Size &&
-                            FileName(e.RelativePath) == item.FileName)
-                .ToList();
-            if (candidates.Count == 1)
+            else if (PhotoImporter.FindCopy(sourceFolder, item) is { } existing)
             {
-                used.Add(candidates[0]);
-                matches.Add((item, candidates[0]));
-            }
-            else if (candidates.Count > 1)
-            {
-                kept.Add($"{item.RelativePath}: several copies have this name and size, so which one belongs to it is unclear.");
+                toRead.Add((item, existing));
             }
             else
             {
-                notImported++;
+                notCopied++;
             }
         }
 
-        var toRemove = new List<RemovableFile>();
-        var checkedCount = 0;
-        foreach (var (item, entry) in matches)
+        // Copies from earlier: the file is read from the source again and compared with its copy.
+        var done = 0;
+        foreach (var (item, copy) in toRead)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            status?.Report($"Checking the copies on this computer… {++checkedCount:N0} of {matches.Count:N0}");
-            if (await VerifyAsync(item, entry, cancellationToken).ConfigureAwait(false) is { } reason)
+            status?.Report($"Comparing the files with their copies on this computer… {++done:N0} of {toRead.Count:N0}");
+            if (await WhyKeptAsync(source, item, copy, cancellationToken).ConfigureAwait(false) is { } reason)
             {
                 kept.Add($"{item.RelativePath}: {reason}");
             }
             else
             {
-                toRemove.Add(new RemovableFile(item, entry.DestinationPath!));
+                toRemove.Add(new RemovableFile(item, copy));
             }
         }
 
-        return new RemovalPlan { Source = source, ToRemove = toRemove, NotImported = notImported, Kept = kept };
+        return new RemovalPlan { Source = source, ToRemove = toRemove, NotCopied = notCopied, Kept = kept };
     }
 
     /// <summary>Removes the files of <paramref name="plan"/>. Stops after three failures in a row (e.g. the phone was disconnected).</summary>
@@ -171,48 +167,38 @@ public sealed class CopiedFilesRemover(ImportJournal journal, IFileHasher? hashe
         return new RemovalReport(removed, problems, WasCanceled: false, null);
     }
 
-    /// <summary>Null when the copy is verified; otherwise why the file is kept.</summary>
-    private async Task<string?> VerifyAsync(ImportItem item, JournalEntry entry, CancellationToken cancellationToken)
+    /// <summary>Null when the file on the source has the same contents as <paramref name="copyPath"/>; otherwise why it is kept.</summary>
+    private async Task<string?> WhyKeptAsync(IImportSource source, ImportItem item, string copyPath, CancellationToken cancellationToken)
     {
-        if (entry.Size != item.Size)
+        string onSource;
+        try
         {
-            return "it changed on the source since it was copied (another size), so it is kept.";
-        }
+            using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+            await using var input = await source.OpenReadAsync(item, cancellationToken).ConfigureAwait(false);
+            var buffer = new byte[1024 * 1024];
+            int read;
+            while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                md5.AppendData(buffer, 0, read);
+            }
 
-        if (entry.SourceModifiedUtc is { } recorded && item.ModifiedUtc is { } now &&
-            (recorded.ToUniversalTime() - now.ToUniversalTime()).Duration() > DateTolerance)
-        {
-            return "it changed on the source since it was copied (another date), so it is kept.";
+            onSource = Convert.ToHexStringLower(md5.GetHashAndReset());
         }
-
-        if (entry.DestinationPath is not { } copyPath || entry.Md5 is not { } md5)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return "there is no record of its copy, so it is kept.";
-        }
-
-        var copy = new FileInfo(copyPath);
-        if (!copy.Exists)
-        {
-            return $"its copy is no longer at {copyPath} (moved or deleted), so it is kept.";
-        }
-
-        if (copy.Length != item.Size)
-        {
-            return $"its copy at {copyPath} has changed, so it is kept.";
+            return $"it could not be read to compare it with its copy ({ex.Message}), so it is kept.";
         }
 
         try
         {
-            var actual = await _hasher.ComputeHashAsync(copyPath, cancellationToken).ConfigureAwait(false);
-            return string.Equals(actual, md5, StringComparison.OrdinalIgnoreCase)
+            var copy = await _hasher.ComputeHashAsync(copyPath, cancellationToken).ConfigureAwait(false);
+            return string.Equals(copy, onSource, StringComparison.OrdinalIgnoreCase)
                 ? null
-                : $"its copy at {copyPath} has changed since it was copied, so it is kept.";
+                : $"the file at {copyPath} has the same name and size but other contents, so it is kept.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return $"its copy at {copyPath} could not be read ({ex.Message}), so it is kept.";
         }
     }
-
-    private static string FileName(string relativePath) => relativePath[(relativePath.LastIndexOf('/') + 1)..];
 }

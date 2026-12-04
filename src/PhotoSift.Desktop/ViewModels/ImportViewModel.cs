@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PhotoSift.Core.Deletion;
+using PhotoSift.Core;
 using PhotoSift.Core.Import;
 using PhotoSift.Desktop.Services;
 
@@ -20,13 +21,12 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     private const string RemoveAfterCopySetting = "import.removeAfterCopy";
 
     private readonly PhotoImporter _importer;
-    private readonly ImportJournal _journal;
+    private readonly SettingsDatabase _settings;
     private readonly IPhoneProvider _phones;
     private readonly IFolderPicker _folderPicker;
     private ImportPlan? _plan;
     private readonly CopiedFilesRemover _remover;
     private readonly ITrashService? _trash;
-    private RemovalPlan? _removal;
     private bool _copyConfirmed;
 
     // Progress callbacks are posted to the UI thread and can arrive after a step finished; they are
@@ -38,22 +38,23 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
     /// <param name="trash">Where files removed from folder sources go; without it, only phones can have copied files removed.</param>
     public ImportViewModel(
-        PhotoImporter importer, ImportJournal journal, IPhoneProvider phones, IFolderPicker folderPicker,
+        PhotoImporter importer, SettingsDatabase settings, IPhoneProvider phones, IFolderPicker folderPicker,
         CopiedFilesRemover? remover = null, ITrashService? trash = null)
     {
-        _remover = remover ?? new CopiedFilesRemover(journal);
+        _remover = remover ?? new CopiedFilesRemover();
         _trash = trash;
         _importer = importer;
-        _journal = journal;
+        _settings = settings;
         _phones = phones;
         _folderPicker = folderPicker;
         SampleKind = SampleKinds[0];
-        RemoveAfterCopy = journal.GetSetting(RemoveAfterCopySetting) == "true";
-        DestinationFolder = journal.GetSetting(DestinationSetting)
+        RemoveAfterCopy = settings.GetSetting(RemoveAfterCopySetting) == "true";
+        DestinationFolder = settings.GetSetting(DestinationSetting)
                             ?? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures, Environment.SpecialFolderOption.Create);
     }
 
-    public ImportJournal Journal => _journal;
+    /// <summary>PhotoSift's settings, shared with the other tabs.</summary>
+    public SettingsDatabase Settings => _settings;
 
     public ObservableCollection<ImportSourceOption> Sources { get; } = [];
 
@@ -96,7 +97,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand), nameof(RefreshPhonesCommand),
         nameof(AddFolderSourceCommand), nameof(ChangeDestinationCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
-        nameof(SelectSampleCommand), nameof(FindCopiedCommand), nameof(RemoveCopiedCommand))]
+        nameof(SelectSampleCommand))]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     public partial bool IsBusy { get; private set; }
 
@@ -201,14 +202,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         if (result.LocalPaths.FirstOrDefault() is { } folder)
         {
             DestinationFolder = folder;
-            _journal.SetSetting(DestinationSetting, folder);
+            _settings.SetSetting(DestinationSetting, folder);
         }
     }
 
     partial void OnSelectedSourceChanged(ImportSourceOption? value)
     {
         ResetPlan();
-        ResetRemoval();
     }
 
     partial void OnDestinationFolderChanged(string value) => ResetPlan();
@@ -239,10 +239,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         {
             var name = SelectedSource!.Phone?.Name ?? SelectedSource.Label;
             CopyConfirmationText = SelectedSource.Phone is not null
-                ? $"After copying, the files on {name} whose copies on this computer are verified are deleted from the phone, " +
-                  "including files copied earlier. Files deleted from a phone cannot be restored. Continue?"
-                : $"After copying, the files in {SelectedSource.Folder} whose copies on this computer are verified are moved to the trash, " +
-                  "including files copied earlier. Continue?";
+                ? $"After copying, the files on {name} whose copies in the destination folder are verified are deleted from the phone, " +
+                  "including files copied earlier (they are read again and compared with their copies). " +
+                  "Files deleted from a phone cannot be restored. Continue?"
+                : $"After copying, the files in {SelectedSource.Folder} whose copies in the destination folder are verified are moved to the trash, " +
+                  "including files copied earlier (they are read again and compared with their copies). Continue?";
             IsConfirmingCopy = true;
             StatusText = "Nothing is copied or removed until you click Copy and remove.";
             return;
@@ -262,11 +263,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
             if (checkedPlan.ToCopy.Count == 0)
             {
-                StatusText = checkedPlan.Problem ?? "Everything on this source is already imported.";
+                StatusText = checkedPlan.Problem ?? "Everything on this source is already in the destination folder.";
                 if (checkedPlan.Problem is null && RemoveAfterCopy)
                 {
                     started = true;
-                    await RemoveCopiedAfterCopyAsync(checkedPlan.Source, StatusText, cancellationToken);
+                    await RemoveCopiedAfterCopyAsync(checkedPlan.Source, StatusText, null, cancellationToken);
                 }
 
                 return;
@@ -316,7 +317,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             if (RemoveAfterCopy && !report.WasCanceled && report.StopReason is null)
             {
                 // Also after failed files: only files with verified copies are removed.
-                await RemoveCopiedAfterCopyAsync(plan.Source, StatusText, cancellationToken);
+                await RemoveCopiedAfterCopyAsync(plan.Source, StatusText, report, cancellationToken);
             }
         }
         catch (Exception ex)
@@ -413,7 +414,6 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     private async Task<ImportPlan?> PlanAsync(CancellationToken cancellationToken)
     {
         ResetPlan();
-        ResetRemoval();
         Problems.Clear();
         OnPropertyChanged(nameof(HasProblems));
         SummaryText = string.Empty;
@@ -449,7 +449,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             ShowFiles(plan.ToCopy);
 
             SummaryText = $"{plan.ToCopy.Count:N0} new files ({Formatting.FileSize(plan.BytesToCopy)}) · " +
-                          $"{plan.AlreadyImported:N0} already imported";
+                          $"{plan.AlreadyCopied:N0} already in the destination folder";
             foreach (var interrupted in plan.Interrupted)
             {
                 AddProblem($"The copy of {interrupted} was interrupted last time. The incomplete copy was removed; it is copied again.");
@@ -460,7 +460,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                     ? $"{problem} Select fewer files, or choose another destination."
                     : problem
                 : plan.ToCopy.Count == 0
-                    ? "Everything on this source is already imported."
+                    ? "Everything on this source is already in the destination folder."
                     : "Choose the files to copy below, then click Start copy. All new files are selected at first.";
             return plan;
         }
@@ -539,85 +539,6 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
     // ---- Removing copied files from the source -------------------------------------------
 
-    /// <summary>Asking whether to remove the copied files; see <see cref="RemovalConfirmationText"/>.</summary>
-    [ObservableProperty]
-    public partial bool IsConfirmingRemoval { get; private set; }
-
-    [ObservableProperty]
-    public partial string RemovalConfirmationText { get; private set; } = string.Empty;
-
-    /// <summary>Finds the files on the source whose copies on this computer are verified, without removing anything.</summary>
-    [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanFindCopied))]
-    private async Task FindCopiedAsync(CancellationToken cancellationToken)
-    {
-        IsBusy = true;
-        try
-        {
-            await PlanRemovalAsync(cancellationToken);
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
-
-    /// <summary>Finds the copied files (unless just found) and asks before removing them.</summary>
-    [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanFindCopied))]
-    private async Task RemoveCopiedAsync(CancellationToken cancellationToken)
-    {
-        IsBusy = true;
-        try
-        {
-            var plan = _removal ?? await PlanRemovalAsync(cancellationToken);
-            if (plan is null || plan.ToRemove.Count == 0)
-            {
-                return;
-            }
-
-            var files = $"{plan.ToRemove.Count:N0} file(s) ({Formatting.FileSize(plan.BytesToRemove)})";
-            RemovalConfirmationText = plan.Source.RemovesPermanently
-                ? $"Permanently delete {files} from {plan.Source.DisplayName}? Their copies on this computer were checked. " +
-                  "Files deleted from a phone cannot be restored."
-                : $"Move {files} from {plan.Source.DisplayName} to the trash? Their copies on this computer were checked.";
-            IsConfirmingRemoval = true;
-            StatusText = "Nothing is removed until you click Remove.";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
-
-    private bool CanFindCopied() => SelectedSource is not null && !IsBusy;
-
-    [RelayCommand(IncludeCancelCommand = true)]
-    private async Task ConfirmRemovalAsync(CancellationToken cancellationToken)
-    {
-        if (_removal is not { } plan)
-        {
-            IsConfirmingRemoval = false;
-            return;
-        }
-
-        IsConfirmingRemoval = false;
-        IsBusy = true;
-        IsCopying = true;
-        try
-        {
-            StatusText = await RunRemovalAsync(plan, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            StatusText = $"Removing the copied files failed: {ex.Message}";
-        }
-        finally
-        {
-            ResetRemoval();
-            IsCopying = false;
-            IsBusy = false;
-        }
-    }
-
     /// <summary>Removes the files of <paramref name="plan"/>, with progress; returns what happened.</summary>
     private async Task<string> RunRemovalAsync(RemovalPlan plan, CancellationToken cancellationToken)
     {
@@ -663,8 +584,12 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         };
     }
 
-    /// <summary>After a copy with "Remove from source after copying": removes every file whose copy is verified.</summary>
-    private async Task RemoveCopiedAfterCopyAsync(IImportSource source, string copyResult, CancellationToken cancellationToken)
+    /// <summary>
+    /// After a copy with "Remove from the phone after copying": removes every file whose copy in the destination
+    /// folder is verified (copied now, or read again and compared). Files without a copy are kept.
+    /// </summary>
+    private async Task RemoveCopiedAfterCopyAsync(IImportSource source, string copyResult, ImportReport? report,
+        CancellationToken cancellationToken)
     {
         if (source is not IRemovableImportSource removable || removable.RemoveUnavailableReason is { } unavailable)
         {
@@ -687,7 +612,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             RemovalPlan plan;
             try
             {
-                plan = await _remover.PlanAsync(removable, status, cancellationToken);
+                plan = await _remover.PlanAsync(removable, DestinationFolder, report, status, cancellationToken);
             }
             finally
             {
@@ -719,7 +644,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial bool RemoveAfterCopy { get; set; }
 
-    partial void OnRemoveAfterCopyChanged(bool value) => _journal.SetSetting(RemoveAfterCopySetting, value ? "true" : "false");
+    partial void OnRemoveAfterCopyChanged(bool value) => _settings.SetSetting(RemoveAfterCopySetting, value ? "true" : "false");
 
     /// <summary>Asking before a copy that removes files from the source afterwards.</summary>
     [ObservableProperty]
@@ -750,96 +675,5 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         StatusText = "Nothing was copied or removed.";
     }
 
-    [RelayCommand]
-    private void CancelRemoval()
-    {
-        IsConfirmingRemoval = false;
-        StatusText = "Nothing was removed.";
-    }
-
-    private async Task<RemovalPlan?> PlanRemovalAsync(CancellationToken cancellationToken)
-    {
-        ResetPlan();
-        ResetRemoval();
-        Problems.Clear();
-        OnPropertyChanged(nameof(HasProblems));
-        SummaryText = string.Empty;
-        FilesLeftText = string.Empty;
-        CurrentFileText = string.Empty;
-        IsProgressIndeterminate = true;
-        StatusText = "Reading the list of photos and videos…";
-        IImportSource? source = null;
-        var step = ++_step;
-        try
-        {
-            source = await OpenSourceAsync(cancellationToken);
-            if (source is not IRemovableImportSource removable || removable.RemoveUnavailableReason is not null)
-            {
-                StatusText = (source as IRemovableImportSource)?.RemoveUnavailableReason ?? "Files cannot be removed from this source.";
-                return null;
-            }
-
-            var status = new Progress<string>(text =>
-            {
-                if (step == _step)
-                {
-                    StatusText = text;
-                }
-            });
-            RemovalPlan plan;
-            try
-            {
-                plan = await _remover.PlanAsync(removable, status, cancellationToken);
-            }
-            finally
-            {
-                _step++;
-            }
-
-            _removal = plan;
-            source = null; // owned by the plan now
-            foreach (var reason in plan.Kept)
-            {
-                AddProblem(reason);
-            }
-
-            SummaryText = $"{plan.ToRemove.Count:N0} copied files can be removed ({Formatting.FileSize(plan.BytesToRemove)}) · " +
-                          $"{plan.NotImported:N0} not imported yet" +
-                          (plan.Kept.Count > 0 ? $" · {plan.Kept.Count:N0} kept (see Problems)" : string.Empty);
-            StatusText = plan.ToRemove.Count == 0
-                ? "No copied files to remove."
-                : plan.Source.RemovesPermanently
-                    ? "Click \"Remove copied files…\" to delete these files from the phone. You are asked first."
-                    : "Click \"Remove copied files…\" to move these files to the trash. You are asked first.";
-            return plan;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            StatusText = "Canceled.";
-            return null;
-        }
-        catch (Exception ex)
-        {
-            StatusText = $"The source could not be read: {ex.GetType().Name}: {ex.Message}";
-            return null;
-        }
-        finally
-        {
-            source?.Dispose();
-            IsProgressIndeterminate = false;
-        }
-    }
-
-    private void ResetRemoval()
-    {
-        IsConfirmingRemoval = false;
-        _removal?.Source.Dispose();
-        _removal = null;
-    }
-
-    public void Dispose()
-    {
-        ResetPlan();
-        ResetRemoval();
-    }
+    public void Dispose() => ResetPlan();
 }

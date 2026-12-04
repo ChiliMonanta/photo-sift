@@ -87,8 +87,8 @@ public sealed class ImportPlan
 
     public required IReadOnlyList<ImportItem> ToCopy { get; init; }
 
-    /// <summary>Files imported before and still in the destination; they are not read again.</summary>
-    public required int AlreadyImported { get; init; }
+    /// <summary>Files the destination has already (same path and size, see <see cref="PhotoImporter.FindCopy"/>); they are not read again.</summary>
+    public required int AlreadyCopied { get; init; }
 
     /// <summary>
     /// Files whose copy was interrupted last time (e.g. the app closed or the cable was pulled).
@@ -128,6 +128,9 @@ public sealed record ImportOutcome(ImportItem Item, ImportStatus Status, string?
 {
     /// <summary>The destination drive ran out of space; the import cannot continue.</summary>
     public bool DiskFull { get; init; }
+
+    /// <summary>The MD5 of the data read from the source, which the copy on disk matched; null when it failed.</summary>
+    public string? Md5 { get; init; }
 }
 
 public sealed class ImportReport(IReadOnlyList<ImportOutcome> outcomes, bool wasCanceled, string? stopReason, int notStarted)

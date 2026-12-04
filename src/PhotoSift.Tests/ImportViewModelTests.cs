@@ -1,3 +1,4 @@
+using PhotoSift.Core;
 using PhotoSift.Core.Import;
 using PhotoSift.Desktop.Services;
 using PhotoSift.Desktop.ViewModels;
@@ -7,7 +8,7 @@ namespace PhotoSift.Tests;
 public sealed class ImportViewModelTests : IDisposable
 {
     private readonly TempFolder _temp = new();
-    private readonly ImportJournal _journal;
+    private readonly SettingsDatabase _journal;
     private readonly ImportViewModel _vm;
     private readonly FakePicker _picker = new();
 
@@ -15,8 +16,8 @@ public sealed class ImportViewModelTests : IDisposable
     {
         _temp.WriteImage("Phone/DCIM/Camera/IMG_1.jpg", seed: 1);
         _temp.WriteBytes("Phone/DCIM/Camera/VID_1.mp4", [1, 2, 3, 4]);
-        _journal = new ImportJournal(_temp.PathOf("journal.db"));
-        _vm = new ImportViewModel(new PhotoImporter(_journal, freeSpaceOf: _ => null), _journal, new FakePhones(_temp.PathOf("Phone")), _picker);
+        _journal = new SettingsDatabase(_temp.PathOf("journal.db"));
+        _vm = new ImportViewModel(new PhotoImporter(freeSpaceOf: _ => null), _journal, new FakePhones(_temp.PathOf("Phone")), _picker);
         _picker.Next = [_temp.PathOf("Pictures")];
         _vm.ChangeDestinationCommand.Execute(null);
     }
@@ -36,7 +37,7 @@ public sealed class ImportViewModelTests : IDisposable
 
         await _vm.CheckCommand.ExecuteAsync(null);
         Assert.StartsWith("2 new files (", _vm.SummaryText);
-        Assert.EndsWith(" · 0 already imported", _vm.SummaryText);
+        Assert.EndsWith(" · 0 already in the destination folder", _vm.SummaryText);
 
         await _vm.StartCommand.ExecuteAsync(null);
         Assert.Equal("Import finished: 2 copied.", _vm.StatusText);
@@ -44,14 +45,14 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/VID_1.mp4")));
 
         await _vm.StartCommand.ExecuteAsync(null);
-        Assert.Equal("Everything on this source is already imported.", _vm.StatusText);
+        Assert.Equal("Everything on this source is already in the destination folder.", _vm.StatusText);
         Assert.StartsWith("0 new files", _vm.SummaryText);
     }
 
     [Fact]
     public void The_destination_is_remembered()
     {
-        using var again = new ImportViewModel(new PhotoImporter(_journal), _journal, new FakePhones(_temp.Root), _picker);
+        using var again = new ImportViewModel(new PhotoImporter(), _journal, new FakePhones(_temp.Root), _picker);
 
         Assert.Equal(_temp.PathOf("Pictures"), again.DestinationFolder);
     }

@@ -74,7 +74,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool HasDrive => Drive is not null;
 
-    /// <summary>Phone import (the "Import from phone" tab); null when the import journal could not be opened.</summary>
+    /// <summary>Phone import (the "Import from phone" tab); null when the settings could not be opened.</summary>
     public ImportViewModel? Import { get; }
 
     /// <summary>Uploading to Google Drive (the "Upload to Google Drive" tab); null without Drive support or upload journal.</summary>
