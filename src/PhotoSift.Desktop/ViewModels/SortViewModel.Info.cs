@@ -110,6 +110,14 @@ public sealed partial class SortViewModel
 
     private async Task ShowDetailsAsync(SortPhotoViewModel photo, int update)
     {
+        if (photo.IsDriveOnly)
+        {
+            InfoText = $"{photo.FileName} · {Formatting.FileSize(photo.Size)} · Only in Google Drive · " +
+                       $"Modified {photo.LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
+            MapPosition = null;
+            return;
+        }
+
         if (photo.Details is null)
         {
             InfoText = $"{photo.FileName} · {Formatting.FileSize(photo.Size)} · Reading details…";

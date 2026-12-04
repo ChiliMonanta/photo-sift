@@ -30,7 +30,7 @@ public sealed partial class SortViewModel
     /// <summary>The star next to a folder in the tree: makes it a favorite, or removes the favorite (not the folder).</summary>
     public void ToggleFavorite(SortFolderViewModel folder)
     {
-        if (folder.IsNew || folder.IsInbox)
+        if (folder.IsNew || folder.IsInbox || folder.IsDriveOnly)
         {
             return;
         }
@@ -55,7 +55,7 @@ public sealed partial class SortViewModel
             : $"Added \"{folder.DisplayPath}\" to favorites. Drag photos onto it.";
     }
 
-    private bool CanAddFavorite() => SelectedFolder is { IsNew: false, IsInbox: false } folder && FavoriteFor(folder.Path) is null;
+    private bool CanAddFavorite() => SelectedFolder is { IsNew: false, IsInbox: false, IsDriveOnly: false } folder && FavoriteFor(folder.Path) is null;
 
     /// <summary>Right-click a folder that is a favorite → Remove from favorites.</summary>
     [RelayCommand(CanExecute = nameof(IsSelectedFolderFavorite))]

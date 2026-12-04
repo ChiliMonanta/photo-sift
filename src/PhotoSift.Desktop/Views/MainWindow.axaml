@@ -61,6 +61,58 @@
     <Style Selector="Button.folderStar.favorite:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Foreground" Value="#E3A008" />
     </Style>
+    <!-- Google Drive badges in Organize: photos not in Drive yet (amber), synced (green), only in Drive (blue) -->
+    <Style Selector="Border.driveBadge">
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="6,0" />
+      <Setter Property="Background" Value="#22808080" />
+    </Style>
+    <Style Selector="Border.driveBadge > TextBlock">
+      <Setter Property="FontSize" Value="11" />
+    </Style>
+    <Style Selector="Border.driveBadge.upload">
+      <Setter Property="Background" Value="#33F0A020" />
+    </Style>
+    <Style Selector="Border.driveBadge.upload > TextBlock">
+      <Setter Property="Foreground" Value="#A05A00" />
+    </Style>
+    <Style Selector="Border.driveBadge.synced">
+      <Setter Property="Background" Value="#2234A853" />
+    </Style>
+    <Style Selector="Border.driveBadge.synced > TextBlock">
+      <Setter Property="Foreground" Value="#1E7B34" />
+    </Style>
+    <Style Selector="Border.driveBadge.driveOnly">
+      <Setter Property="Background" Value="#224285F4" />
+    </Style>
+    <Style Selector="Border.driveBadge.driveOnly > TextBlock">
+      <Setter Property="Foreground" Value="#1A5FB4" />
+    </Style>
+    <Style Selector="Path.folderIcon">
+      <Setter Property="Stroke" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
+      <Setter Property="StrokeThickness" Value="1.2" />
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="14" />
+      <Setter Property="Stretch" Value="None" />
+    </Style>
+    <!-- The status mark in a photo's corner, and photos only in Google Drive (faded, read-only) -->
+    <Style Selector="Border.driveMark">
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="Padding" Value="4,0" />
+      <Setter Property="Background" Value="#C0FFFFFF" />
+      <Setter Property="IsHitTestVisible" Value="True" />
+    </Style>
+    <Style Selector="Border.driveMark > TextBlock">
+      <Setter Property="Foreground" Value="#202020" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Border.photoTile.driveOnly">
+      <Setter Property="Opacity" Value="0.55" />
+    </Style>
+    <Style Selector="RadioButton.filter">
+      <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
+
     <!-- Favorite folders in Sort photos -->
     <Style Selector="Border.favorite">
       <Setter Property="Background" Value="Transparent" />
@@ -390,6 +442,19 @@
               <StackPanel Spacing="4" Margin="0,0,12,0">
                 <TextBlock Classes="heading" Text="Photo folder" />
                 <TextBlock Text="{Binding LibraryFolder, TargetNullValue='No folder chosen'}" TextWrapping="Wrap" />
+                <!-- The Google Drive folder the photo folder is paired with (Windows, where Drive is available) -->
+                <DockPanel IsVisible="{Binding IsDriveAvailable}" Margin="0,6,0,0">
+                  <Button DockPanel.Dock="Right" Content="Change…" Command="{Binding ChangeDriveFolderCommand}" VerticalAlignment="Top"
+                          ToolTip.Tip="Choose the Google Drive folder that keeps this photo folder. Nothing in Google Drive is changed." />
+                  <StackPanel Spacing="2" Margin="0,0,12,0">
+                    <TextBlock Classes="heading" Text="Google Drive folder" />
+                    <TextBlock Text="{Binding DriveFolderText}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <ProgressBar IsIndeterminate="True" Width="60" MinWidth="0" IsVisible="{Binding IsComparing}" VerticalAlignment="Center" />
+                      <TextBlock Classes="muted" Text="{Binding DriveStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </StackPanel>
+                </DockPanel>
                 <views:Tip Key="sort.photos"
                            Text="Click a photo to select it; Ctrl+click or its checkbox adds more, Shift+click a range. Double-click to open a photo or play a video. Drag selected photos onto a folder to move them, or press Delete to move them to the trash." />
               </StackPanel>
@@ -434,6 +499,16 @@
                 </DockPanel>
                 <views:Tip DockPanel.Dock="Bottom" Key="sort.tree" Margin="0,8,0,0"
                            Text="Right-click a folder for New folder, Rename (F2) and Delete folder. Click ☆ to make it a favorite." />
+                <!-- What the Google Drive badges mean (shown once the photo folder is compared with Drive) -->
+                <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding HasDriveStatus}">
+                  <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="↑ Not in Drive yet" /></Border>
+                  <Border Classes="driveBadge synced" Margin="0,0,6,4"><TextBlock Text="Synced" /></Border>
+                  <Border Classes="driveBadge driveOnly" Margin="0,0,6,4"><TextBlock Text="Only in Drive" /></Border>
+                  <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4">
+                    <Path Classes="folderIcon" StrokeDashArray="2,1.5" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" VerticalAlignment="Center" />
+                    <TextBlock Classes="muted" FontSize="12" Text="Not in Drive (created on upload)" VerticalAlignment="Center" />
+                  </StackPanel>
+                </WrapPanel>
                 <!-- Favorites: shortcuts to drop photos on, or Ctrl+1 … 9 (built-in drag and drop as in the tree) -->
                 <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8" IsVisible="{Binding LibraryFolder, Converter={x:Static ObjectConverters.IsNotNull}}">
                   <TextBlock Text="★ Favorites" FontWeight="SemiBold" />
@@ -498,9 +573,25 @@
                         <Button DockPanel.Dock="Right" Classes="folderStar" Classes.favorite="{Binding IsFavorite}"
                                 Classes.current="{Binding IsCurrent}" Content="{Binding Star}" ToolTip.Tip="{Binding StarToolTip}"
                                 IsVisible="{Binding ShowStar}" Focusable="False" Margin="6,0,16,0" />
+                        <!-- Google Drive: "↑ 4", "Synced" or "Only in Drive" -->
+                        <Border DockPanel.Dock="Right" Classes="driveBadge" Classes.upload="{Binding IsBadgeUpload}"
+                                Classes.synced="{Binding IsBadgeSynced}" Classes.driveOnly="{Binding IsBadgeDriveOnly}"
+                                IsVisible="{Binding HasDriveBadge}" Margin="6,0,0,0" VerticalAlignment="Center"
+                                ToolTip.Tip="{Binding DriveToolTip}">
+                          <TextBlock Text="{Binding DriveBadge}" />
+                        </Border>
+                        <!-- A folder icon once compared with Drive: dashed when the folder is not in Drive yet, faded when only in Drive -->
+                        <Panel DockPanel.Dock="Left" IsVisible="{Binding HasFolderIcon}" Margin="0,0,5,0" VerticalAlignment="Center"
+                               ToolTip.Tip="{Binding DriveToolTip}">
+                          <Path Classes="folderIcon" IsVisible="{Binding !IsMissingInDrive}" Opacity="{Binding IsDriveOnly, Converter={x:Static svc:FadeConverter.Instance}}"
+                                Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" />
+                          <Path Classes="folderIcon" IsVisible="{Binding IsMissingInDrive}" StrokeDashArray="2,1.5"
+                                Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" />
+                        </Panel>
                         <Panel>
-                          <!-- The Inbox (the import folder, at the top) is in bold -->
+                          <!-- The Inbox (the import folder, at the top) is in bold; folders only in Drive are faded -->
                           <TextBlock Text="{Binding Label}" IsVisible="{Binding !IsEditing}"
+                                     Opacity="{Binding IsDriveOnly, Converter={x:Static svc:FadeConverter.Instance}}"
                                      FontWeight="{Binding IsInbox, Converter={x:Static svc:BoldConverter.Instance}}" />
                           <!-- Typing a new folder's name, or renaming: Enter saves, Esc cancels -->
                           <StackPanel IsVisible="{Binding IsEditing}" Spacing="2">
@@ -533,9 +624,19 @@
                   </StackPanel>
                   <StackPanel Spacing="2">
                     <TextBlock Classes="heading" Text="{Binding SelectedFolder.DisplayPath, FallbackValue=''}" TextWrapping="Wrap" />
-                    <TextBlock Classes="muted" Text="{Binding SelectionText}" />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                      <TextBlock Classes="muted" Text="{Binding SelectionText}" />
+                      <TextBlock Classes="muted" Text="{Binding DriveCountsText}" IsVisible="{Binding HasPhotoFilters}" />
+                    </StackPanel>
                   </StackPanel>
                 </DockPanel>
+                <!-- Which photos are shown, once the photo folder is compared with Google Drive -->
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="4" Margin="0,0,0,8" IsVisible="{Binding HasPhotoFilters}">
+                  <RadioButton Classes="filter" GroupName="SortDriveFilter" Content="{Binding FilterAllText}" IsChecked="{Binding IsFilterAll}" />
+                  <RadioButton Classes="filter" GroupName="SortDriveFilter" Content="{Binding FilterNotInDriveText}" IsChecked="{Binding IsFilterNotInDrive}" />
+                  <RadioButton Classes="filter" GroupName="SortDriveFilter" Content="{Binding FilterOnlyInDriveText}" IsChecked="{Binding IsFilterOnlyInDrive}" />
+                  <RadioButton Classes="filter" GroupName="SortDriveFilter" Content="{Binding FilterOnBothText}" IsChecked="{Binding IsFilterOnBoth}" />
+                </StackPanel>
                 <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                   <TextBlock DockPanel.Dock="Left" Text="Move selected to" VerticalAlignment="Center" Margin="0,0,8,0" />
                   <Button DockPanel.Dock="Right" Content="Undo last move" Command="{Binding UndoCommand}" Margin="8,0,0,0" />
@@ -570,7 +671,8 @@
                     <ItemsRepeater.ItemTemplate>
                       <DataTemplate x:DataType="vm:SortPhotoViewModel">
                         <Border Classes="photoTile" Classes.selected="{Binding IsSelected}" Classes.focused="{Binding IsFocused}"
-                                Width="156" Height="176" Padding="4" CornerRadius="4" BorderThickness="2" ToolTip.Tip="{Binding Path}">
+                                Classes.driveOnly="{Binding IsDriveOnly}"
+                                Width="156" Height="176" Padding="4" CornerRadius="4" BorderThickness="2" ToolTip.Tip="{Binding ToolTip}">
                           <Panel>
                             <DockPanel>
                               <TextBlock DockPanel.Dock="Bottom" Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
@@ -589,8 +691,14 @@
                               </Panel>
                             </DockPanel>
                             <!-- Clicking here adds or removes the photo, keeping the others (like Ctrl+click) -->
+                            <!-- Google Drive: ↑ not in Drive yet, ✓ on both, ☁ only in Drive -->
+                            <Border Classes="driveMark" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" IsVisible="{Binding HasStatus}"
+                                    ToolTip.Tip="{Binding StatusToolTip}">
+                              <TextBlock Text="{Binding StatusMark}" />
+                            </Border>
                             <Border Tag="check" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="2" Padding="3,2"
-                                    CornerRadius="3" Background="#C0FFFFFF" ToolTip.Tip="Add to or remove from the selection">
+                                    CornerRadius="3" Background="#C0FFFFFF" ToolTip.Tip="Add to or remove from the selection"
+                                    IsVisible="{Binding !IsDriveOnly}">
                               <CheckBox IsChecked="{Binding IsSelected, Mode=OneWay}" IsHitTestVisible="False" Focusable="False"
                                         MinWidth="0" MinHeight="0" Padding="0" />
                             </Border>
@@ -824,8 +932,9 @@
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Content="Up" Command="{Binding UpCommand}" />
                 <Button Content="Open" Command="{Binding OpenCommand}" />
-                <Button Content="Add to folders to scan" Command="{Binding AddToScanCommand}" Classes="accent" />
-                <Button Content="Add as master folder" Command="{Binding AddAsMasterCommand}" />
+                <Button Content="Add to folders to scan" Command="{Binding AddToScanCommand}" Classes="accent" IsVisible="{Binding !IsChoosing}" />
+                <Button Content="Add as master folder" Command="{Binding AddAsMasterCommand}" IsVisible="{Binding !IsChoosing}" />
+                <Button Content="Use this folder" Command="{Binding UseFolderCommand}" Classes="accent" IsVisible="{Binding IsChoosing}" />
               </StackPanel>
             </DockPanel>
           </StackPanel>

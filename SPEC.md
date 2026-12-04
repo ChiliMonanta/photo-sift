@@ -287,12 +287,12 @@ Sorting and uploading become one tab, **Organize**, built on Sort photos (sectio
 
 **Stage 2 – A library paired with Google Drive (Windows first, like all Drive features):**
 * The library is paired with one Drive folder (e.g. `Pictures\Photos` ↔ `My Drive/Photos`), chosen with **Change…** at the top of the tab and remembered per library and Google account. Without Drive (not connected, or not supported on the platform) Organize works as in stage 1 and shows no Drive status.
-* PhotoSift lists the paired Drive folder with all subfolders (metadata only) when the tab opens and on **Refresh**, and compares by **relative path and MD5** (local hashes from the hash cache):
+* PhotoSift lists the paired Drive folder with all subfolders (metadata only) when the tab is shown (unless it was read in the last two minutes) and on **Refresh**, and compares by **relative path and MD5** (local hashes from the hash cache; folder names match ignoring case). After moving or deleting photos, only the local side is compared again. Reading and comparing run in the background with progress next to the Drive folder; sorting goes on meanwhile. Photos that cannot be read count as not in Drive yet and are listed under Problems.
   * **On both:** the matching Drive folder has a file with the same contents.
   * **Not in Drive yet:** a local photo whose contents are not in the matching Drive folder. These form the **Upload queue**.
   * **Only in Drive:** a Drive file whose contents are not in the matching local folder. Shown with Drive's thumbnail (as in Find duplicates), slightly faded.
-* The tree shows the library's folders and Drive folders that exist only in Drive. Each folder has a badge: `↑ 4` (photos not in Drive yet), **Synced**, or **Only in Drive**. A local folder that does not exist in Drive has a dashed icon (it is created on upload). A legend at the bottom of the left column explains the colors.
-* A folder's grid has filters **All**, **Not in Drive yet**, **Only in Drive**, **On both**, and its subtitle counts each.
+* The tree shows the library's folders and Drive folders that exist only in Drive. Each folder has a badge for its own photos (not its subfolders'): `↑ 4` (photos not in Drive yet), **Synced**, or **Only in Drive**. Folders only in Drive are not created on this computer and cannot be renamed, deleted, made favorites, moved, or moved into. The Inbox has no Drive status in this stage. A local folder that does not exist in Drive has a dashed icon (it is created on upload). A legend at the bottom of the left column explains the colors.
+* A folder's grid has filters **All**, **Not in Drive yet**, **Only in Drive**, **On both**, and its subtitle counts each. Each photo has a small mark (↑ not in Drive yet, ✓ on both, ☁ only in Drive). Photos hidden by a filter are no longer selected.
 * **Only in Drive** photos are read-only in this version: they cannot be selected, moved or deleted from Organize, and nothing in Drive is ever changed except by uploading (stage 3).
 
 **Stage 3 – Uploading from Organize:**
