@@ -183,21 +183,12 @@
                   <TextBlock Text="{Binding DestinationFolder}" VerticalAlignment="Center" TextWrapping="Wrap" />
                 </DockPanel>
                 <views:Tip Key="import.copyto"
-                           Text="Photos and videos keep the phone's folders, in a folder named after the phone. Files imported before are skipped." />
+                           Text="Photos and videos keep the phone's folders, in a folder named after the phone. Files already there (same name and size) are skipped." />
               </StackPanel>
             </Border>
 
             <StackPanel Spacing="6">
               <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
-                  <Button Content="Find copied files" Command="{Binding FindCopiedCommand}"
-                          ToolTip.Tip="Shows which files on the phone were copied to this computer and have a verified copy. Nothing is removed." />
-                  <Button Content="Remove copied files…" Command="{Binding RemoveCopiedCommand}"
-                          ToolTip.Tip="Removes the files whose copies on this computer are verified, to free space on the phone. You are asked first." />
-                  <Button Content="Cancel" Command="{Binding FindCopiedCancelCommand}" IsVisible="{Binding FindCopiedCommand.IsRunning}" />
-                  <Button Content="Cancel" Command="{Binding RemoveCopiedCancelCommand}" IsVisible="{Binding RemoveCopiedCommand.IsRunning}" />
-                  <Button Content="Cancel" Command="{Binding ConfirmRemovalCancelCommand}" IsVisible="{Binding ConfirmRemovalCommand.IsRunning}" />
-                </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Content="Check" Command="{Binding CheckCommand}" />
                   <Button Content="Start copy" Command="{Binding StartCommand}" Classes="accent" />
@@ -206,8 +197,8 @@
                 </StackPanel>
               </DockPanel>
               <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}"
-                        Content="Remove from the phone after copying (only files whose copy on this computer is verified)"
-                        ToolTip.Tip="After copying, files whose copies on this computer are verified are deleted from the phone (for good: phones have no trash), or moved to the trash for a folder or memory card. You are asked first." />
+                        Content="Remove from the phone after copying (only files whose copy in the destination folder is verified)"
+                        ToolTip.Tip="After copying, files whose copies in the destination folder are verified are deleted from the phone (for good: phones have no trash), or moved to the trash for a folder or memory card. Files copied earlier are read again and compared with their copies. You are asked first." />
               <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingCopy}">
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
@@ -215,15 +206,6 @@
                     <Button Content="Copy and remove" Command="{Binding ConfirmCopyCommand}" Classes="accent" />
                   </StackPanel>
                   <TextBlock Text="{Binding CopyConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </DockPanel>
-              </Border>
-              <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingRemoval}">
-                <DockPanel>
-                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
-                    <Button Content="Cancel" Command="{Binding CancelRemovalCommand}" />
-                    <Button Content="Remove" Command="{Binding ConfirmRemovalCommand}" Classes="accent" />
-                  </StackPanel>
-                  <TextBlock Text="{Binding RemovalConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </DockPanel>
               </Border>
               <TextBlock Text="{Binding SummaryText}" FontWeight="SemiBold" TextWrapping="Wrap" />

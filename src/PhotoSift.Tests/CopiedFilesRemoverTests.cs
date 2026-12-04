@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
+using PhotoSift.Core;
 using PhotoSift.Core.Import;
 using PhotoSift.Desktop.Services;
 using PhotoSift.Desktop.ViewModels;
@@ -11,16 +12,16 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     private static readonly DateTime Taken = new(2025, 5, 1, 10, 0, 0, DateTimeKind.Utc);
 
     private readonly TempFolder _temp = new();
-    private readonly ImportJournal _journal;
+    private readonly SettingsDatabase _settings;
     private readonly PhotoImporter _importer;
     private readonly CopiedFilesRemover _remover;
     private readonly MemoryPhone _phone = new();
 
     public CopiedFilesRemoverTests()
     {
-        _journal = new ImportJournal(_temp.PathOf("journal.db"));
-        _importer = new PhotoImporter(_journal, freeSpaceOf: _ => null);
-        _remover = new CopiedFilesRemover(_journal);
+        _settings = new SettingsDatabase(_temp.PathOf("settings.db"));
+        _importer = new PhotoImporter(freeSpaceOf: _ => null);
+        _remover = new CopiedFilesRemover();
         _phone.Add("DCIM/Camera/IMG_1.jpg", seed: 1, Taken);
         _phone.Add("DCIM/Camera/IMG_2.jpg", seed: 2, Taken.AddHours(1));
         _phone.Add("DCIM/Camera/VID_3.mp4", seed: 3, Taken.AddHours(2));
@@ -28,33 +29,38 @@ public sealed class CopiedFilesRemoverTests : IDisposable
 
     public void Dispose()
     {
-        _journal.Dispose();
+        _settings.Dispose();
         _temp.Dispose();
     }
 
+    private string Destination => _temp.PathOf("Pictures");
+
     private string Copy(string name) => _temp.PathOf($"Pictures/Pixel 8/DCIM/Camera/{name}");
 
-    private async Task ImportAllAsync()
+    private async Task<ImportReport> ImportAllAsync()
     {
-        var plan = await _importer.PlanAsync(_phone, _temp.PathOf("Pictures"));
+        var plan = await _importer.PlanAsync(_phone, Destination);
         var report = await _importer.RunAsync(plan);
         Assert.Equal(plan.ToCopy.Count, report.CopiedCount);
+        return report;
     }
 
     private static IEnumerable<string> Names(RemovalPlan plan) => plan.ToRemove.Select(f => f.Item.FileName).Order();
 
     [Fact]
-    public async Task Imported_files_with_verified_copies_are_removed_and_new_files_are_kept()
+    public async Task Files_with_a_matching_copy_in_the_destination_are_removed_and_files_without_one_are_kept()
     {
         await ImportAllAsync();
         _phone.Add("DCIM/Camera/IMG_4.jpg", seed: 4, Taken.AddDays(1));
+        _phone.Reads.Clear();
 
-        var plan = await _remover.PlanAsync(_phone);
+        var plan = await _remover.PlanAsync(_phone, Destination);
 
         Assert.Equal(["IMG_1.jpg", "IMG_2.jpg", "VID_3.mp4"], Names(plan));
-        Assert.Equal(1, plan.NotImported);
+        Assert.Equal(1, plan.NotCopied);
         Assert.Empty(plan.Kept);
         Assert.Equal(Copy("IMG_1.jpg"), plan.ToRemove.Single(f => f.Item.FileName == "IMG_1.jpg").CopyPath);
+        Assert.Equal(3, _phone.Reads.Count); // copied earlier: read again and compared
 
         var report = await _remover.RunAsync(plan);
 
@@ -65,64 +71,38 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     }
 
     [Fact]
-    public async Task A_changed_or_moved_copy_keeps_the_file_on_the_phone()
+    public async Task Files_copied_in_this_run_are_not_read_again()
+    {
+        var report = await ImportAllAsync();
+        _phone.Reads.Clear();
+
+        var plan = await _remover.PlanAsync(_phone, Destination, report);
+
+        Assert.Equal(["IMG_1.jpg", "IMG_2.jpg", "VID_3.mp4"], Names(plan));
+        Assert.Empty(_phone.Reads);
+    }
+
+    [Fact]
+    public async Task A_copy_with_other_contents_or_moved_away_keeps_the_file_on_the_phone()
     {
         await ImportAllAsync();
         var changed = File.ReadAllBytes(Copy("IMG_1.jpg"));
         changed[100] ^= 0xFF;
         File.WriteAllBytes(Copy("IMG_1.jpg"), changed); // same size, other contents
-        File.Move(Copy("IMG_2.jpg"), _temp.PathOf("Pictures/IMG_2.jpg"));
+        File.Move(Copy("IMG_2.jpg"), _temp.PathOf("Pictures/IMG_2.jpg")); // e.g. sorted
 
-        var plan = await _remover.PlanAsync(_phone);
-
-        Assert.Equal(["VID_3.mp4"], Names(plan));
-        Assert.Contains(plan.Kept, k => k.StartsWith("DCIM/Camera/IMG_1.jpg: its copy at") && k.Contains("has changed since it was copied"));
-        Assert.Contains(plan.Kept, k => k.StartsWith("DCIM/Camera/IMG_2.jpg: its copy is no longer at"));
-    }
-
-    [Fact]
-    public async Task A_file_changed_on_the_phone_since_it_was_copied_is_kept()
-    {
-        await ImportAllAsync();
-        _phone.Add("DCIM/Camera/IMG_1.jpg", seed: 1, Taken.AddMinutes(5)); // edited later: another date
-        _phone.Add("DCIM/Camera/IMG_2.jpg", seed: 22, Taken.AddHours(1), length: 5000); // another size
-
-        var plan = await _remover.PlanAsync(_phone);
+        var plan = await _remover.PlanAsync(_phone, Destination);
 
         Assert.Equal(["VID_3.mp4"], Names(plan));
-        Assert.Contains(plan.Kept, k => k.StartsWith("DCIM/Camera/IMG_1.jpg: it changed on the source") && k.Contains("another date"));
-        Assert.Contains(plan.Kept, k => k.StartsWith("DCIM/Camera/IMG_2.jpg: it changed on the source") && k.Contains("another size"));
-    }
-
-    [Fact]
-    public async Task A_file_the_phone_shows_in_another_folder_is_matched_by_name_and_size()
-    {
-        await ImportAllAsync();
-        _phone.Move("DCIM/Camera/IMG_1.jpg", "DCIM/202505_a/IMG_1.jpg");
-
-        var plan = await _remover.PlanAsync(_phone);
-
-        Assert.Equal(["IMG_1.jpg", "IMG_2.jpg", "VID_3.mp4"], Names(plan));
-    }
-
-    [Fact]
-    public async Task A_same_named_file_in_another_folder_is_not_proven_by_another_files_copy()
-    {
-        await ImportAllAsync();
-        // Same name and size as IMG_1, but the original IMG_1 is still on the phone: never copied.
-        _phone.Add("Pictures/IMG_1.jpg", seed: 99, Taken);
-
-        var plan = await _remover.PlanAsync(_phone);
-
-        Assert.DoesNotContain(plan.ToRemove, f => f.Item.RelativePath == "Pictures/IMG_1.jpg");
-        Assert.Equal(1, plan.NotImported);
+        Assert.Contains(plan.Kept, k => k.StartsWith("DCIM/Camera/IMG_1.jpg: the file at") && k.Contains("other contents"));
+        Assert.Equal(1, plan.NotCopied); // IMG_2: no copy in the destination
     }
 
     [Fact]
     public async Task A_copy_that_disappears_after_the_check_keeps_the_file()
     {
         await ImportAllAsync();
-        var plan = await _remover.PlanAsync(_phone);
+        var plan = await _remover.PlanAsync(_phone, Destination);
         File.Delete(Copy("IMG_2.jpg"));
 
         var report = await _remover.RunAsync(plan);
@@ -137,7 +117,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     {
         _phone.Add("DCIM/Camera/IMG_5.jpg", seed: 5, Taken);
         await ImportAllAsync();
-        var plan = await _remover.PlanAsync(_phone);
+        var plan = await _remover.PlanAsync(_phone, Destination);
         _phone.Disconnected = true;
 
         var report = await _remover.RunAsync(plan);
@@ -149,7 +129,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     }
 
     [Fact]
-    public void An_older_journal_gets_the_new_column_and_keeps_its_entries()
+    public void The_settings_file_drops_the_old_import_record_and_keeps_the_settings()
     {
         var path = _temp.PathOf("old.db");
         using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
@@ -162,17 +142,22 @@ public sealed class CopiedFilesRemoverTests : IDisposable
                     status INTEGER NOT NULL, destination_path TEXT, partial_path TEXT, md5 TEXT, updated_utc TEXT NOT NULL,
                     PRIMARY KEY (source_id, relative_path));
                 INSERT INTO imported_files VALUES ('phone:x', 'DCIM/a.jpg', 10, 2, 'C:\a.jpg', NULL, 'abc', '2025-01-01');
+                CREATE TABLE settings (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL);
+                INSERT INTO settings VALUES ('import.destination', 'D:\Photos');
                 """;
             command.ExecuteNonQuery();
         }
 
-        using var journal = new ImportJournal(path);
-        var entry = Assert.Single(journal.GetEntries("phone:x").Values);
-        Assert.Null(entry.SourceModifiedUtc);
-        Assert.Equal("abc", entry.Md5);
+        using (var settings = new SettingsDatabase(path))
+        {
+            Assert.Equal("D:\\Photos", settings.GetSetting("import.destination"));
+        }
 
-        journal.MarkDone("phone:x", new ImportItem("k", "DCIM/b.jpg", 5, Taken), "C:\\b.jpg", "def");
-        Assert.Equal(Taken, journal.GetEntries("phone:x")["DCIM/b.jpg"].SourceModifiedUtc);
+        using var check = new SqliteConnection($"Data Source={path};Pooling=False");
+        check.Open();
+        using var tables = check.CreateCommand();
+        tables.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'imported_files'";
+        Assert.Equal(0L, tables.ExecuteScalar());
     }
 
     [Fact]
@@ -182,10 +167,10 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         _temp.WriteImage("Card/DCIM/IMG_1.jpg", seed: 1);
         var trash = new FakeTrashService();
         using var source = new FolderImportSource(card, trash);
-        var plan = await _importer.PlanAsync(source, _temp.PathOf("Pictures"));
+        var plan = await _importer.PlanAsync(source, Destination);
         await _importer.RunAsync(plan);
 
-        var removal = await _remover.PlanAsync(source);
+        var removal = await _remover.PlanAsync(source, Destination);
         Assert.False(removal.Source.RemovesPermanently);
         var report = await _remover.RunAsync(removal);
 
@@ -203,61 +188,6 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     }
 
     // ---- The Import tab ----------------------------------------------------------------------
-
-    [Fact]
-    public async Task The_tab_finds_copied_files_asks_and_then_removes_them()
-    {
-        _temp.WriteImage("Card/DCIM/IMG_1.jpg", seed: 1);
-        _temp.WriteImage("Card/DCIM/IMG_2.jpg", seed: 2);
-        var trash = new FakeTrashService();
-        var picker = new Picker();
-        using var vm = new ImportViewModel(_importer, _journal, new NoPhones(), picker, _remover, trash);
-        picker.Next = [_temp.PathOf("Pictures")];
-        await vm.ChangeDestinationCommand.ExecuteAsync(null);
-        picker.Next = [_temp.PathOf("Card")];
-        await vm.AddFolderSourceCommand.ExecuteAsync(null);
-        await vm.StartCommand.ExecuteAsync(null);
-        _temp.WriteImage("Card/DCIM/IMG_3.jpg", seed: 3);
-
-        await vm.FindCopiedCommand.ExecuteAsync(null);
-        Assert.StartsWith("2 copied files can be removed (", vm.SummaryText);
-        Assert.EndsWith("· 1 not imported yet", vm.SummaryText);
-        Assert.False(vm.IsConfirmingRemoval);
-        Assert.Empty(trash.Trashed);
-
-        await vm.RemoveCopiedCommand.ExecuteAsync(null);
-        Assert.True(vm.IsConfirmingRemoval);
-        Assert.StartsWith("Move 2 file(s) (", vm.RemovalConfirmationText);
-        vm.CancelRemovalCommand.Execute(null);
-        Assert.Equal("Nothing was removed.", vm.StatusText);
-        Assert.Empty(trash.Trashed);
-
-        await vm.RemoveCopiedCommand.ExecuteAsync(null);
-        await vm.ConfirmRemovalCommand.ExecuteAsync(null);
-
-        Assert.Equal("2 file(s) moved to the trash.", vm.StatusText);
-        Assert.Equal(2, trash.Trashed.Count);
-        Assert.True(File.Exists(_temp.PathOf("Card/DCIM/IMG_3.jpg")));
-    }
-
-    [Fact]
-    public async Task The_tab_warns_that_phone_files_are_deleted_for_good()
-    {
-        await ImportAllAsync();
-        using var vm = new ImportViewModel(_importer, _journal, new OnePhone(_phone), new Picker(), _remover);
-        await vm.RefreshPhonesCommand.ExecuteAsync(null);
-
-        await vm.RemoveCopiedCommand.ExecuteAsync(null);
-
-        Assert.True(vm.IsConfirmingRemoval);
-        Assert.StartsWith("Permanently delete 3 file(s) (", vm.RemovalConfirmationText);
-        Assert.EndsWith("Files deleted from a phone cannot be restored.", vm.RemovalConfirmationText);
-        Assert.Equal(3, _phone.Paths.Count);
-
-        await vm.ConfirmRemovalCommand.ExecuteAsync(null);
-        Assert.Equal("3 file(s) deleted from Pixel 8.", vm.StatusText);
-        Assert.Empty(_phone.Paths);
-    }
 
     [Fact]
     public async Task With_the_option_Start_copy_asks_then_copies_and_deletes_the_verified_files_from_the_phone()
@@ -311,7 +241,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         await vm.StartCommand.ExecuteAsync(null);
         await vm.ConfirmCopyCommand.ExecuteAsync(null);
 
-        Assert.Equal("Everything on this source is already imported. 3 file(s) deleted from Pixel 8.", vm.StatusText);
+        Assert.Equal("Everything on this source is already in the destination folder. 3 file(s) deleted from Pixel 8.", vm.StatusText);
         Assert.Empty(_phone.Paths);
     }
 
@@ -331,7 +261,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     private async Task<ImportViewModel> PhoneTabAsync()
     {
         var picker = new Picker { Next = [_temp.PathOf("Pictures")] };
-        var vm = new ImportViewModel(_importer, _journal, new OnePhone(_phone), picker, _remover);
+        var vm = new ImportViewModel(_importer, _settings, new OnePhone(_phone), picker, _remover);
         await vm.ChangeDestinationCommand.ExecuteAsync(null);
         await vm.RefreshPhonesCommand.ExecuteAsync(null);
         return vm;
@@ -347,6 +277,9 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         public string DisplayName => "Pixel 8";
 
         public bool Disconnected { get; set; }
+
+        /// <summary>The files opened for reading, in order.</summary>
+        public List<string> Reads { get; } = [];
 
         public List<string> Paths => _files.Keys.Order(StringComparer.Ordinal).ToList();
 
@@ -377,8 +310,11 @@ public sealed class CopiedFilesRemoverTests : IDisposable
             await Task.CompletedTask;
         }
 
-        public Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken) =>
-            Task.FromResult<Stream>(new MemoryStream(_files[item.Key].Bytes, writable: false));
+        public Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken)
+        {
+            Reads.Add(item.Key);
+            return Task.FromResult<Stream>(new MemoryStream(_files[item.Key].Bytes, writable: false));
+        }
 
         public Task RemoveAsync(ImportItem item, CancellationToken cancellationToken)
         {

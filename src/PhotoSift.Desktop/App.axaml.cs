@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using PhotoSift.Core;
 using PhotoSift.Core.Caching;
 using PhotoSift.Core.Deletion;
 using PhotoSift.Core.GoogleDrive;
@@ -45,11 +46,11 @@ public partial class App : Application
 
             var folderPicker = new FolderPicker(window);
             var (import, importWarning) = OpenImport(cache, folderPicker);
-            Tips.Current.Remember(import?.Journal); // closed tips are remembered with the app's other settings
+            Tips.Current.Remember(import?.Settings); // closed tips are remembered with the app's other settings
             var (upload, uploadWarning) = OpenUpload(cache, driveViewModel, folderPicker);
             var systemThumbnails = SystemThumbnailsFactory.Create();
             var sort = new SortViewModel(
-                new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(sources, system: systemThumbnails), import?.Journal,
+                new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(sources, system: systemThumbnails), import?.Settings,
                 uri => window.Launcher.LaunchUriAsync(uri), new FileLauncher(),
                 inboxFolder: () => import?.DestinationFolder, // the Inbox in Organize: where phone imports land
                 drive: driveViewModel.IsAvailable
@@ -78,15 +79,15 @@ public partial class App : Application
                 import,
                 upload,
                 sort,
-                import?.Journal);
+                import?.Settings);
 
-            window.RememberPlacement(import?.Journal);
+            window.RememberPlacement(import?.Settings);
             desktop.MainWindow = window;
             desktop.Exit += (_, _) =>
             {
                 sort.RememberView(); // the open folders in Sort photos; saved before the settings are closed
                 import?.Dispose();
-                import?.Journal.Dispose();
+                import?.Settings.Dispose();
                 upload?.Journal.Dispose();
                 (cache as IDisposable)?.Dispose();
                 http.Dispose();
@@ -109,13 +110,13 @@ public partial class App : Application
     {
         try
         {
-            var journal = new ImportJournal(ImportJournal.DefaultPath);
-            return (new ImportViewModel(new PhotoImporter(journal, cache), journal, PhoneProviderFactory.Create(), folderPicker,
-                new CopiedFilesRemover(journal), TrashServiceFactory.Create()), null);
+            var settings = new SettingsDatabase(SettingsDatabase.DefaultPath);
+            return (new ImportViewModel(new PhotoImporter(cache), settings, PhoneProviderFactory.Create(), folderPicker,
+                new CopiedFilesRemover(), TrashServiceFactory.Create()), null);
         }
         catch (Exception ex)
         {
-            return (null, $"Phone import is unavailable: the import journal could not be opened. {ex.Message}");
+            return (null, $"Phone import is unavailable: PhotoSift's settings could not be opened. {ex.Message}");
         }
     }
 

@@ -8,16 +8,9 @@ namespace PhotoSift.Tests;
 public sealed class PhotoImportTests : IDisposable
 {
     private readonly TempFolder _temp = new();
-    private readonly ImportJournal _journal;
     private readonly FakePhone _phone = new();
 
-    public PhotoImportTests() => _journal = new ImportJournal(_temp.PathOf("journal/import.db"));
-
-    public void Dispose()
-    {
-        _journal.Dispose();
-        _temp.Dispose();
-    }
+    public void Dispose() => _temp.Dispose();
 
     private string Destination => _temp.PathOf("Pictures");
 
@@ -25,7 +18,7 @@ public sealed class PhotoImportTests : IDisposable
         Path.Combine(Destination, "Pixel 8", Path.Combine(relativePath.Split('/')));
 
     private PhotoImporter Importer(IHashCache? cache = null, long? freeSpace = null) =>
-        new(_journal, cache, _ => freeSpace);
+        new(cache, _ => freeSpace);
 
     private async Task<(ImportPlan Plan, ImportReport Report)> ImportAsync(
         PhotoImporter? importer = null, IProgress<ImportProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -60,7 +53,7 @@ public sealed class PhotoImportTests : IDisposable
     }
 
     [Fact]
-    public async Task Files_imported_before_are_skipped_without_reading_them_again()
+    public async Task Files_already_in_the_destination_are_skipped_without_reading_them_again()
     {
         _phone.Add("DCIM/IMG_1.jpg", seed: 1);
         _phone.Add("DCIM/IMG_2.jpg", seed: 2);
@@ -70,37 +63,36 @@ public sealed class PhotoImportTests : IDisposable
 
         var (plan, report) = await ImportAsync();
 
-        Assert.Equal(2, plan.AlreadyImported);
+        Assert.Equal(2, plan.AlreadyCopied);
         Assert.Equal(["DCIM/IMG_3.jpg"], plan.ToCopy.Select(i => i.RelativePath));
         Assert.Equal(["DCIM/IMG_3.jpg"], _phone.Opened);
         Assert.Equal(1, report.CopiedCount);
     }
 
     [Fact]
-    public async Task Files_the_phone_moves_to_another_folder_are_not_imported_again()
-    {
-        var photo = _phone.Add("Internal Storage/202505_a/IMG_0001.HEIC", seed: 1);
-        await ImportAsync();
-        _phone.Move(photo, "Internal Storage/202505_b/IMG_0001.HEIC"); // iOS regrouped its month folders
-        _phone.Add("Internal Storage/202505_b/IMG_0001.JPG", seed: 2);   // same number, different file
-
-        var (plan, _) = await ImportAsync();
-
-        Assert.Equal(1, plan.AlreadyImported);
-        Assert.Equal(["Internal Storage/202505_b/IMG_0001.JPG"], plan.ToCopy.Select(i => i.RelativePath));
-    }
-
-    [Fact]
-    public async Task Imported_photos_that_were_moved_away_are_not_imported_again()
+    public async Task Photos_moved_away_from_the_destination_are_copied_again()
     {
         var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
         await ImportAsync();
-        File.Delete(CopyOf(photo));
+        File.Delete(CopyOf(photo)); // e.g. sorted into the library, or an earlier test import that was emptied
+
+        var (plan, report) = await ImportAsync();
+
+        Assert.Equal(0, plan.AlreadyCopied);
+        Assert.Equal(1, report.CopiedCount);
+        Assert.Equal(_phone.Bytes(photo), File.ReadAllBytes(CopyOf(photo)));
+    }
+
+    [Fact]
+    public async Task A_file_with_the_same_name_but_another_size_in_the_destination_does_not_count_as_copied()
+    {
+        var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
+        _temp.WriteBytes(Path.GetRelativePath(_temp.Root, CopyOf(photo)), [1, 2, 3]);
 
         var (plan, _) = await ImportAsync();
 
-        Assert.Equal(1, plan.AlreadyImported);
-        Assert.Empty(plan.ToCopy);
+        Assert.Equal(0, plan.AlreadyCopied);
+        Assert.Single(plan.ToCopy);
     }
 
     [Fact]
@@ -124,22 +116,20 @@ public sealed class PhotoImportTests : IDisposable
         _phone.Opened.Clear();
         var (plan, resumed) = await ImportAsync();
 
-        Assert.Equal(1, plan.AlreadyImported);
+        Assert.Equal(1, plan.AlreadyCopied);
         Assert.Equal([second, third], _phone.Opened);
         Assert.Equal(2, resumed.CopiedCount);
         Assert.Equal(_phone.Bytes(second), File.ReadAllBytes(CopyOf(second)));
     }
 
     [Fact]
-    public async Task After_a_crash_the_interrupted_file_is_found_its_partial_copy_removed_and_copied_again()
+    public async Task After_a_crash_the_partial_copy_is_removed_and_the_file_copied_again()
     {
         var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
-        var item = new ImportItem(photo, photo, _phone.Bytes(photo).Length, null);
-        // What a crash in the middle of a copy leaves behind: a "copying" entry and a partial file.
+        // What a crash in the middle of a copy leaves behind: a partial file next to where the copy goes.
         var partial = CopyOf(photo) + PhotoImporter.PartialSuffix;
         Directory.CreateDirectory(Path.GetDirectoryName(partial)!);
         File.WriteAllBytes(partial, _phone.Bytes(photo)[..100]);
-        _journal.MarkCopying(_phone.Id, item, partial);
 
         var (plan, report) = await ImportAsync();
 
@@ -147,21 +137,6 @@ public sealed class PhotoImportTests : IDisposable
         Assert.Equal(1, report.CopiedCount);
         Assert.Equal(_phone.Bytes(photo), File.ReadAllBytes(CopyOf(photo)));
         Assert.Empty(PartialFiles(Destination));
-    }
-
-    [Fact]
-    public async Task A_crash_after_renaming_but_before_recording_does_not_create_a_second_copy()
-    {
-        var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
-        await ImportAsync();
-        // Simulate the crash window: the journal still says "copying", the complete file has its real name.
-        _journal.MarkCopying(_phone.Id, new ImportItem(photo, photo, _phone.Bytes(photo).Length, null), CopyOf(photo) + PhotoImporter.PartialSuffix);
-
-        var (plan, report) = await ImportAsync();
-
-        Assert.Equal([photo], plan.Interrupted);
-        Assert.Equal(ImportStatus.AlreadyThere, Assert.Single(report.Outcomes).Status);
-        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(CopyOf(photo))!));
     }
 
     [Fact]
@@ -202,20 +177,25 @@ public sealed class PhotoImportTests : IDisposable
     }
 
     [Fact]
-    public async Task A_different_file_with_the_same_name_gets_a_new_name_and_an_identical_one_is_not_copied_twice()
+    public async Task A_different_file_with_the_same_name_gets_a_new_name_and_counts_as_copied_next_time()
     {
         var different = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
         var identical = _phone.Add("DCIM/IMG_2.jpg", seed: 2);
         _temp.WriteBytes(Path.GetRelativePath(_temp.Root, CopyOf(different)), [1, 2, 3]);
         _temp.WriteBytes(Path.GetRelativePath(_temp.Root, CopyOf(identical)), _phone.Bytes(identical));
 
-        var (_, report) = await ImportAsync();
+        var (plan, report) = await ImportAsync();
 
+        Assert.Equal(1, plan.AlreadyCopied); // IMG_2.jpg: same path and size
         Assert.Equal([1, 2, 3], File.ReadAllBytes(CopyOf(different)));
         var renamed = Path.Combine(Path.GetDirectoryName(CopyOf(different))!, "IMG_1 (2).jpg");
         Assert.Equal(_phone.Bytes(different), File.ReadAllBytes(renamed));
-        Assert.Equal(ImportStatus.AlreadyThere, report.Outcomes.Single(o => o.Item.RelativePath == identical).Status);
-        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(CopyOf(identical))!, "IMG_2*"));
+        Assert.Equal(1, report.CopiedCount);
+
+        var (again, _) = await ImportAsync();
+
+        Assert.Equal(2, again.AlreadyCopied); // the numbered copy counts
+        Assert.Empty(again.ToCopy);
     }
 
     [Fact]

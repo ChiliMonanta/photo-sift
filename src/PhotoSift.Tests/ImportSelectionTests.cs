@@ -1,3 +1,4 @@
+using PhotoSift.Core;
 using PhotoSift.Core.Import;
 using PhotoSift.Desktop.Services;
 using PhotoSift.Desktop.ViewModels;
@@ -59,7 +60,7 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
     private static readonly DateTime Start = new(2024, 6, 1, 12, 0, 0, DateTimeKind.Utc);
 
     private readonly TempFolder _temp = new();
-    private readonly ImportJournal _journal;
+    private readonly SettingsDatabase _journal;
     private long? _freeSpace;
     private readonly ImportViewModel _vm;
 
@@ -72,9 +73,9 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
             File.SetLastWriteTimeUtc(path, Start.AddDays(i));
         }
 
-        _journal = new ImportJournal(_temp.PathOf("journal.db"));
+        _journal = new SettingsDatabase(_temp.PathOf("journal.db"));
         var picker = new FakePicker();
-        _vm = new ImportViewModel(new PhotoImporter(_journal, freeSpaceOf: _ => _freeSpace), _journal, new NoPhones(), picker);
+        _vm = new ImportViewModel(new PhotoImporter(freeSpaceOf: _ => _freeSpace), _journal, new NoPhones(), picker);
         picker.Next = [_temp.PathOf("Pictures")];
         _vm.ChangeDestinationCommand.Execute(null);
         picker.Next = [_temp.PathOf("Card")];

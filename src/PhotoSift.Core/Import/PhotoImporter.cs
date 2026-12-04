@@ -14,15 +14,15 @@ namespace PhotoSift.Core.Import;
 /// <item>Each file is written to a <c>.photosift-partial</c> file first. It gets its real name only after
 /// its size matches the source and the data on disk has the same MD5 as the data read. So an
 /// interrupted copy (cancel, crash, power loss, pulled cable) never leaves a broken file under a real name.</item>
-/// <item>The journal records each copy before it starts. The next plan finds copies that were cut
-/// off, removes their partial files, and copies those files again.</item>
-/// <item>Files imported before are skipped without being read again. A different file with the same
-/// name gets a new name ("IMG_1 (2).jpg"); an identical file already at the destination is not copied twice.</item>
+/// <item>There is no record of earlier imports: a file is already copied when the destination has a file at its
+/// path (or a numbered name of it, "IMG_1 (2).jpg") with the same size. Those files are not read again.</item>
+/// <item>The next plan removes partial files that a cut-off copy left behind; those files are then copied again.</item>
+/// <item>A different file with the same name gets a new name ("IMG_1 (2).jpg"); an identical file already at the
+/// destination is not copied twice.</item>
 /// <item>The copies keep the source's folder structure under a folder named after the source, and its modification dates.</item>
 /// </list>
 /// </remarks>
 public sealed class PhotoImporter(
-    ImportJournal journal,
     IHashCache? hashCache = null,
     Func<string, long?>? freeSpaceOf = null)
 {
@@ -41,26 +41,19 @@ public sealed class PhotoImporter(
     private readonly Func<string, long?> _freeSpaceOf = freeSpaceOf ?? AvailableFreeSpace;
 
     /// <summary>
-    /// Lists what to copy: recovers copies interrupted last time, skips files imported before,
-    /// and checks that the destination has room.
+    /// Lists what to copy: removes partial files of copies that were cut off, skips files the destination has
+    /// already (same path and size), and checks that the destination has room.
     /// </summary>
     public async Task<ImportPlan> PlanAsync(
         IImportSource source, string destinationRoot, IProgress<int>? found = null, CancellationToken cancellationToken = default)
     {
         destinationRoot = Path.GetFullPath(destinationRoot);
-        var interrupted = RecoverInterrupted(source.Id);
-        var entries = journal.GetEntries(source.Id);
-
-        // Phones may present the same file under another folder later (an iPhone regroups its month
-        // folders), so a file with the same name and size as one imported from this source counts too.
-        var importedNames = entries.Values
-            .Where(e => e.Status == JournalStatus.Done)
-            .Select(e => (Name: e.RelativePath[(e.RelativePath.LastIndexOf('/') + 1)..], e.Size))
-            .ToHashSet();
+        var sourceFolder = Path.Combine(destinationRoot, SafeName(source.DisplayName));
+        var interrupted = RemovePartialFiles(sourceFolder);
 
         var toCopy = new List<ImportItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var alreadyImported = 0;
+        var alreadyCopied = 0;
         await foreach (var item in source.EnumerateAsync(found, cancellationToken).ConfigureAwait(false))
         {
             if (!MediaFormats.IsSupported(item.FileName) || !seen.Add(item.RelativePath))
@@ -68,11 +61,9 @@ public sealed class PhotoImporter(
                 continue;
             }
 
-            // Imported before: skip, even if the copy was moved or deleted since, so organizing or
-            // deleting imported photos does not bring them back.
-            if (importedNames.Contains((item.FileName, item.Size)))
+            if (FindCopy(sourceFolder, item) is not null)
             {
-                alreadyImported++;
+                alreadyCopied++;
                 continue;
             }
 
@@ -84,7 +75,7 @@ public sealed class PhotoImporter(
             Source = source,
             DestinationRoot = destinationRoot,
             ToCopy = toCopy,
-            AlreadyImported = alreadyImported,
+            AlreadyCopied = alreadyCopied,
             Interrupted = interrupted,
             Problem = CheckDestination(source, destinationRoot, toCopy.Sum(i => i.Size)),
         };
@@ -103,7 +94,7 @@ public sealed class PhotoImporter(
             Source = plan.Source,
             DestinationRoot = plan.DestinationRoot,
             ToCopy = toCopy,
-            AlreadyImported = plan.AlreadyImported,
+            AlreadyCopied = plan.AlreadyCopied,
             Interrupted = plan.Interrupted,
             Problem = CheckDestination(plan.Source, plan.DestinationRoot, toCopy.Sum(i => i.Size)),
         };
@@ -208,6 +199,53 @@ public sealed class PhotoImporter(
             : Path.Combine([sourceFolder, .. segments]);
     }
 
+    /// <summary>
+    /// The copy of <paramref name="item"/> in the destination: the file at its path, or at a numbered name of it
+    /// ("IMG_1 (2).jpg", given when another file had the name), with the same size. Null when there is none.
+    /// </summary>
+    /// <param name="sourceFolder">The folder named after the source, below the destination.</param>
+    public static string? FindCopy(string sourceFolder, ImportItem item)
+    {
+        string path;
+        try
+        {
+            path = DestinationPathFor(sourceFolder, item.RelativePath);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+
+        foreach (var candidate in NameAndNumberedNames(path))
+        {
+            var file = new FileInfo(candidate);
+            if (!file.Exists)
+            {
+                return null; // numbered names are given in order, so there are no more
+            }
+
+            if (file.Length == item.Size)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The path, then "name (2).ext", "name (3).ext", … (without end).</summary>
+    private static IEnumerable<string> NameAndNumberedNames(string path)
+    {
+        yield return path;
+        var directory = Path.GetDirectoryName(path)!;
+        var name = Path.GetFileNameWithoutExtension(path);
+        var extension = Path.GetExtension(path);
+        for (var n = 2; ; n++)
+        {
+            yield return Path.Combine(directory, $"{name} ({n}){extension}");
+        }
+    }
+
     /// <summary>A valid file or folder name on every OS; never "." or "..".</summary>
     public static string SafeName(string name)
     {
@@ -233,7 +271,6 @@ public sealed class PhotoImporter(
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            journal.MarkCopying(source.Id, item, partial);
 
             var (md5, bytes) = await CopyToPartialAsync(source, item, partial, onBytes, cancellationToken).ConfigureAwait(false);
             if (bytes != item.Size)
@@ -249,38 +286,38 @@ public sealed class PhotoImporter(
                 throw new ImportFileException("The copy on disk does not match the data read from the source. The copy was discarded.");
             }
 
-            var final = destination;
-            if (File.Exists(destination))
+            // The name, or a numbered name given earlier, may hold this very file already.
+            foreach (var candidate in NameAndNumberedNames(destination))
             {
-                var existing = await _hasher.ComputeHashAsync(destination, cancellationToken).ConfigureAwait(false);
-                if (string.Equals(existing, md5, StringComparison.OrdinalIgnoreCase))
+                var existing = new FileInfo(candidate);
+                if (!existing.Exists)
                 {
-                    File.Delete(partial);
-                    journal.MarkDone(source.Id, item, destination, md5);
-                    return new ImportOutcome(item, ImportStatus.AlreadyThere, destination, null);
+                    break;
                 }
 
-                final = UniquePath(destination);
+                if (existing.Length == bytes &&
+                    string.Equals(await _hasher.ComputeHashAsync(candidate, cancellationToken).ConfigureAwait(false), md5,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(partial);
+                    return new ImportOutcome(item, ImportStatus.AlreadyThere, candidate, null) { Md5 = md5 };
+                }
             }
 
+            var final = File.Exists(destination) ? UniquePath(destination) : destination;
             File.Move(partial, final);
             if (item.ModifiedUtc is { } modified)
             {
                 File.SetLastWriteTimeUtc(final, modified);
             }
 
-            journal.MarkDone(source.Id, item, final, md5);
             TryCacheHash(final, bytes, md5);
-            return new ImportOutcome(item, ImportStatus.Copied, final, null);
+            return new ImportOutcome(item, ImportStatus.Copied, final, null) { Md5 = md5 };
         }
         catch (Exception ex)
         {
-            // Never leave an incomplete copy behind. If the partial file cannot be removed now, the
-            // journal keeps it as "copying", so the next plan removes it.
-            if (TryDelete(partial))
-            {
-                journal.Remove(source.Id, item.RelativePath);
-            }
+            // Never leave an incomplete copy behind. If the partial file cannot be removed now, the next plan removes it.
+            TryDelete(partial);
 
             if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
             {
@@ -323,18 +360,32 @@ public sealed class PhotoImporter(
         return (Convert.ToHexStringLower(md5.GetHashAndReset()), total);
     }
 
-    /// <summary>Removes partial files of copies that were cut off last time and returns those files.</summary>
-    private List<string> RecoverInterrupted(string sourceId)
+    /// <summary>
+    /// Removes the partial files of copies that were cut off last time (PhotoSift's own files, never a user's) and
+    /// returns the files they were for, below <paramref name="sourceFolder"/> ("DCIM/Camera/IMG_1.jpg").
+    /// </summary>
+    private static List<string> RemovePartialFiles(string sourceFolder)
     {
         var interrupted = new List<string>();
-        foreach (var entry in journal.GetEntries(sourceId).Values.Where(e => e.Status == JournalStatus.Copying))
+        if (!Directory.Exists(sourceFolder))
         {
-            if (entry.PartialPath is null || TryDelete(entry.PartialPath))
-            {
-                journal.Remove(sourceId, entry.RelativePath);
-            }
+            return interrupted;
+        }
 
-            interrupted.Add(entry.RelativePath);
+        IEnumerable<string> partials;
+        try
+        {
+            partials = Directory.GetFiles(sourceFolder, "*" + PartialSuffix, SearchOption.AllDirectories);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return interrupted;
+        }
+
+        foreach (var partial in partials)
+        {
+            TryDelete(partial);
+            interrupted.Add(Path.GetRelativePath(sourceFolder, partial[..^PartialSuffix.Length]).Replace(Path.DirectorySeparatorChar, '/'));
         }
 
         return interrupted;
