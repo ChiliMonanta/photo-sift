@@ -74,6 +74,22 @@ public sealed class DriveListing
         return listing;
     }
 
+    /// <summary>
+    /// The folder (path below the paired folder) of a Drive file with these contents, anywhere in the paired
+    /// folder; null when Drive has none. With several, the first by path.
+    /// </summary>
+    public string? FolderOf(string md5)
+    {
+        _folderByMd5 ??= Folders.Values.OrderBy(f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(f => f.Files.Select(file => (file.Md5Checksum, f.RelativePath)))
+            .Where(x => x.Md5Checksum is not null)
+            .GroupBy(x => x.Md5Checksum!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().RelativePath, StringComparer.OrdinalIgnoreCase);
+        return _folderByMd5.GetValueOrDefault(md5);
+    }
+
+    private Dictionary<string, string>? _folderByMd5;
+
     /// <summary>Photos and videos: by name, as on this computer, or by Drive's type when the name has no known extension.</summary>
     public static bool IsMedia(DriveItem item) =>
         MediaFormats.IsSupported(item.Name) ||
@@ -93,6 +109,13 @@ public sealed class DriveListedFolder(string relativePath, string name)
 
 /// <summary>A photo or video on this computer, with its MD5 (null when it could not be read) and where it is.</summary>
 public sealed record LocalMirrorFile(string Path, long Size, DateTime LastWriteUtc, string? Md5, MirrorStatus Status);
+
+/// <summary>A photo or video in the Inbox: its MD5 (null when it could not be read), and the Drive folder with the same contents, if any.</summary>
+/// <param name="DriveFolder">The folder's path below the paired folder ("" for the paired folder itself); null when Drive does not have it.</param>
+public sealed record InboxMirrorFile(string Path, string? Md5, string? DriveFolder)
+{
+    public bool IsInDrive => DriveFolder is not null;
+}
 
 /// <summary>One folder of the library compared with the matching Drive folder.</summary>
 public sealed class FolderComparison(string relativePath)
@@ -121,6 +144,15 @@ public sealed class LibraryComparison
 
     public List<string> Problems { get; } = [];
 
+    /// <summary>The Inbox's photos by path, when the Inbox was compared too.</summary>
+    public Dictionary<string, InboxMirrorFile> Inbox { get; } = new(PathUtil.Comparer);
+
+    /// <summary>The Upload queue: every photo in the library whose contents are not in the matching Drive folder.</summary>
+    public IEnumerable<(FolderComparison Folder, LocalMirrorFile File)> NotInDrive =>
+        Folders.Values.Where(f => f.OnComputer)
+            .OrderBy(f => f.RelativePath, StringComparer.CurrentCultureIgnoreCase)
+            .SelectMany(f => f.Local.Where(l => l.Status == MirrorStatus.NotInDrive).Select(l => (f, l)));
+
     public int NotInDriveCount => Folders.Values.Sum(f => f.NotInDriveCount);
 
     public int OnBothCount => Folders.Values.Sum(f => f.OnBothCount);
@@ -139,6 +171,7 @@ public static class DriveMirror
 {
     /// <param name="exclude">A folder in the library that is not part of it (the Inbox, when it is inside the library).</param>
     /// <param name="hashed">Receives (photos checked, photos in all) while the local photos are hashed.</param>
+    /// <param name="inbox">The Inbox's photos: each is looked for anywhere in the paired folder, by contents.</param>
     public static async Task<LibraryComparison> CompareAsync(
         string library,
         string? exclude,
@@ -146,12 +179,21 @@ public static class DriveMirror
         IHashCache cache,
         IFileHasher hasher,
         IProgress<(int Done, int Total)>? hashed = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<FileInfo>? inbox = null)
     {
         var comparison = new LibraryComparison();
         var local = ListLocal(PathUtil.Normalize(library), exclude is null ? null : PathUtil.Normalize(exclude), comparison.Problems);
-        var total = local.Sum(f => f.Files.Count);
+        var total = local.Sum(f => f.Files.Count) + (inbox?.Count ?? 0);
         var done = 0;
+        foreach (var file in inbox ?? [])
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var md5 = await HashAsync(file, cache, hasher, comparison.Problems, cancellationToken).ConfigureAwait(false);
+            hashed?.Report((++done, total));
+            comparison.Inbox[file.FullName] = new InboxMirrorFile(file.FullName, md5, md5 is null ? null : drive.FolderOf(md5));
+        }
+
         foreach (var (relative, files) in local)
         {
             var folder = new FolderComparison(relative) { OnComputer = true };

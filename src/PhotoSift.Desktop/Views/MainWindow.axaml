@@ -106,6 +106,9 @@
       <Setter Property="Foreground" Value="#202020" />
       <Setter Property="FontSize" Value="12" />
     </Style>
+    <Style Selector="Border.driveMark.inDrive">
+      <Setter Property="Background" Value="#E0D8F0DE" />
+    </Style>
     <Style Selector="Border.photoTile.driveOnly">
       <Setter Property="Opacity" Value="0.55" />
     </Style>
@@ -453,6 +456,24 @@
                       <ProgressBar IsIndeterminate="True" Width="60" MinWidth="0" IsVisible="{Binding IsComparing}" VerticalAlignment="Center" />
                       <TextBlock Classes="muted" Text="{Binding DriveStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
+                    <!-- Uploading the Upload queue: a review first, then progress with Cancel -->
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasUploadQueue}">
+                      <Button x:Name="OrganizeUploadButton" Content="{Binding UploadButtonText}" Command="{Binding ReviewUploadCommand}" Classes="accent"
+                              IsVisible="{Binding !IsUploadRunning}"
+                              ToolTip.Tip="Shows what will be uploaded first; nothing is sent before Upload there." />
+                      <TextBlock Classes="muted" Text="{Binding UploadNote}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                 IsVisible="{Binding UploadNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </StackPanel>
+                    <DockPanel IsVisible="{Binding IsUploadRunning}" Margin="0,4,0,0">
+                      <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelUploadCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
+                              ToolTip.Tip="Stops the upload. Photos being sent continue where they stopped next time." />
+                      <StackPanel Spacing="2">
+                        <ProgressBar Minimum="0" Maximum="{Binding UploadProgressMaximum}" Value="{Binding UploadProgressValue}"
+                                     IsIndeterminate="{Binding IsPreparingUpload}" />
+                        <TextBlock Classes="muted" Text="{Binding UploadProgressText}" TextWrapping="Wrap" />
+                        <TextBlock Classes="muted" FontSize="12" Text="{Binding UploadCurrentFile}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                    </DockPanel>
                   </StackPanel>
                 </DockPanel>
                 <views:Tip Key="sort.photos"
@@ -470,6 +491,34 @@
                   <Button x:Name="ConfirmDeleteFolderButton" Content="Delete folder" Command="{Binding ConfirmDeleteCommand}" Classes="accent" />
                 </StackPanel>
                 <TextBlock Text="{Binding DeleteConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
+            <!-- The review before uploading from Organize: Upload here is the only way anything is sent -->
+            <Border x:Name="UploadReview" Background="#224285F4" CornerRadius="4" Padding="8" IsVisible="{Binding IsReviewingUpload}">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Top">
+                  <Button Content="Cancel" Command="{Binding CancelUploadCommand}" />
+                  <Button x:Name="StartUploadButton" Content="Upload" Command="{Binding StartUploadCommand}" Classes="accent" />
+                </StackPanel>
+                <StackPanel Spacing="4">
+                  <TextBlock Text="{Binding ReviewTitle}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                  <ScrollViewer MaxHeight="140">
+                    <ItemsControl ItemsSource="{Binding ReviewFolders}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                          <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="8,0,0,0" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                  <ItemsControl ItemsSource="{Binding ReviewNotes}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="x:String">
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" Classes="muted" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
               </DockPanel>
             </Border>
             <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
@@ -592,7 +641,7 @@
                           <!-- The Inbox (the import folder, at the top) is in bold; folders only in Drive are faded -->
                           <TextBlock Text="{Binding Label}" IsVisible="{Binding !IsEditing}"
                                      Opacity="{Binding IsDriveOnly, Converter={x:Static svc:FadeConverter.Instance}}"
-                                     FontWeight="{Binding IsInbox, Converter={x:Static svc:BoldConverter.Instance}}" />
+                                     FontWeight="{Binding IsSpecial, Converter={x:Static svc:BoldConverter.Instance}}" />
                           <!-- Typing a new folder's name, or renaming: Enter saves, Esc cancels -->
                           <StackPanel IsVisible="{Binding IsEditing}" Spacing="2">
                             <TextBox Classes="folderName" Text="{Binding EditName}" MinWidth="160" Padding="4,2" MinHeight="0" />
@@ -617,6 +666,10 @@
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <ToggleButton Content="ⓘ Info" IsChecked="{Binding ShowInfo}" Margin="0,0,8,0"
                                   ToolTip.Tip="Show the size, date, place and camera of the selected photo under the photos" />
+                    <Button Content="{Binding SelectAlreadyInDriveText}" Command="{Binding SelectAlreadyInDriveCommand}" IsVisible="{Binding HasAlreadyInDrive}"
+                            ToolTip.Tip="Selects the Inbox photos whose contents are already in the Google Drive folder, e.g. to move them to the trash" />
+                    <Button Content="Back to Inbox" Command="{Binding BackToInboxCommand}" IsVisible="{Binding Inbox, Converter={x:Static ObjectConverters.IsNotNull}}"
+                            ToolTip.Tip="Moves the selected photos back to the Inbox folder (they leave the Upload queue)" />
                     <Button Content="Select all" Command="{Binding SelectAllCommand}" />
                     <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
                     <Button Content="Move to trash" Command="{Binding DeletePhotosCommand}" Margin="8,0,0,0"
@@ -626,7 +679,8 @@
                     <TextBlock Classes="heading" Text="{Binding SelectedFolder.DisplayPath, FallbackValue=''}" TextWrapping="Wrap" />
                     <StackPanel Orientation="Horizontal" Spacing="12">
                       <TextBlock Classes="muted" Text="{Binding SelectionText}" />
-                      <TextBlock Classes="muted" Text="{Binding DriveCountsText}" IsVisible="{Binding HasPhotoFilters}" />
+                      <TextBlock Classes="muted" Text="{Binding DriveCountsText}"
+                                 IsVisible="{Binding DriveCountsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
                   </StackPanel>
                 </DockPanel>
@@ -675,6 +729,9 @@
                                 Width="156" Height="176" Padding="4" CornerRadius="4" BorderThickness="2" ToolTip.Tip="{Binding ToolTip}">
                           <Panel>
                             <DockPanel>
+                              <!-- In the Upload queue: the folder the photo goes to -->
+                              <TextBlock DockPanel.Dock="Bottom" Text="{Binding Destination, StringFormat='→ {0}'}" TextTrimming="CharacterEllipsis"
+                                         FontSize="11" Margin="2,0,2,0" Classes="muted" IsVisible="{Binding HasDestination}" />
                               <TextBlock DockPanel.Dock="Bottom" Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
                                          FontSize="12" Margin="2,4,2,0" />
                               <Panel Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
@@ -692,7 +749,7 @@
                             </DockPanel>
                             <!-- Clicking here adds or removes the photo, keeping the others (like Ctrl+click) -->
                             <!-- Google Drive: ↑ not in Drive yet, ✓ on both, ☁ only in Drive -->
-                            <Border Classes="driveMark" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" IsVisible="{Binding HasStatus}"
+                            <Border Classes="driveMark" Classes.inDrive="{Binding IsAlreadyInDrive}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" IsVisible="{Binding HasStatus}"
                                     ToolTip.Tip="{Binding StatusToolTip}">
                               <TextBlock Text="{Binding StatusMark}" />
                             </Border>

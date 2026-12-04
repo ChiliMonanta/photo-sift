@@ -47,7 +47,7 @@ public sealed class DriveUploader(
     /// <summary>Times a chunk is retried after a network or server error before the file fails.</summary>
     public const int MaxRetriesPerFile = 5;
 
-    private const char PathSeparator = '\u001f';
+    internal const char PathSeparator = '\u001f';
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(250);
 
     private static readonly Dictionary<string, string> MimeTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -93,7 +93,7 @@ public sealed class DriveUploader(
         var entries = journal.GetEntries(journalKey);
 
         status?.Report("Reading the Google Drive folder…");
-        var tree = await ReadTreeAsync(api, target.FolderId, status, cancellationToken).ConfigureAwait(false);
+        var tree = await ReadTreeAsync(api, target.FolderId, ignoreCase: false, status, cancellationToken).ConfigureAwait(false);
 
         status?.Report("Reading the local folder…");
         var files = new List<ImportItem>();
@@ -102,6 +102,47 @@ public sealed class DriveUploader(
             files.Add(item);
         }
 
+        return await BuildPlanAsync(api, source.Folder, target, intoFolder ? string.Empty : source.DisplayName, journalKey, entries,
+            tree, files, trustJournal: true, status, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Organize: works out uploading the given files of a library into the paired Drive folder, each at its path
+    /// below the library (<see cref="ImportItem.RelativePath"/>). Folder names match Drive's ignoring case, as the
+    /// library was compared. Files are planned by contents only: one whose contents are anywhere in the Drive folder
+    /// is skipped, whatever the journal says (the comparison decides what is missing). Sends nothing.
+    /// </summary>
+    public async Task<UploadPlan> PlanFilesAsync(
+        IDriveApi api,
+        string library,
+        DriveFolderTarget target,
+        IReadOnlyList<ImportItem> files,
+        IProgress<string>? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        var folder = PathUtil.Normalize(library);
+        var journalKey = string.Join("|", target.AccountId, target.FolderId, folder);
+        var entries = journal.GetEntries(journalKey);
+        status?.Report("Reading the Google Drive folder…");
+        var tree = await ReadTreeAsync(api, target.FolderId, ignoreCase: true, status, cancellationToken).ConfigureAwait(false);
+        return await BuildPlanAsync(api, folder, target, string.Empty, journalKey, entries, tree, files, trustJournal: false,
+            status, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <param name="trustJournal">Files the journal has as uploaded (and unchanged since) are skipped without reading them.</param>
+    private async Task<UploadPlan> BuildPlanAsync(
+        IDriveApi api,
+        string localFolder,
+        DriveFolderTarget target,
+        string topFolderName,
+        string journalKey,
+        IReadOnlyDictionary<string, UploadJournalEntry> entries,
+        DriveFolderTree tree,
+        IReadOnlyList<ImportItem> files,
+        bool trustJournal,
+        IProgress<string>? status,
+        CancellationToken cancellationToken)
+    {
         var toUpload = new List<UploadItem>();
         var problems = new List<string>();
         var planned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -111,7 +152,7 @@ public sealed class DriveUploader(
             cancellationToken.ThrowIfCancellationRequested();
             status?.Report($"Checking the local files… {++checkedFiles:N0} of {files.Count:N0}");
             entries.TryGetValue(file.RelativePath, out var entry);
-            if (entry is { Status: UploadStatus.Done } && Unchanged(entry, file))
+            if (trustJournal && entry is { Status: UploadStatus.Done } && Unchanged(entry, file))
             {
                 uploadedBefore++;
                 continue;
@@ -156,9 +197,9 @@ public sealed class DriveUploader(
         return new UploadPlan
         {
             Api = api,
-            LocalFolder = source.Folder,
+            LocalFolder = localFolder,
             Target = target,
-            TopFolderName = intoFolder ? string.Empty : source.DisplayName,
+            TopFolderName = topFolderName,
             JournalKey = journalKey,
             ToUpload = toUpload,
             AlreadyOnDrive = alreadyOnDrive,
@@ -534,10 +575,11 @@ public sealed class DriveUploader(
         return node;
     }
 
+    /// <param name="ignoreCase">Folder names match ignoring case (Organize, which compared the library that way).</param>
     private static async Task<DriveFolderTree> ReadTreeAsync(
-        IDriveApi api, string folderId, IProgress<string>? status, CancellationToken cancellationToken)
+        IDriveApi api, string folderId, bool ignoreCase, IProgress<string>? status, CancellationToken cancellationToken)
     {
-        var tree = new DriveFolderTree();
+        var tree = new DriveFolderTree(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var root = new DriveFolderNodeInfo(folderId);
         tree.Folders[string.Empty] = root;
         var pending = new Queue<(string Path, DriveFolderNodeInfo Node)>([(string.Empty, root)]);

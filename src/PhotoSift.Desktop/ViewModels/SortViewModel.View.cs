@@ -58,7 +58,7 @@ public sealed partial class SortViewModel
         }
 
         var view = new RememberedView(
-            selected.IsInbox ? null : Path.GetRelativePath(library, selected.Path),
+            selected.IsInbox ? null : selected.IsUploadQueue ? "." : Path.GetRelativePath(library, selected.Path),
             AllFolders.Where(f => f.IsExpanded && f.Parent is not null && !f.IsNew)
                 .Select(f => Path.GetRelativePath(library, f.Path))
                 .ToArray(),
