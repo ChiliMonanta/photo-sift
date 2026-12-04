@@ -219,7 +219,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     // ---- Check and copy -------------------------------------------------------------------
 
     /// <summary>Reads the phone and shows how many files are new, without copying anything.</summary>
-    [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanStart))]
+    [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanCheck))]
     private async Task CheckAsync(CancellationToken cancellationToken)
     {
         IsBusy = true;
@@ -272,18 +272,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             var selected = Files.Where(f => f.IsSelected && f.CanSelect).Select(f => f.Item).ToList();
             if (selected.Count == 0)
             {
-                if (RemoveAfterCopy)
-                {
-                    // Nothing to copy: only remove the files whose copies in the destination are verified.
-                    await RemoveCopiedAfterCopyAsync(checkedPlan.Source,
-                        checkedPlan.ToCopy.Count == 0 ? "Everything on this source is already in the destination folder." : "Nothing was selected to copy.",
-                        null, cancellationToken);
-                }
-                else
-                {
-                    StatusText = "Select the files to copy.";
-                }
-
+                StatusText = "Select the files to copy.";
                 return;
             }
 
@@ -339,8 +328,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool CanStart() => SelectedSource is not null && !string.IsNullOrEmpty(DestinationFolder) && !IsBusy &&
-                               (Files.Count == 0 || SelectedCount > 0 || RemoveAfterCopy);
+    /// <summary>Start copy copies the files ticked in the list, so it can only be clicked when some are ticked.</summary>
+    private bool CanStart() => SelectedSource is not null && !string.IsNullOrEmpty(DestinationFolder) && !IsBusy && SelectedCount > 0;
+
+    /// <summary>Check reads the source; it does not need files to be ticked.</summary>
+    private bool CanCheck() => SelectedSource is not null && !string.IsNullOrEmpty(DestinationFolder) && !IsBusy;
 
     // ---- Choosing files ------------------------------------------------------------------
 
@@ -811,7 +803,6 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     partial void OnRemoveAfterCopyChanged(bool value)
     {
         _settings.SetSetting(RemoveAfterCopySetting, value ? "true" : "false");
-        StartCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>Asking before a copy that removes files from the source afterwards.</summary>
