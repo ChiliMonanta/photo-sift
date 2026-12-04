@@ -29,7 +29,7 @@ public sealed partial class SortViewModel
             {
                 if (JsonSerializer.Deserialize<RememberedView>(json) is { } view)
                 {
-                    select = view.Selected is { } selected ? InLibrary(library, selected) : null;
+                    select = view.Inbox ? _inboxFolder?.Invoke() : view.Selected is { } selected ? InLibrary(library, selected) : null;
                     _restoredExpanded = (view.Expanded ?? [])
                         .Select(relative => InLibrary(library, relative))
                         .OfType<string>()
@@ -58,10 +58,11 @@ public sealed partial class SortViewModel
         }
 
         var view = new RememberedView(
-            Path.GetRelativePath(library, selected.Path),
+            selected.IsInbox ? null : Path.GetRelativePath(library, selected.Path),
             AllFolders.Where(f => f.IsExpanded && f.Parent is not null && !f.IsNew)
                 .Select(f => Path.GetRelativePath(library, f.Path))
-                .ToArray());
+                .ToArray(),
+            selected.IsInbox);
         _settings.SetSetting(ViewSettingPrefix + library, JsonSerializer.Serialize(view));
     }
 
@@ -93,5 +94,6 @@ public sealed partial class SortViewModel
 
     /// <param name="Selected">The selected folder, relative to the photo folder ("." for the photo folder itself).</param>
     /// <param name="Expanded">The open folders below the photo folder, relative to it.</param>
-    private sealed record RememberedView(string? Selected, string[]? Expanded);
+    /// <param name="Inbox">The Inbox was selected (it is not in the photo folder, so it has no relative path).</param>
+    private sealed record RememberedView(string? Selected, string[]? Expanded, bool Inbox = false);
 }

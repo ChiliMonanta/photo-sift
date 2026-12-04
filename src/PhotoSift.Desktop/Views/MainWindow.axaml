@@ -93,7 +93,7 @@
             ToolTip.Tip="Shows all tips again" />
     <TabControl Margin="8,0,8,8" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
       <!-- Import from phone -->
-      <TabItem Header="Import from phone" IsVisible="{Binding HasImport}">
+      <TabItem Header="1 · Import from phone" IsVisible="{Binding HasImport}">
         <DockPanel Margin="8" DataContext="{Binding Import}" x:DataType="vm:ImportViewModel">
           <StackPanel DockPanel.Dock="Top" Spacing="12">
             <Border Classes="card">
@@ -235,7 +235,7 @@
       </TabItem>
 
       <!-- Find duplicates -->
-      <TabItem Header="Find duplicates">
+      <TabItem Header="2 · Find duplicates">
         <DockPanel Margin="8">
 
           <!-- Google Drive -->
@@ -378,8 +378,8 @@
       </TabItem>
 
 
-      <!-- Sort photos -->
-      <TabItem Header="Sort photos" IsVisible="{Binding HasSort}">
+      <!-- Organize (sorting photos from the Inbox into the library) -->
+      <TabItem Header="3 · Organize" IsVisible="{Binding HasSort}">
         <DockPanel Margin="8" DataContext="{Binding Sort}" x:DataType="vm:SortViewModel">
           <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,12">
             <DockPanel>
@@ -466,6 +466,8 @@
                     </ItemsControl>
                   </ScrollViewer>
                   <Separator Margin="0,4,0,0" />
+                  <TextBlock Classes="muted" TextWrapping="Wrap" FontSize="12" Text="{Binding InboxNote}"
+                             IsVisible="{Binding HasInboxNote}" />
                 </StackPanel>
                 <TreeView x:Name="SortFolderTree" ItemsSource="{Binding Folders}" SelectedItem="{Binding SelectedFolder}"
                           DragDrop.AllowDrop="True">
@@ -495,9 +497,11 @@
                              The right margin keeps it clear of the scrollbar, which is drawn over the tree and is 16 px wide when expanded. -->
                         <Button DockPanel.Dock="Right" Classes="folderStar" Classes.favorite="{Binding IsFavorite}"
                                 Classes.current="{Binding IsCurrent}" Content="{Binding Star}" ToolTip.Tip="{Binding StarToolTip}"
-                                IsVisible="{Binding !IsEditing}" Focusable="False" Margin="6,0,16,0" />
+                                IsVisible="{Binding ShowStar}" Focusable="False" Margin="6,0,16,0" />
                         <Panel>
-                          <TextBlock Text="{Binding Label}" IsVisible="{Binding !IsEditing}" />
+                          <!-- The Inbox (the import folder, at the top) is in bold -->
+                          <TextBlock Text="{Binding Label}" IsVisible="{Binding !IsEditing}"
+                                     FontWeight="{Binding IsInbox, Converter={x:Static svc:BoldConverter.Instance}}" />
                           <!-- Typing a new folder's name, or renaming: Enter saves, Esc cancels -->
                           <StackPanel IsVisible="{Binding IsEditing}" Spacing="2">
                             <TextBox Classes="folderName" Text="{Binding EditName}" MinWidth="160" Padding="4,2" MinHeight="0" />
@@ -604,7 +608,7 @@
       </TabItem>
 
       <!-- Upload to Google Drive -->
-      <TabItem Header="Upload to Google Drive" IsVisible="{Binding HasUpload}">
+      <TabItem Header="4 · Upload to Google Drive" IsVisible="{Binding HasUpload}">
         <DockPanel Margin="8">
           <Panel DockPanel.Dock="Top" Margin="0,0,0,12" IsVisible="{Binding HasDrive}">
             <views:DriveBar DataContext="{Binding Drive}" />

@@ -1,0 +1,162 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using PhotoSift.Core;
+using PhotoSift.Core.Import;
+
+namespace PhotoSift.Desktop.ViewModels;
+
+/// <summary>
+/// The Inbox in Organize: the import destination, shown at the top of the tree with all photos and videos in it
+/// and its subfolders (where phone imports land), except the library's. Photos are sorted by moving them out of
+/// it; folders inside it left empty go to the trash, never the Inbox folder itself or a folder holding the library.
+/// </summary>
+public sealed partial class SortViewModel
+{
+    private readonly Func<string?>? _inboxFolder;
+
+    /// <summary>The Inbox row at the top of the tree; null when there is no import folder, or it is the library itself.</summary>
+    [ObservableProperty]
+    public partial SortFolderViewModel? Inbox { get; private set; }
+
+    /// <summary>Why the Inbox is not shown, when the user should know; null otherwise.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInboxNote))]
+    public partial string? InboxNote { get; private set; }
+
+    public bool HasInboxNote => InboxNote is not null;
+
+    /// <summary>
+    /// Reads the Inbox's count again, e.g. when the tab is shown after an import; the whole tree is read again
+    /// only when the import folder changed. The photos are read again when the Inbox is selected and changed.
+    /// </summary>
+    public async Task RefreshInboxAsync()
+    {
+        try
+        {
+            await RefreshInboxCoreAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"The Inbox could not be read again: {ex.Message}";
+        }
+    }
+
+    private async Task RefreshInboxCoreAsync()
+    {
+        if (IsBusy || LibraryFolder is not { } library)
+        {
+            return;
+        }
+
+        var (path, note) = ResolveInbox(library);
+        if (!PathUtil.Comparer.Equals(path ?? string.Empty, Inbox?.Path ?? string.Empty) || note != InboxNote)
+        {
+            await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true);
+            return;
+        }
+
+        if (Inbox is not { } inbox)
+        {
+            return;
+        }
+
+        var count = await Task.Run(() => ListInboxFiles(inbox.Path, library, problems: null).Count);
+        if (count != inbox.PhotoCount && !IsBusy)
+        {
+            inbox.PhotoCount = count;
+            if (ReferenceEquals(SelectedFolder, inbox))
+            {
+                await LoadPhotosAsync(inbox);
+            }
+        }
+    }
+
+    /// <summary>The Inbox folder to show, or null with why not (null when there is nothing to say).</summary>
+    private (string? Path, string? Note) ResolveInbox(string library)
+    {
+        if (_inboxFolder?.Invoke() is not { Length: > 0 } folder)
+        {
+            return (null, null);
+        }
+
+        var inbox = PathUtil.Normalize(folder);
+        if (PathUtil.Comparer.Equals(inbox, PathUtil.Normalize(library)))
+        {
+            return (null, "The Inbox is not shown: the import folder is the photo folder itself. " +
+                          "Choose another destination on the Import tab to sort imported photos from an Inbox.");
+        }
+
+        return Directory.Exists(inbox) ? (inbox, null) : (null, null); // nothing imported yet
+    }
+
+    /// <summary>
+    /// The photos and videos in the Inbox and its subfolders, except the library's (when the library is inside
+    /// the Inbox). Hidden and system folders and files, and symbolic links, are skipped, as in the tree.
+    /// </summary>
+    internal static List<FileInfo> ListInboxFiles(string inbox, string library, List<string>? problems)
+    {
+        var files = new List<FileInfo>();
+        var libraryPath = PathUtil.Normalize(library);
+        var folders = new Stack<DirectoryInfo>();
+        folders.Push(new DirectoryInfo(inbox));
+        while (folders.Count > 0)
+        {
+            var folder = folders.Pop();
+            try
+            {
+                foreach (var entry in folder.EnumerateFileSystemInfos())
+                {
+                    if (entry.LinkTarget is not null || entry.Attributes.HasFlag(FileAttributes.Hidden) ||
+                        entry.Attributes.HasFlag(FileAttributes.System))
+                    {
+                        continue;
+                    }
+
+                    if (entry is DirectoryInfo subfolder)
+                    {
+                        if (!PathUtil.Comparer.Equals(PathUtil.Normalize(subfolder.FullName), libraryPath))
+                        {
+                            folders.Push(subfolder);
+                        }
+                    }
+                    else if (entry is FileInfo file && MediaFormats.IsSupported(file.Name))
+                    {
+                        files.Add(file);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                problems?.Add($"{folder.FullName}: could not be read: {ex.Message}");
+            }
+        }
+
+        return files;
+    }
+
+    /// <summary>After photos left the Inbox (moved or to the trash), moves the Inbox folders this emptied to the trash.</summary>
+    private async Task TrashEmptiedInboxFoldersAsync(SortFolderViewModel source, IEnumerable<string> removedFiles)
+    {
+        if (!source.IsInbox || LibraryFolder is not { } library)
+        {
+            return;
+        }
+
+        var folders = removedFiles.Select(Path.GetDirectoryName).OfType<string>().Distinct(PathUtil.Comparer).ToList();
+        if (folders.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var problem in await _sorter.MoveEmptiedFoldersToTrashAsync(source.Path, folders, [library]))
+            {
+                AddProblem(problem);
+            }
+        }
+        catch (Exception ex)
+        {
+            AddProblem($"Emptied folders in the Inbox could not be moved to the trash: {ex.Message}");
+        }
+    }
+}
