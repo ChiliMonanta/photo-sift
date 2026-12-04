@@ -30,23 +30,29 @@ public sealed class ImportViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task A_found_phone_is_selected_and_copied_and_a_second_run_finds_nothing_new()
+    public async Task A_found_phone_is_selected_and_copied_and_a_second_check_shows_its_files_in_the_destination()
     {
         await _vm.RefreshPhonesCommand.ExecuteAsync(null);
         Assert.Equal("Pixel 8 (Google Pixel 8)", _vm.SelectedSource?.Label);
 
         await _vm.CheckCommand.ExecuteAsync(null);
-        Assert.StartsWith("2 new files (", _vm.SummaryText);
-        Assert.EndsWith(" · 0 already in the destination folder", _vm.SummaryText);
+        Assert.StartsWith("2 files on the source (", _vm.SummaryText);
+        Assert.Contains(" · 0 in the destination folder · 2 not copied (", _vm.SummaryText);
+        Assert.All(_vm.Files, f => Assert.Equal("Not copied", f.StateText));
 
         await _vm.StartCommand.ExecuteAsync(null);
         Assert.Equal("Import finished: 2 copied.", _vm.StatusText);
         Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/IMG_1.jpg")));
         Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/VID_1.mp4")));
+        Assert.All(_vm.Files, f => Assert.Equal("Copied", f.StateText)); // the list stays, with each file's state
+        Assert.All(_vm.Files, f => Assert.False(f.IsSelected));
 
-        await _vm.StartCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
         Assert.Equal("Everything on this source is already in the destination folder.", _vm.StatusText);
-        Assert.StartsWith("0 new files", _vm.SummaryText);
+        Assert.Equal(2, _vm.Files.Count); // still listed, not hidden
+        Assert.All(_vm.Files, f => Assert.Equal("In destination", f.StateText));
+        Assert.All(_vm.Files, f => Assert.False(f.IsSelected));
+        Assert.Contains(" · 2 in the destination folder · 0 not copied (", _vm.SummaryText);
     }
 
     [Fact]

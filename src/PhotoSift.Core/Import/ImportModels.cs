@@ -85,7 +85,14 @@ public sealed class ImportPlan
     /// <summary>The folder the copies go in; each source gets its own subfolder.</summary>
     public required string DestinationRoot { get; init; }
 
+    /// <summary>Every photo and video on the source, whether or not the destination has it.</summary>
+    public required IReadOnlyList<ImportItem> Files { get; init; }
+
+    /// <summary>The files copied (the ones not in the destination, unless chosen otherwise with <see cref="PhotoImporter.Narrow"/>).</summary>
     public required IReadOnlyList<ImportItem> ToCopy { get; init; }
+
+    /// <summary>The paths on the source of the files the destination has already (same path and size).</summary>
+    public required IReadOnlySet<string> InDestination { get; init; }
 
     /// <summary>Files the destination has already (same path and size, see <see cref="PhotoImporter.FindCopy"/>); they are not read again.</summary>
     public required int AlreadyCopied { get; init; }

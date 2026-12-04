@@ -211,6 +211,8 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.Equal("Import finished: 3 copied. 3 file(s) deleted from Pixel 8.", vm.StatusText);
         Assert.True(File.Exists(Copy("IMG_1.jpg")));
         Assert.Empty(_phone.Paths);
+        Assert.All(vm.Files, f => Assert.Equal("Removed from source", f.StateText)); // still listed, marked
+        Assert.All(vm.Files, f => Assert.False(f.CanSelect));
     }
 
     [Fact]

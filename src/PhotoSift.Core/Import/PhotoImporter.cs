@@ -51,9 +51,10 @@ public sealed class PhotoImporter(
         var sourceFolder = Path.Combine(destinationRoot, SafeName(source.DisplayName));
         var interrupted = RemovePartialFiles(sourceFolder);
 
+        var files = new List<ImportItem>();
         var toCopy = new List<ImportItem>();
+        var inDestination = new HashSet<string>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var alreadyCopied = 0;
         await foreach (var item in source.EnumerateAsync(found, cancellationToken).ConfigureAwait(false))
         {
             if (!MediaFormats.IsSupported(item.FileName) || !seen.Add(item.RelativePath))
@@ -61,39 +62,45 @@ public sealed class PhotoImporter(
                 continue;
             }
 
+            files.Add(item);
             if (FindCopy(sourceFolder, item) is not null)
             {
-                alreadyCopied++;
-                continue;
+                inDestination.Add(item.RelativePath);
             }
-
-            toCopy.Add(item);
+            else
+            {
+                toCopy.Add(item);
+            }
         }
 
         return new ImportPlan
         {
             Source = source,
             DestinationRoot = destinationRoot,
+            Files = files,
             ToCopy = toCopy,
-            AlreadyCopied = alreadyCopied,
+            InDestination = inDestination,
+            AlreadyCopied = inDestination.Count,
             Interrupted = interrupted,
             Problem = CheckDestination(source, destinationRoot, toCopy.Sum(i => i.Size)),
         };
     }
 
     /// <summary>
-    /// The same plan, but copying only <paramref name="selected"/> (files of the plan; others are
-    /// ignored). The destination is checked again, since fewer files may fit where all did not.
+    /// The same plan, but copying exactly <paramref name="selected"/> (files of the plan, also ones the destination
+    /// has; others are ignored). The destination is checked again, since fewer files may fit where all did not.
     /// </summary>
     public ImportPlan Narrow(ImportPlan plan, IEnumerable<ImportItem> selected)
     {
         var keep = selected.Select(i => i.RelativePath).ToHashSet(StringComparer.Ordinal);
-        var toCopy = plan.ToCopy.Where(i => keep.Contains(i.RelativePath)).ToList();
+        var toCopy = plan.Files.Where(i => keep.Contains(i.RelativePath)).ToList();
         return new ImportPlan
         {
             Source = plan.Source,
             DestinationRoot = plan.DestinationRoot,
+            Files = plan.Files,
             ToCopy = toCopy,
+            InDestination = plan.InDestination,
             AlreadyCopied = plan.AlreadyCopied,
             Interrupted = plan.Interrupted,
             Problem = CheckDestination(plan.Source, plan.DestinationRoot, toCopy.Sum(i => i.Size)),

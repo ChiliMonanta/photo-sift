@@ -60,14 +60,14 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<string> Problems { get; } = [];
 
-    /// <summary>The new files found by Check, newest first; only the selected ones are copied.</summary>
+    /// <summary>Every file on the source found by Check, newest first, with its state; only the selected ones are copied.</summary>
     public ObservableCollection<ImportFileViewModel> Files { get; } = [];
 
     public bool HasFiles => Files.Count > 0;
 
     public int SelectedCount => Files.Count(f => f.IsSelected);
 
-    public string SelectionText => $"{SelectedCount:N0} of {Files.Count:N0} new files selected " +
+    public string SelectionText => $"{SelectedCount:N0} of {Files.Count:N0} files selected " +
                                    $"({Formatting.FileSize(Files.Where(f => f.IsSelected).Sum(f => f.Item.Size))})";
 
     public IReadOnlyList<int> SamplePercents { get; } = [5, 10, 25, 50];
@@ -252,7 +252,6 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         _copyConfirmed = false;
         IsConfirmingCopy = false;
         IsBusy = true;
-        var started = false;
         try
         {
             var checkedPlan = _plan ?? await PlanAsync(cancellationToken);
@@ -261,34 +260,38 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            if (checkedPlan.ToCopy.Count == 0)
+            if (checkedPlan.Files.Count == 0)
             {
-                StatusText = checkedPlan.Problem ?? "Everything on this source is already in the destination folder.";
-                if (checkedPlan.Problem is null && RemoveAfterCopy)
+                StatusText = checkedPlan.Problem ?? "There are no photos or videos on this source.";
+                return;
+            }
+
+            var selected = Files.Where(f => f.IsSelected && f.CanSelect).Select(f => f.Item).ToList();
+            if (selected.Count == 0)
+            {
+                if (RemoveAfterCopy)
                 {
-                    started = true;
-                    await RemoveCopiedAfterCopyAsync(checkedPlan.Source, StatusText, null, cancellationToken);
+                    // Nothing to copy: only remove the files whose copies in the destination are verified.
+                    await RemoveCopiedAfterCopyAsync(checkedPlan.Source,
+                        checkedPlan.ToCopy.Count == 0 ? "Everything on this source is already in the destination folder." : "Nothing was selected to copy.",
+                        null, cancellationToken);
+                }
+                else
+                {
+                    StatusText = "Select the files to copy.";
                 }
 
                 return;
             }
 
-            var selected = Files.Where(f => f.IsSelected).Select(f => f.Item).ToList();
-            if (selected.Count == 0)
-            {
-                StatusText = "Select the files to copy.";
-                return;
-            }
-
             // Fewer files may fit where all did not, so the destination is checked again.
-            var plan = selected.Count == checkedPlan.ToCopy.Count ? checkedPlan : _importer.Narrow(checkedPlan, selected);
+            var plan = _importer.Narrow(checkedPlan, selected);
             if (plan.Problem is { } problem)
             {
                 StatusText = problem;
                 return;
             }
 
-            started = true;
             IsCopying = true;
             IsProgressIndeterminate = false;
             ProgressMaximum = Math.Max(1, plan.BytesToCopy);
@@ -326,34 +329,32 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            // After a copy, the next Start plans again, so it continues with whatever is left. Before
-            // one (e.g. not enough space for the selection), the list and selection stay to be changed.
-            if (started || _plan?.ToCopy.Count == 0)
-            {
-                ResetPlan();
-            }
-
+            // The list stays, with each file's new state; Check reads the source again.
             IsCopying = false;
             IsBusy = false;
         }
     }
 
     private bool CanStart() => SelectedSource is not null && !string.IsNullOrEmpty(DestinationFolder) && !IsBusy &&
-                               (Files.Count == 0 || SelectedCount > 0);
+                               (Files.Count == 0 || SelectedCount > 0 || RemoveAfterCopy);
 
     // ---- Choosing files ------------------------------------------------------------------
 
     [RelayCommand(CanExecute = nameof(CanSelect))]
-    private void SelectAll() => Select(_ => true);
+    private void SelectAll() => Select(f => f.CanSelect);
 
     [RelayCommand(CanExecute = nameof(CanSelect))]
     private void SelectNone() => Select(_ => false);
 
-    /// <summary>Selects <see cref="SamplePercent"/> % of the files (newest, or spread over time), and nothing else.</summary>
+    /// <summary>
+    /// Selects <see cref="SamplePercent"/> % of the files not in the destination yet (newest, or spread over time),
+    /// and nothing else.
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanSelect))]
     private void SelectSample()
     {
-        var sample = ImportSelection.Sample(Files.Select(f => f.Item).ToList(), SamplePercent, SampleKind.Kind)
+        var notCopied = Files.Where(f => f.State is ImportFileState.NotCopied or ImportFileState.Failed).Select(f => f.Item).ToList();
+        var sample = ImportSelection.Sample(notCopied, SamplePercent, SampleKind.Kind)
             .Select(i => i.RelativePath)
             .ToHashSet(StringComparer.Ordinal);
         Select(f => sample.Contains(f.Item.RelativePath));
@@ -391,15 +392,30 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         StartCommand.NotifyCanExecuteChanged();
     }
 
-    private void ShowFiles(IReadOnlyList<ImportItem> items)
+    /// <summary>Lists every file on the source, newest first; the ones not in the destination are selected.</summary>
+    private void ShowFiles(ImportPlan plan)
     {
         Files.Clear();
-        foreach (var item in items.OrderByDescending(i => i.ModifiedUtc ?? DateTime.MinValue).ThenBy(i => i.RelativePath, StringComparer.Ordinal))
+        foreach (var item in plan.Files.OrderByDescending(i => i.ModifiedUtc ?? DateTime.MinValue).ThenBy(i => i.RelativePath, StringComparer.Ordinal))
         {
-            Files.Add(new ImportFileViewModel(item, OnSelectionChanged));
+            Files.Add(new ImportFileViewModel(item, plan.InDestination.Contains(item.RelativePath), OnSelectionChanged));
         }
 
         OnFilesChanged();
+        UpdateSummary();
+    }
+
+    /// <summary>"120 files on Pixel 8 (2.1 GB) · 100 in the destination folder · 20 not copied", from the rows' states.</summary>
+    private void UpdateSummary()
+    {
+        var onSource = Files.Where(f => f.State != ImportFileState.Removed).ToList();
+        var done = onSource.Count(f => f.IsDone);
+        var notCopied = onSource.Where(f => !f.IsDone).ToList();
+        var removed = Files.Count - onSource.Count;
+        SummaryText = $"{onSource.Count:N0} files on the source ({Formatting.FileSize(onSource.Sum(f => f.Item.Size))}) · " +
+                      $"{done:N0} in the destination folder · " +
+                      $"{notCopied.Count:N0} not copied ({Formatting.FileSize(notCopied.Sum(f => f.Item.Size))})" +
+                      (removed > 0 ? $" · {removed:N0} removed from the source" : string.Empty);
     }
 
     private void OnFilesChanged()
@@ -446,10 +462,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
             _plan = plan;
             source = null; // owned by the plan now
-            ShowFiles(plan.ToCopy);
-
-            SummaryText = $"{plan.ToCopy.Count:N0} new files ({Formatting.FileSize(plan.BytesToCopy)}) · " +
-                          $"{plan.AlreadyCopied:N0} already in the destination folder";
+            ShowFiles(plan);
             foreach (var interrupted in plan.Interrupted)
             {
                 AddProblem($"The copy of {interrupted} was interrupted last time. The incomplete copy was removed; it is copied again.");
@@ -459,9 +472,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                 ? plan.ToCopy.Count > 0 && problem.StartsWith("Not enough free space", StringComparison.Ordinal)
                     ? $"{problem} Select fewer files, or choose another destination."
                     : problem
-                : plan.ToCopy.Count == 0
-                    ? "Everything on this source is already in the destination folder."
-                    : "Choose the files to copy below, then click Start copy. All new files are selected at first.";
+                : plan.Files.Count == 0
+                    ? "There are no photos or videos on this source."
+                    : plan.ToCopy.Count == 0
+                        ? "Everything on this source is already in the destination folder."
+                        : "Choose the files to copy below, then click Start copy. The files not in the destination folder are selected at first.";
             return plan;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -496,6 +511,24 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
     private void ShowReport(ImportReport report)
     {
+        var rows = Files.ToDictionary(f => f.Item.RelativePath, StringComparer.Ordinal);
+        foreach (var outcome in report.Outcomes)
+        {
+            if (rows.TryGetValue(outcome.Item.RelativePath, out var row))
+            {
+                row.State = outcome.Status switch
+                {
+                    ImportStatus.Copied => ImportFileState.Copied,
+                    ImportStatus.AlreadyThere => ImportFileState.InDestination,
+                    _ => ImportFileState.Failed,
+                };
+                row.FailReason = outcome.Reason;
+                row.IsSelected = outcome.Status == ImportStatus.Failed; // failed files stay selected, to try again
+            }
+        }
+
+        UpdateSummary();
+
         foreach (var failed in report.Outcomes.Where(o => o.Status == ImportStatus.Failed))
         {
             AddProblem($"{failed.Item.RelativePath}: {failed.Reason}");
@@ -573,6 +606,15 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             AddProblem(problem);
         }
 
+        var removedPaths = report.RemovedPaths.ToHashSet(StringComparer.Ordinal);
+        foreach (var row in Files.Where(f => removedPaths.Contains(f.Item.RelativePath)))
+        {
+            row.State = ImportFileState.Removed;
+            row.IsSelected = false;
+        }
+
+        UpdateSummary();
+        OnSelectionChanged(null);
         var where = plan.Source.RemovesPermanently ? $"deleted from {plan.Source.DisplayName}" : "moved to the trash";
         var done = $"{report.Removed:N0} file(s) {where}" +
                    (report.Problems.Count > 0 ? $"; {report.Problems.Count:N0} kept (see Problems)" : string.Empty) + ".";
@@ -644,7 +686,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial bool RemoveAfterCopy { get; set; }
 
-    partial void OnRemoveAfterCopyChanged(bool value) => _settings.SetSetting(RemoveAfterCopySetting, value ? "true" : "false");
+    partial void OnRemoveAfterCopyChanged(bool value)
+    {
+        _settings.SetSetting(RemoveAfterCopySetting, value ? "true" : "false");
+        StartCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>Asking before a copy that removes files from the source afterwards.</summary>
     [ObservableProperty]
