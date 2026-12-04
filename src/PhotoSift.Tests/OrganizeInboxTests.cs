@@ -40,6 +40,7 @@ public sealed class OrganizeInboxTests : IDisposable
         var vm = new SortViewModel(new PhotoSorter(trash: _trash), new NoPicker(), new ThumbnailLoader(), _settings,
             inboxFolder: () => _inbox);
         await vm.InitializeAsync();
+        await vm.PhotosTask; // the photos load in the background, as on the UI thread
         return vm;
     }
 

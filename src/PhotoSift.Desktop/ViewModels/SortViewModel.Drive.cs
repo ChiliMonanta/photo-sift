@@ -214,6 +214,9 @@ public sealed partial class SortViewModel
 
         var token = run.Token;
         IsComparing = true;
+
+        // Progress reports arrive later than they were sent: one from a step that is over must not replace newer text.
+        var step = Step.Reading;
         try
         {
             if (readDrive || _listing is null || _listing.FolderId != pairing.FolderId || _listingAccount != account.PermissionId)
@@ -221,7 +224,7 @@ public sealed partial class SortViewModel
                 DriveStatusText = "Reading the Google Drive folder…";
                 var read = new Progress<int>(n =>
                 {
-                    if (!token.IsCancellationRequested && IsComparing)
+                    if (!token.IsCancellationRequested && step == Step.Reading)
                     {
                         DriveStatusText = $"Reading the Google Drive folder… {n:N0} photos and videos";
                     }
@@ -233,9 +236,10 @@ public sealed partial class SortViewModel
                 _listingAccount = account.PermissionId;
             }
 
+            step = Step.Comparing;
             var hashed = new Progress<(int Done, int Total)>(p =>
             {
-                if (!token.IsCancellationRequested && IsComparing && p.Done % 25 == 0)
+                if (!token.IsCancellationRequested && step == Step.Comparing && p.Done % 25 == 0)
                 {
                     DriveStatusText = $"Comparing with Google Drive… {p.Done:N0} of {p.Total:N0} photos and videos";
                 }
@@ -245,6 +249,7 @@ public sealed partial class SortViewModel
             var comparison = await Task.Run(() => DriveMirror.CompareAsync(library, exclude, current, drive.Cache, drive.Hasher, hashed, token,
                 exclude is null ? null : ListInboxFiles(exclude, library, problems: null)), token);
             token.ThrowIfCancellationRequested();
+            step = Step.Done;
             if (!PathUtil.Comparer.Equals(library, LibraryFolder ?? string.Empty))
             {
                 return; // another library was chosen meanwhile
@@ -278,6 +283,13 @@ public sealed partial class SortViewModel
                 IsComparing = false;
             }
         }
+    }
+
+    private enum Step
+    {
+        Reading,
+        Comparing,
+        Done,
     }
 
     /// <summary>Shows the comparison: folder badges, folders only in Drive, and the selected folder's photos.</summary>
