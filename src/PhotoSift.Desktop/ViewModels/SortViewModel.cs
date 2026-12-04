@@ -134,6 +134,9 @@ public sealed partial class SortViewModel : ObservableObject
 
     public int SelectedCount => Photos.Count(p => p.IsSelected);
 
+    /// <summary>The selected folder's photos being read (to wait for them).</summary>
+    public Task PhotosTask { get; private set; } = Task.CompletedTask;
+
     // ---- Library and folders ------------------------------------------------------------
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
@@ -332,7 +335,7 @@ public sealed partial class SortViewModel : ObservableObject
         }
 
         FolderToDelete = null;
-        _ = LoadPhotosAsync(value);
+        PhotosTask = LoadPhotosAsync(value);
         RememberView();
     }
 

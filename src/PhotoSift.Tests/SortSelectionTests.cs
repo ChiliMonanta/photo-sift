@@ -460,7 +460,8 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal("Moved \"Inbox\" into \"Photos/Trips/2024\".", _vm.StatusText);
         Assert.Equal(1, focusRequests);
 
-        // And back out, onto the photo folder.
+        // And back out, onto the photo folder (once its photos are read: reading them keeps the folder open on Windows).
+        await _vm.PhotosTask;
         await _vm.DropFolderAsync(FolderNamed("Photos/Trips/2024/Inbox"), _vm.Folders[0]);
         Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox")));
     }

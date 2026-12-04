@@ -66,6 +66,7 @@ public sealed class OrganizeUploadTests : IDisposable
             drive: new OrganizeDrive(_session, _cache, new Md5FileHasher(), _ => Task.FromResult<DriveFolderChoice?>(choice),
                 new DriveUploader(_journal, hashCache: _cache), _busy.Add));
         await vm.InitializeAsync();
+        await vm.PhotosTask; // the photos load in the background, as on the UI thread
         await vm.DriveTask;
         await vm.ChangeDriveFolderCommand.ExecuteAsync(null);
         await vm.DriveTask;

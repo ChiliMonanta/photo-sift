@@ -59,6 +59,7 @@ public sealed class OrganizeDriveTests : IDisposable
         var vm = new SortViewModel(new PhotoSorter(_cache, new FakeTrashService()), new NoPicker(), new ThumbnailLoader(), _settings,
             drive: new OrganizeDrive(_session, _cache, new Md5FileHasher(), _ => Task.FromResult(_choice)));
         await vm.InitializeAsync();
+        await vm.PhotosTask; // the photos load in the background, as on the UI thread
         await vm.DriveTask;
         if (pair)
         {
@@ -332,6 +333,7 @@ public sealed class OrganizeDriveTests : IDisposable
         _settings.Values["sort.library"] = _temp.PathOf("Photos");
         var vm = new SortViewModel(new PhotoSorter(_cache, new FakeTrashService()), new NoPicker(), new ThumbnailLoader(), _settings);
         await vm.InitializeAsync();
+        await vm.PhotosTask; // the photos load in the background, as on the UI thread
         await vm.DriveTask;
 
         await SelectAsync(vm, Folder(vm, "Summer"), 2);
