@@ -29,9 +29,11 @@ public sealed partial class SortViewModel
             {
                 if (JsonSerializer.Deserialize<RememberedView>(json) is { } view)
                 {
-                    select = view.Inbox ? _inboxFolder?.Invoke() : view.Selected is { } selected ? InLibrary(library, selected) : null;
+                    select = view.Inbox ? InboxFolderPath
+                        : view.Selected is { } selected ? selected == OutboxPath || IsDrivePath(selected) ? selected : InLibrary(library, selected)
+                        : null;
                     _restoredExpanded = (view.Expanded ?? [])
-                        .Select(relative => InLibrary(library, relative))
+                        .Select(relative => IsDrivePath(relative) ? relative : InLibrary(library, relative))
                         .OfType<string>()
                         .ToHashSet(PathUtil.Comparer);
                 }
@@ -58,9 +60,9 @@ public sealed partial class SortViewModel
         }
 
         var view = new RememberedView(
-            selected.IsInbox ? null : selected.IsUploadQueue ? "." : Path.GetRelativePath(library, selected.Path),
+            selected.IsInbox ? null : selected.IsOutbox || selected.IsDrive ? selected.Path : Path.GetRelativePath(library, selected.Path),
             AllFolders.Where(f => f.IsExpanded && f.Parent is not null && !f.IsNew)
-                .Select(f => Path.GetRelativePath(library, f.Path))
+                .Select(f => f.IsDrive ? f.Path : Path.GetRelativePath(library, f.Path))
                 .ToArray(),
             selected.IsInbox);
         _settings.SetSetting(ViewSettingPrefix + library, JsonSerializer.Serialize(view));

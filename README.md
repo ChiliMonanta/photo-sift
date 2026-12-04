@@ -26,9 +26,7 @@ Browse your photos as thumbnails and drag them into folders, or select them and 
 
 ### ☁️ Back up to Google Drive
 
-Drag a folder onto a Google Drive folder and choose: put the photos into that folder, or create a new folder for them. Photos that are already in Drive are skipped — even if they have another name or sit in another folder — so nothing ends up there twice. Uploads are fast (several files at a time), show their speed as they go, and can be stopped and resumed at any time. Every uploaded file is checked against the original. Once your photos are safely in Drive, PhotoSift can move them off your computer to free space.
-
-![Uploading folders to Google Drive, with the upload speed over time](docs/images/upload-to-google-drive.png)
+Your Google Drive folder sits right in the folder tree, next to the folders on your computer. Drag photos from the Inbox onto a Drive folder and they wait there in the **Outbox**, marked as not uploaded yet, until you click **Upload** — after a review of exactly what will be sent. Photos that are already in Drive are skipped — even if they have another name or sit in another folder — so nothing ends up there twice. Uploads are fast (several files at a time) and can be stopped and resumed at any time. Every uploaded file is checked against the original. Once your photos are safely in Drive, PhotoSift can move them off your computer to free space.
 
 ## Safe by design
 

@@ -11,38 +11,30 @@ using PhotoSift.Core.Upload;
 
 namespace PhotoSift.Desktop.ViewModels;
 
-/// <summary>What Organize needs to compare the library with Google Drive.</summary>
+/// <summary>What Organize needs for its Google Drive part.</summary>
 /// <param name="ChooseFolder">Lets the user choose a folder in My Drive (with a hint); null when closed without choosing.</param>
-/// <param name="Uploader">Uploads the Upload queue (the Upload tab's engine); null when the upload journal could not be opened.</param>
+/// <param name="Uploader">Uploads the Outbox; null when the upload journal could not be opened.</param>
 /// <param name="SetBusy">Tells the app an upload runs (Google Drive cannot be disconnected meanwhile).</param>
-/// <param name="Remover">Moves uploaded photos to the OS trash after upload (stage 4); null keeps everything on this computer.</param>
 public sealed record OrganizeDrive(
     IDriveSession Session,
     IHashCache Cache,
     IFileHasher Hasher,
     Func<string, Task<DriveFolderChoice?>> ChooseFolder,
     DriveUploader? Uploader = null,
-    Action<bool>? SetBusy = null,
-    UploadedFilesRemover? Remover = null);
-
-/// <summary>Which photos of a folder are shown, once the library is compared with Google Drive.</summary>
-public enum PhotoFilter
-{
-    All,
-    NotInDrive,
-    OnlyInDrive,
-    OnBoth,
-}
+    Action<bool>? SetBusy = null);
 
 /// <summary>
-/// Organize, stage 2: the library paired with a Google Drive folder. The Drive folder is read (metadata only)
-/// when the tab is shown and on Refresh, and compared with the library by relative path and MD5. Folders get
-/// a badge, Drive folders that are not on this computer are added to the tree, and a folder's photos can be
-/// filtered by where they are. Nothing in Drive is changed; photos only in Drive are shown, read-only.
+/// Organize's Google Drive part: a Drive folder chosen by the user is shown in the tree below the photo folder, with
+/// its subfolders and photos (read when the tab is shown and on Refresh; metadata and Drive's previews only).
+/// Photos dropped on a Drive folder wait in the Outbox and show there as placeholders until Upload. Inbox photos
+/// whose contents are anywhere in the Drive folder are marked. Nothing in Drive changes except by uploading.
 /// </summary>
 public sealed partial class SortViewModel
 {
     private const string PairingSetting = "organize.drive";
+
+    /// <summary>The start of the paths of folders in the Drive part of the tree ("drive:/2024/Summer").</summary>
+    internal const string DrivePathPrefix = "drive:/";
 
     /// <summary>How long a Drive listing is used again when the tab is shown, before Drive is read again.</summary>
     internal static readonly TimeSpan DriveListingLifetime = TimeSpan.FromMinutes(2);
@@ -50,76 +42,47 @@ public sealed partial class SortViewModel
     private readonly OrganizeDrive? _drive;
     private DriveListing? _listing;
     private string? _listingAccount;
-    private LibraryComparison? _comparison;
+    private DriveMatch? _inboxMatch;
     private CancellationTokenSource? _driveRun;
     private Task _driveTask = Task.CompletedTask;
-    private string? _wantedDriveOnlyFolder;
+    private string? _wantedDriveFolder;
+    private readonly HashSet<string> _driveExpanded = new(StringComparer.OrdinalIgnoreCase);
 
-    // All photos of the selected folder (with the ones only in Drive); Photos shows the ones the filter lets through.
+    // All photos of the selected folder; Photos shows them.
     private List<SortPhotoViewModel> _folderPhotos = [];
 
     /// <summary>Whether Organize can use Google Drive at all (the Drive part of the tab is shown).</summary>
     public bool IsDriveAvailable => _drive is not null;
 
-    /// <summary>The Drive folder the library is paired with, for the connected account; null when none.</summary>
+    /// <summary>The Drive folder shown in the tree, for the connected account; null when none.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DriveFolderText))]
     public partial DrivePairing? DriveFolder { get; private set; }
 
     public string DriveFolderText => DriveFolder?.DisplayPath
                                      ?? (_drive?.Session.Account is null
-                                         ? "Not connected. Connect Google Drive on the Find duplicates or Upload tab to compare this photo folder with a Drive folder."
-                                         : "Not paired. Click Change… to choose the Google Drive folder that keeps this photo folder.");
+                                         ? "Not connected. Connect Google Drive on the Find duplicates tab to sort photos into Drive folders."
+                                         : "Not chosen. Click Change… to choose the Google Drive folder to sort photos into.");
 
-    /// <summary>Reading Drive, comparing, the result, or why it failed.</summary>
+    /// <summary>Reading Drive, the result, or why it failed.</summary>
     [ObservableProperty]
     public partial string DriveStatusText { get; private set; } = string.Empty;
 
-    /// <summary>Whether the library is compared with Drive, so badges, the legend and the filters are shown.</summary>
+    /// <summary>The Drive folder is read and shown in the tree.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasPhotoFilters))]
     public partial bool HasDriveStatus { get; private set; }
 
-    /// <summary>The Drive folder is being read, or the photos are being compared.</summary>
+    /// <summary>The Drive folder is being read, or the Inbox's photos are being looked for in it.</summary>
     [ObservableProperty]
     public partial bool IsComparing { get; private set; }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsFilterAll), nameof(IsFilterNotInDrive), nameof(IsFilterOnlyInDrive), nameof(IsFilterOnBoth))]
-    public partial PhotoFilter Filter { get; set; }
-
-    partial void OnFilterChanged(PhotoFilter value) => ApplyFilter();
-
-    public bool IsFilterAll { get => Filter == PhotoFilter.All; set { if (value) Filter = PhotoFilter.All; } }
-
-    public bool IsFilterNotInDrive { get => Filter == PhotoFilter.NotInDrive; set { if (value) Filter = PhotoFilter.NotInDrive; } }
-
-    public bool IsFilterOnlyInDrive { get => Filter == PhotoFilter.OnlyInDrive; set { if (value) Filter = PhotoFilter.OnlyInDrive; } }
-
-    public bool IsFilterOnBoth { get => Filter == PhotoFilter.OnBoth; set { if (value) Filter = PhotoFilter.OnBoth; } }
-
-    /// <summary>The filters are shown for a library folder (not the Inbox) once the library is compared.</summary>
-    public bool HasPhotoFilters => HasDriveStatus && SelectedFolder is { IsSpecial: false };
-
-    [ObservableProperty]
-    public partial string FilterAllText { get; private set; } = "All";
-
-    [ObservableProperty]
-    public partial string FilterNotInDriveText { get; private set; } = "Not in Drive yet";
-
-    [ObservableProperty]
-    public partial string FilterOnlyInDriveText { get; private set; } = "Only in Drive";
-
-    [ObservableProperty]
-    public partial string FilterOnBothText { get; private set; } = "On both";
-
-    /// <summary>E.g. "4 not in Drive yet · 10 on both · 2 only in Drive" for the selected folder.</summary>
+    /// <summary>E.g. "4 already in Drive · 10 new" for the Inbox.</summary>
     [ObservableProperty]
     public partial string DriveCountsText { get; private set; } = string.Empty;
 
-    // ---- Pairing ---------------------------------------------------------------------------
+    // ---- Choosing the Drive folder ---------------------------------------------------------
 
-    /// <summary>Chooses the Drive folder paired with the library (remembered per library and Google account).</summary>
+    /// <summary>Chooses the Drive folder shown in the tree (remembered per photo folder and Google account).</summary>
     [RelayCommand(CanExecute = nameof(CanChangeDriveFolder))]
     private async Task ChangeDriveFolderAsync()
     {
@@ -129,7 +92,7 @@ public sealed partial class SortViewModel
         }
 
         var choice = await _drive.ChooseFolder(
-            $"\"Use this folder\" pairs the folder shown above with {library}: its photos are compared with the photos there. Nothing in Google Drive is changed.");
+            "\"Use this folder\" shows the folder above in Organize, to sort photos into it. Nothing in Google Drive is changed until you upload.");
         if (choice is null || _drive.Session.Account?.PermissionId != choice.AccountId)
         {
             return;
@@ -141,11 +104,11 @@ public sealed partial class SortViewModel
         await UpdateDriveStatusAsync(readDrive: true);
     }
 
-    partial void OnDriveFolderChanged(DrivePairing? value) => UpdateKeepMarks();
-
     private bool CanChangeDriveFolder() => _drive?.Session.Account is not null && LibraryFolder is not null;
 
-    /// <summary>Called when Google Drive is connected or disconnected: compares again, or hides the Drive status.</summary>
+    partial void OnDriveFolderChanged(DrivePairing? value) => NotifyOutboxCommands();
+
+    /// <summary>Called when Google Drive is connected or disconnected: reads Drive again, or hides the Drive part.</summary>
     public Task OnDriveConnectionChangedAsync()
     {
         _listing = null;
@@ -185,26 +148,25 @@ public sealed partial class SortViewModel
 
     private sealed record RememberedPairing(string FolderId, string DisplayPath);
 
-    // ---- Comparing -------------------------------------------------------------------------
+    // ---- Reading Drive ---------------------------------------------------------------------
 
-    /// <summary>The comparison running now, or the last one (to wait for it).</summary>
+    /// <summary>The reading running now, or the last one (to wait for it).</summary>
     public Task DriveTask => _driveTask;
 
     /// <summary>
-    /// Compares the library with its paired Drive folder and shows the result. Drive is read again with
-    /// <paramref name="readDrive"/> (or when it was not read yet); otherwise only the local photos are read again,
-    /// e.g. after moving photos. A comparison still running is canceled.
+    /// Shows the Drive folder: read again with <paramref name="readDrive"/> (or when it was not read yet); otherwise
+    /// the tree is built again from the last reading, e.g. after placing photos. A reading still running is canceled.
     /// </summary>
     public Task UpdateDriveStatusAsync(bool readDrive = false)
     {
         _driveRun?.Cancel();
         var run = new CancellationTokenSource();
         _driveRun = run;
-        _driveTask = CompareAsync(readDrive, run);
+        _driveTask = ReadDriveAsync(readDrive, run);
         return _driveTask;
     }
 
-    private async Task CompareAsync(bool readDrive, CancellationTokenSource run)
+    private async Task ReadDriveAsync(bool readDrive, CancellationTokenSource run)
     {
         DriveFolder = LoadPairing();
         ChangeDriveFolderCommand.NotifyCanExecuteChanged();
@@ -214,6 +176,16 @@ public sealed partial class SortViewModel
             ClearDriveStatus();
             DriveStatusText = string.Empty;
             return;
+        }
+
+        if (OpenOutbox(pairing) && Inbox is { } shownInbox)
+        {
+            // Another Outbox: other photos are placed, so the Inbox shows others.
+            shownInbox.PhotoCount = UnplacedInboxFiles(shownInbox.Path, library).Count;
+            if (ReferenceEquals(SelectedFolder, shownInbox))
+            {
+                PhotosTask = LoadPhotosAsync(shownInbox);
+            }
         }
 
         var token = run.Token;
@@ -240,45 +212,50 @@ public sealed partial class SortViewModel
                 _listingAccount = account.PermissionId;
             }
 
+            BuildDriveTree();
+            HasDriveStatus = true;
+            MergeDrivePhotos();
+
+            // The Inbox's photos that are not placed: are they anywhere in the Drive folder already?
             step = Step.Comparing;
             var hashed = new Progress<(int Done, int Total)>(p =>
             {
                 if (!token.IsCancellationRequested && step == Step.Comparing && p.Done % 25 == 0)
                 {
-                    DriveStatusText = $"Comparing with Google Drive… {p.Done:N0} of {p.Total:N0} photos and videos";
+                    DriveStatusText = $"Looking for the Inbox's photos in Google Drive… {p.Done:N0} of {p.Total:N0}";
                 }
             });
-            var exclude = Inbox?.Path;
             var current = _listing;
-            var comparison = await Task.Run(() => DriveMirror.CompareAsync(library, exclude, current, drive.Cache, drive.Hasher, hashed, token,
-                exclude is null ? null : ListInboxFiles(exclude, library, problems: null)), token);
+            var inbox = Inbox?.Path;
+            var match = inbox is null
+                ? null
+                : await Task.Run(() => DriveMirror.MatchAsync(UnplacedInboxFiles(inbox, library), current, drive.Cache, drive.Hasher, hashed, token), token);
             token.ThrowIfCancellationRequested();
             step = Step.Done;
             if (!PathUtil.Comparer.Equals(library, LibraryFolder ?? string.Empty))
             {
-                return; // another library was chosen meanwhile
+                return; // another photo folder was chosen meanwhile
             }
 
-            _comparison = comparison;
-            ApplyDriveStatus();
-            DriveStatusText = comparison.NotInDriveCount == 0
-                ? $"Everything in this photo folder is in Google Drive. {comparison.OnlyInDriveCount:N0} only in Drive."
-                : $"{comparison.NotInDriveCount:N0} not in Drive yet · {comparison.OnBothCount:N0} on both · {comparison.OnlyInDriveCount:N0} only in Drive.";
-            foreach (var problem in comparison.Problems.Where(p => !Problems.Contains(p)))
+            _inboxMatch = match;
+            MergeDrivePhotos();
+            var photos = current.Folders.Values.Sum(f => f.Files.Count);
+            DriveStatusText = $"{photos:N0} photos and videos in Google Drive · {_outbox?.Waiting.Count() ?? 0:N0} waiting in the Outbox.";
+            foreach (var problem in match?.Problems.Where(p => !Problems.Contains(p)) ?? [])
             {
                 AddProblem(problem);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            // A newer comparison replaced this one.
+            // A newer reading replaced this one.
         }
         catch (Exception ex)
         {
             ClearDriveStatus();
             DriveStatusText = ex is DriveApiException { IsNotFound: true }
                 ? $"{pairing.DisplayPath} is no longer in Google Drive. Click Change… to choose another folder."
-                : $"The photo folder could not be compared with Google Drive: {ex.Message}";
+                : $"The Google Drive folder could not be read: {ex.Message}";
         }
         finally
         {
@@ -296,154 +273,223 @@ public sealed partial class SortViewModel
         Done,
     }
 
-    /// <summary>Shows the comparison: folder badges, folders only in Drive, and the selected folder's photos.</summary>
-    private void ApplyDriveStatus()
-    {
-        if (_comparison is not { } comparison || LibraryFolder is not { } library || Library is not { } root)
-        {
-            return;
-        }
-
-        // Folders only in Drive: added below their parent (which may be only in Drive too), removed when gone.
-        var wanted = comparison.Folders.Values.Where(f => !f.OnComputer).Select(f => f.RelativePath)
-            .OrderBy(p => p.Count(c => c == '/')).ToList();
-        var existing = new Dictionary<string, SortFolderViewModel>(StringComparer.OrdinalIgnoreCase);
-        foreach (var folder in Walk(root))
-        {
-            existing.TryAdd(DriveMirror.RelativePathOf(library, folder.Path), folder);
-        }
-
-        foreach (var gone in existing.Values.Where(f => f.IsDriveOnly && !wanted.Contains(DriveMirror.RelativePathOf(library, f.Path), StringComparer.OrdinalIgnoreCase)).ToList())
-        {
-            gone.Parent?.Children.Remove(gone);
-            existing.Remove(DriveMirror.RelativePathOf(library, gone.Path));
-            if (ReferenceEquals(SelectedFolder, gone))
-            {
-                SelectedFolder = root;
-            }
-        }
-
-        foreach (var relative in wanted.Where(r => !existing.ContainsKey(r)))
-        {
-            var slash = relative.LastIndexOf('/');
-            var parentPath = slash < 0 ? string.Empty : relative[..slash];
-            if (!existing.TryGetValue(parentPath, out var parent))
-            {
-                continue;
-            }
-
-            var name = relative[(slash + 1)..];
-            var folder = new SortFolderViewModel(Path.Combine(parent.Path, name), name, parent, 0) { IsDriveOnly = true };
-            InsertSorted(parent.Children, folder);
-            existing[relative] = folder;
-        }
-
-        foreach (var (relative, folder) in existing)
-        {
-            var c = comparison.Get(relative);
-            folder.Drive = c is null
-                ? new FolderDriveState(0, 0, 0, InDrive: false, OnComputer: true)
-                : new FolderDriveState(c.NotInDriveCount, c.OnBothCount, c.OnlyInDrive.Count, c.InDrive, c.OnComputer);
-        }
-
-        HasDriveStatus = true;
-        UpdateUploadQueue();
-        UpdateDownload();
-        if (_wantedDriveOnlyFolder is { } wantedPath &&
-            existing.Values.FirstOrDefault(f => f.IsDriveOnly && PathUtil.Comparer.Equals(f.Path, wantedPath)) is { } restored)
-        {
-            _wantedDriveOnlyFolder = null;
-            SelectedFolder = restored;
-            ExpandTo(restored);
-        }
-
-        MergeDrivePhotos();
-    }
-
-    /// <summary>Hides everything about Drive (not connected, not paired, or the comparison failed).</summary>
+    /// <summary>Hides everything about Drive (not connected, no Drive folder chosen, or it could not be read).</summary>
     private void ClearDriveStatus()
     {
-        _comparison = null;
+        _inboxMatch = null;
         HasDriveStatus = false;
-        UpdateUploadQueue();
-        UpdateDownload();
-        if (Library is { } root)
+        if (DriveRoot is { } root)
         {
-            foreach (var folder in Walk(root).ToList())
+            var wasSelected = SelectedFolder is { IsDrive: true };
+            Folders.Remove(root);
+            RebuildAllFolders();
+            if (wasSelected)
             {
-                folder.Drive = null;
-                if (folder.IsDriveOnly)
-                {
-                    folder.Parent?.Children.Remove(folder);
-                    if (ReferenceEquals(SelectedFolder, folder))
-                    {
-                        SelectedFolder = root;
-                    }
-                }
+                SelectedFolder = Library;
             }
+        }
+
+        if (DriveFolder is null)
+        {
+            CloseOutbox();
         }
 
         MergeDrivePhotos();
     }
 
-    /// <summary>The library folder (the tree's root below the Inbox).</summary>
-    private SortFolderViewModel? Library => Folders.FirstOrDefault(f => !f.IsSpecial);
+    // ---- The Drive part of the tree ----------------------------------------------------------
+
+    /// <summary>The photo folder on this computer (the tree's root below the Inbox and the Outbox).</summary>
+    private SortFolderViewModel? Library => Folders.FirstOrDefault(f => !f.IsSpecial && !f.IsDrive);
+
+    /// <summary>The Drive folder's row in the tree, or null before it is read.</summary>
+    private SortFolderViewModel? DriveRoot => Folders.FirstOrDefault(f => f.IsDrive);
+
+    internal static bool IsDrivePath(string? path) => path?.StartsWith(DrivePathPrefix, StringComparison.Ordinal) == true;
+
+    private static string DrivePathOf(string relative) => DrivePathPrefix + relative;
 
     private static IEnumerable<SortFolderViewModel> Walk(SortFolderViewModel folder) =>
         folder.Children.SelectMany(Walk).Prepend(folder);
 
+    /// <summary>
+    /// Builds the Drive part of the tree from the last reading and the planned folders. Open folders stay open and
+    /// a selected Drive folder stays selected.
+    /// </summary>
+    private void BuildDriveTree()
+    {
+        if (_listing is not { } listing || DriveFolder is not { } pairing || _outbox is not { } outbox)
+        {
+            return;
+        }
+
+        // Planned folders Drive has now (created by an upload) are planned no more.
+        outbox.RemovePlannedFolders(outbox.PlannedFolders.Where(listing.Folders.ContainsKey));
+
+        var old = DriveRoot;
+        if (old is not null)
+        {
+            foreach (var folder in Walk(old))
+            {
+                if (folder.IsExpanded)
+                {
+                    _driveExpanded.Add(folder.Path);
+                }
+                else
+                {
+                    _driveExpanded.Remove(folder.Path);
+                }
+            }
+        }
+
+        var selectedPath = SelectedFolder is { IsDrive: true } selected ? selected.Path : _wantedDriveFolder;
+        var rootName = $"{(pairing.DisplayPath.Split('/').LastOrDefault() is { Length: > 0 } last ? last : pairing.DisplayPath)} (Google Drive)";
+        var root = new SortFolderViewModel(DrivePathOf(string.Empty), rootName, null, 0) { IsDrive = true, DriveRelative = string.Empty };
+        var byPath = new Dictionary<string, SortFolderViewModel>(StringComparer.OrdinalIgnoreCase) { [string.Empty] = root };
+        var all = listing.Folders.Keys.Where(k => k.Length > 0).Concat(outbox.PlannedFolders).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(p => p.Count(c => c == '/')).ThenBy(p => p, StringComparer.CurrentCultureIgnoreCase).ToList();
+        foreach (var relative in all)
+        {
+            Ensure(relative);
+        }
+
+        SortFolderViewModel Ensure(string relative)
+        {
+            if (byPath.TryGetValue(relative, out var existing))
+            {
+                return existing;
+            }
+
+            var slash = relative.LastIndexOf('/');
+            var parent = Ensure(slash < 0 ? string.Empty : relative[..slash]);
+            var folder = new SortFolderViewModel(DrivePathOf(relative), relative[(slash + 1)..], parent, 0)
+            {
+                IsDrive = true,
+                DriveRelative = relative,
+                IsPlanned = !listing.Folders.ContainsKey(relative),
+            };
+            InsertSorted(parent.Children, folder);
+            byPath[relative] = folder;
+            return folder;
+        }
+
+        foreach (var folder in Walk(root))
+        {
+            folder.IsExpanded = folder.Parent is null || _driveExpanded.Contains(folder.Path);
+        }
+
+        var wasSelected = old is not null && SelectedFolder is { IsDrive: true };
+        if (old is not null)
+        {
+            Folders[Folders.IndexOf(old)] = root;
+        }
+        else
+        {
+            Folders.Add(root);
+        }
+
+        UpdateDriveCounts();
+        RebuildAllFolders();
+        var restore = selectedPath is null ? null : Walk(root).FirstOrDefault(f => string.Equals(f.Path, selectedPath, StringComparison.OrdinalIgnoreCase));
+        if (restore is not null)
+        {
+            _wantedDriveFolder = null;
+            SelectedFolder = restore;
+            ExpandTo(restore);
+        }
+        else if (wasSelected)
+        {
+            SelectedFolder = root; // its folder is gone
+        }
+    }
+
+    /// <summary>Each Drive folder's count: its photos in Drive and the ones waiting to go there ("↑ 3").</summary>
+    private void UpdateDriveCounts()
+    {
+        if (DriveRoot is not { } root)
+        {
+            return;
+        }
+
+        var waiting = (_outbox?.Waiting ?? []).GroupBy(i => i.DriveFolder, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in Walk(root))
+        {
+            var inDrive = _listing?.Folders.GetValueOrDefault(folder.DriveRelative)?.Files.Count ?? 0;
+            folder.WaitingCount = waiting.GetValueOrDefault(folder.DriveRelative);
+            folder.PhotoCount = inDrive + folder.WaitingCount;
+        }
+    }
+
+    /// <summary>A Drive folder for people: "2024 / Summer", or the Drive folder's name for the Drive folder itself.</summary>
+    private string DriveFolderName(string relativePath) =>
+        relativePath.Length > 0
+            ? relativePath.Replace("/", " / ")
+            : DriveFolder?.DisplayPath.Split('/').LastOrDefault() ?? "the Google Drive folder";
+
     // ---- The selected folder's photos ------------------------------------------------------
 
     /// <summary>
-    /// Gives the selected folder's photos their status, adds the ones only in Drive (read-only, with Drive's
-    /// preview) and applies the filter.
+    /// Gives the selected folder's photos their marks: in a Drive folder, Drive's photos (read-only, with Drive's
+    /// preview) and the placeholders of photos waiting to go there; in the Outbox, every placed photo; in the Inbox,
+    /// whether Drive has each photo already; elsewhere, where a placed photo goes.
     /// </summary>
     private void MergeDrivePhotos()
     {
         var folder = SelectedFolder;
-        if (folder is { IsUploadQueue: true })
+        if (folder is { IsDrive: true } or { IsOutbox: true })
         {
-            _folderPhotos = QueuePhotos();
-            foreach (var photo in _folderPhotos)
-            {
-                photo.Status = MirrorStatus.NotInDrive;
-            }
-
-            folder.PhotoCount = _folderPhotos.Count;
-            ApplyFilter();
+            _folderPhotos = folder.IsOutbox ? OutboxPhotos() : DriveFolderPhotos(folder);
+            ShowFolderPhotos();
             return;
         }
 
-        var compared = folder is { IsSpecial: false } && LibraryFolder is { } library && _comparison is { } comparison
-            ? comparison.Get(DriveMirror.RelativePathOf(library, folder.Path))
-            : null;
-        var statuses = compared?.Local.ToDictionary(f => f.Path, f => f.Status, PathUtil.Comparer);
-        foreach (var photo in _folderPhotos.Where(p => !p.IsDriveOnly))
+        foreach (var photo in _folderPhotos)
         {
-            photo.Status = statuses is not null && statuses.TryGetValue(photo.Path, out var status) ? status
-                : compared is not null ? MirrorStatus.NotInDrive // e.g. added after the comparison
-                : null;
+            photo.Placement = _outbox?.Find(photo.Path);
+            photo.Destination = photo.Placement is { } placed ? DriveFolderName(placed.DriveFolder) : null;
         }
 
-        var account = _listingAccount ?? string.Empty;
-        var onlyInDrive = compared?.OnlyInDrive ?? [];
-        var keep = onlyInDrive.Select(f => DriveLocations.File(account, f.Id)).ToHashSet(StringComparer.Ordinal);
-        _folderPhotos.RemoveAll(p => p.IsDriveOnly && !keep.Contains(p.Path));
-        var shown = _folderPhotos.Where(p => p.IsDriveOnly).Select(p => p.Path).ToHashSet(StringComparer.Ordinal);
-        foreach (var item in onlyInDrive.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
-        {
-            var location = DriveLocations.File(account, item.Id);
-            if (!shown.Contains(location))
-            {
-                _folderPhotos.Add(NewPhoto(location, item.Size ?? 0, item.ModifiedUtc, DriveFileOf(location, item)));
-            }
-        }
-
-        ApplyFilter();
+        ShowFolderPhotos();
         if (folder is { IsInbox: true })
         {
             MarkInboxPhotos();
         }
+        else
+        {
+            DriveCountsText = string.Empty;
+        }
+    }
+
+    /// <summary>A Drive folder's photos: the ones in Drive, then the ones waiting to go there.</summary>
+    private List<SortPhotoViewModel> DriveFolderPhotos(SortFolderViewModel folder)
+    {
+        var account = _listingAccount ?? string.Empty;
+        var photos = new List<SortPhotoViewModel>();
+        foreach (var item in (_listing?.Folders.GetValueOrDefault(folder.DriveRelative)?.Files ?? [])
+                 .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var location = DriveLocations.File(account, item.Id);
+            photos.Add(NewPhoto(location, item.Size ?? 0, item.ModifiedUtc, DriveFileOf(location, item)));
+        }
+
+        foreach (var placed in (_outbox?.Waiting ?? []).Where(i => string.Equals(i.DriveFolder, folder.DriveRelative, StringComparison.OrdinalIgnoreCase)))
+        {
+            photos.Add(PlacedPhoto(placed));
+        }
+
+        return photos;
+    }
+
+    /// <summary>A photo on this computer placed in a Drive folder, shown as a placeholder there and in the Outbox.</summary>
+    private SortPhotoViewModel PlacedPhoto(OutboxItem placed)
+    {
+        var file = new FileInfo(placed.LocalPath);
+        var photo = NewPhoto(placed.LocalPath, file.Exists ? file.Length : 0, file.Exists ? file.LastWriteTimeUtc : default);
+        photo.Placement = placed;
+        photo.Destination = DriveFolderName(placed.DriveFolder);
+        photo.IsMissing = !file.Exists;
+        return photo;
     }
 
     private static ScannedFile DriveFileOf(string location, DriveItem item) =>
@@ -453,33 +499,13 @@ public sealed partial class SortViewModel
             DisplayPath = item.Name,
         };
 
-    /// <summary>Shows the photos the filter lets through; hidden photos are no longer selected.</summary>
-    private void ApplyFilter()
+    /// <summary>Shows the folder's photos; photos no longer shown are no longer selected.</summary>
+    private void ShowFolderPhotos()
     {
-        var filter = HasPhotoFilters ? Filter : PhotoFilter.All;
-        var wanted = _folderPhotos.Where(p => filter switch
-        {
-            PhotoFilter.NotInDrive => p.Status == MirrorStatus.NotInDrive,
-            PhotoFilter.OnlyInDrive => p.Status == MirrorStatus.OnlyInDrive,
-            PhotoFilter.OnBoth => p.Status == MirrorStatus.OnBoth,
-            _ => true,
-        }).ToList();
+        var wanted = _folderPhotos;
         if (!wanted.SequenceEqual(Photos))
         {
             var visible = wanted.ToHashSet();
-            _bulkSelecting = true;
-            try
-            {
-                foreach (var hidden in _folderPhotos.Where(p => !visible.Contains(p)))
-                {
-                    hidden.IsSelected = false;
-                }
-            }
-            finally
-            {
-                _bulkSelecting = false;
-            }
-
             if (FocusedPhoto is { } focused && !visible.Contains(focused))
             {
                 FocusedPhoto = null;
@@ -497,32 +523,6 @@ public sealed partial class SortViewModel
             }
         }
 
-        UpdateFilterTexts();
         UpdateSelection();
     }
-
-    private void UpdateFilterTexts()
-    {
-        int notInDrive = 0, onlyInDrive = 0, onBoth = 0;
-        foreach (var photo in _folderPhotos)
-        {
-            switch (photo.Status)
-            {
-                case MirrorStatus.NotInDrive: notInDrive++; break;
-                case MirrorStatus.OnlyInDrive: onlyInDrive++; break;
-                case MirrorStatus.OnBoth: onBoth++; break;
-            }
-        }
-
-        FilterAllText = $"All ({_folderPhotos.Count:N0})";
-        FilterNotInDriveText = $"Not in Drive yet ({notInDrive:N0})";
-        FilterOnlyInDriveText = $"Only in Drive ({onlyInDrive:N0})";
-        FilterOnBothText = $"On both ({onBoth:N0})";
-        DriveCountsText = HasPhotoFilters
-            ? $"{notInDrive:N0} not in Drive yet · {onBoth:N0} on both · {onlyInDrive:N0} only in Drive"
-            : string.Empty;
-    }
 }
-
-/// <summary>A folder compared with Google Drive: its own photos (not its subfolders').</summary>
-public sealed record FolderDriveState(int NotInDrive, int OnBoth, int OnlyInDrive, bool InDrive, bool OnComputer);

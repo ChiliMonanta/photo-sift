@@ -1,17 +1,43 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using PhotoSift.Core;
 using PhotoSift.Core.Import;
 
 namespace PhotoSift.Desktop.ViewModels;
 
 /// <summary>
-/// The Inbox in Organize: the import destination, shown at the top of the tree with all photos and videos in it
-/// and its subfolders (where phone imports land), except the library's. Photos are sorted by moving them out of
-/// it; folders inside it left empty go to the trash, never the Inbox folder itself or a folder holding the library.
+/// The Inbox in Organize: a folder the user chooses (at first the import destination), shown at the top of the tree
+/// with all photos and videos in it and its subfolders (where phone imports land), except the library's and the ones
+/// placed in Google Drive folders. Photos are sorted by moving them out of it or placing them in Drive folders;
+/// folders inside it left empty go to the trash, never the Inbox folder itself or a folder holding the library.
 /// </summary>
 public sealed partial class SortViewModel
 {
+    private const string InboxSetting = "organize.inbox";
+
     private readonly Func<string?>? _inboxFolder;
+
+    /// <summary>The Inbox folder: the one chosen in Organize, or else the import destination.</summary>
+    private string? InboxFolderPath => _settings?.GetSetting(InboxSetting) is { Length: > 0 } chosen ? chosen : _inboxFolder?.Invoke();
+
+    /// <summary>The Inbox folder, for the header.</summary>
+    public string InboxFolderText => InboxFolderPath ?? "Not chosen. Click Change… to choose the folder with the photos to sort.";
+
+    /// <summary>Chooses the Inbox folder (remembered); it can differ from the import destination.</summary>
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private async Task ChangeInboxAsync()
+    {
+        var result = await _folderPicker.PickFoldersAsync("Choose the Inbox: the folder with the photos to sort", allowMultiple: false);
+        if (result.LocalPaths.FirstOrDefault() is not { } folder || _settings is null)
+        {
+            return;
+        }
+
+        _settings.SetSetting(InboxSetting, folder);
+        OnPropertyChanged(nameof(InboxFolderText));
+        await LoadTreeAsync(folder, keepStatus: true);
+        await UpdateDriveStatusAsync();
+    }
 
     /// <summary>The Inbox row at the top of the tree; null when there is no import folder, or it is the library itself.</summary>
     [ObservableProperty]
@@ -59,7 +85,7 @@ public sealed partial class SortViewModel
             return;
         }
 
-        var count = await Task.Run(() => ListInboxFiles(inbox.Path, library, problems: null).Count);
+        var count = await Task.Run(() => UnplacedInboxFiles(inbox.Path, library).Count);
         if (count != inbox.PhotoCount && !IsBusy)
         {
             inbox.PhotoCount = count;
@@ -73,7 +99,8 @@ public sealed partial class SortViewModel
     /// <summary>The Inbox folder to show, or null with why not (null when there is nothing to say).</summary>
     private (string? Path, string? Note) ResolveInbox(string library)
     {
-        if (_inboxFolder?.Invoke() is not { Length: > 0 } folder)
+        OnPropertyChanged(nameof(InboxFolderText));
+        if (InboxFolderPath is not { Length: > 0 } folder)
         {
             return (null, null);
         }
@@ -81,8 +108,8 @@ public sealed partial class SortViewModel
         var inbox = PathUtil.Normalize(folder);
         if (PathUtil.Comparer.Equals(inbox, PathUtil.Normalize(library)))
         {
-            return (null, "The Inbox is not shown: the import folder is the photo folder itself. " +
-                          "Choose another destination on the Import tab to sort imported photos from an Inbox.");
+            return (null, "The Inbox is not shown: the Inbox folder is the photo folder itself. " +
+                          "Click Change… next to the Inbox to choose another folder.");
         }
 
         return Directory.Exists(inbox) ? (inbox, null) : (null, null); // nothing imported yet

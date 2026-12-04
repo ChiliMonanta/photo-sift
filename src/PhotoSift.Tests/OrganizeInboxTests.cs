@@ -233,7 +233,7 @@ public sealed class OrganizeInboxTests : IDisposable
         var vm = await OpenAsync();
 
         Assert.Null(vm.Inbox);
-        Assert.Contains("import folder is the photo folder itself", vm.InboxNote);
+        Assert.Contains("the Inbox folder is the photo folder itself", vm.InboxNote);
         Assert.Equal("Photos", vm.Folders.Single().Name);
     }
 

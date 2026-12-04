@@ -35,7 +35,7 @@ Open **Google Auth Platform** (in older versions of the console: **APIs & Servic
    * Add `https://www.googleapis.com/auth/drive` (shown as "See, edit, create, and delete all of your Google Drive files").
    * Click **Update**, then **Save**.
 
-   PhotoSift uses this scope to read file names, folders, sizes, and MD5 checksums, to download the small preview images Drive generates, and to upload photos into folders you choose (**Upload to Google Drive**). It never downloads the photos themselves, and it never changes or deletes existing Drive files. The narrower `drive.file` scope would only let PhotoSift upload into folders it created itself, not into your existing folders.
+   PhotoSift uses this scope to read file names, folders, sizes, and MD5 checksums, to download the small preview images Drive generates, and to upload photos into folders you choose (from **Organize**). It never downloads the photos themselves, and it never changes or deletes existing Drive files. The narrower `drive.file` scope would only let PhotoSift upload into folders it created itself, not into your existing folders.
 
    If you created the client with `drive.readonly` or `drive.metadata.readonly` earlier, add `drive` here as well. A `drive.readonly` sign-in keeps working for scanning; click **Allow uploads…** in the app to connect again with upload permission.
 
