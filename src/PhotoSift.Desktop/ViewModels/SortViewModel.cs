@@ -35,9 +35,11 @@ public sealed partial class SortViewModel : ObservableObject
 
     /// <param name="openLink">Opens a web link in the browser (the Map link in the info bar).</param>
     /// <param name="launcher">Opens a photo or video in the app the operating system uses for it (double-click, Enter).</param>
+    /// <param name="inboxFolder">The Inbox: the import destination, read each time the tree is read (it can change).</param>
     public SortViewModel(PhotoSorter sorter, IFolderPicker folderPicker, ThumbnailLoader thumbnails, ISettingsStore? settings = null,
-        Func<Uri, Task<bool>>? openLink = null, IFileLauncher? launcher = null)
+        Func<Uri, Task<bool>>? openLink = null, IFileLauncher? launcher = null, Func<string?>? inboxFolder = null)
     {
+        _inboxFolder = inboxFolder;
         _sorter = sorter;
         _folderPicker = folderPicker;
         _thumbnails = thumbnails;
@@ -173,7 +175,7 @@ public sealed partial class SortViewModel : ObservableObject
         EditingFolder = row;
     }
 
-    private bool CanNewFolder() => !IsBusy && SelectedFolder is not null && EditingFolder is null;
+    private bool CanNewFolder() => !IsBusy && SelectedFolder is { IsInbox: false } && EditingFolder is null;
 
     /// <summary>Makes the selected folder's name editable in the tree (F2; Enter on macOS). The photo folder cannot be renamed.</summary>
     [RelayCommand(CanExecute = nameof(CanRenameFolder))]
@@ -643,6 +645,7 @@ public sealed partial class SortViewModel : ObservableObject
             var trashed = report.Trashed.ToHashSet(PathUtil.Comparer);
             RemovePhotos(photos.Where(p => trashed.Contains(p.Path)).ToList(), focusIndex);
             folder.PhotoCount -= trashed.Count;
+            await TrashEmptiedInboxFoldersAsync(folder, trashed);
             foreach (var problem in report.Problems)
             {
                 AddProblem($"{problem.Path}: {problem.Reason}");
@@ -724,7 +727,7 @@ public sealed partial class SortViewModel : ObservableObject
 
     /// <summary>Whether photos from the shown folder can be dropped on <paramref name="target"/>.</summary>
     public bool CanDropOn(SortFolderViewModel? target) =>
-        !IsBusy && target is { IsNew: false } && SelectedFolder is not null && target != SelectedFolder;
+        !IsBusy && target is { IsNew: false, IsInbox: false } && SelectedFolder is not null && target != SelectedFolder;
 
     /// <summary>Marks the folder the pointer is over during a drag (null when it leaves all folders).</summary>
     public void ShowDropTarget(SortFolderViewModel? target)
@@ -739,7 +742,7 @@ public sealed partial class SortViewModel : ObservableObject
 
     /// <summary>Whether <paramref name="folder"/> can be dropped on <paramref name="target"/> (moved into it).</summary>
     public bool CanDropFolderOn(SortFolderViewModel? folder, SortFolderViewModel? target) =>
-        !IsBusy && EditingFolder is null && folder is { Parent: not null, IsNew: false } && target is { IsNew: false } &&
+        !IsBusy && EditingFolder is null && folder is { Parent: not null, IsNew: false } && target is { IsNew: false, IsInbox: false } &&
         PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) is null;
 
     /// <summary>Marks the folder a dragged folder would be moved into (null when it is over no allowed folder).</summary>
@@ -760,7 +763,7 @@ public sealed partial class SortViewModel : ObservableObject
     public async Task DropFolderAsync(SortFolderViewModel folder, SortFolderViewModel target)
     {
         ShowFolderDropTarget(null, null);
-        if (IsBusy || EditingFolder is not null || folder.Parent is null || folder.IsNew || target.IsNew)
+        if (IsBusy || EditingFolder is not null || folder.Parent is null || folder.IsNew || target.IsNew || target.IsInbox)
         {
             return;
         }
@@ -821,6 +824,7 @@ public sealed partial class SortViewModel : ObservableObject
 
             source.PhotoCount -= report.Moved.Count;
             target.PhotoCount += report.Moved.Count;
+            await TrashEmptiedInboxFoldersAsync(source, report.Moved.Select(m => m.From));
             ShowProblems(report);
             StatusText = $"Moved {report.Moved.Count:N0} photo(s) to \"{target.DisplayPath}\"." +
                          (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty);
@@ -894,10 +898,24 @@ public sealed partial class SortViewModel : ObservableObject
         try
         {
             var problems = new List<string>();
+            var (inboxPath, inboxNote) = ResolveInbox(library);
             var root = await Task.Run(() => ReadFolder(library, Path.GetFileName(Path.TrimEndingDirectorySeparator(library)) is { Length: > 0 } n ? n : library,
-                null, problems));
+                null, problems, exclude: inboxPath));
+            var inbox = inboxPath is null
+                ? null
+                : new SortFolderViewModel(inboxPath, "Inbox", null, await Task.Run(() => ListInboxFiles(inboxPath, library, problems).Count))
+                {
+                    IsInbox = true,
+                };
             Folders.Clear();
+            if (inbox is not null)
+            {
+                Folders.Add(inbox);
+            }
+
             Folders.Add(root);
+            Inbox = inbox;
+            InboxNote = inboxNote;
             root.IsExpanded = true;
             RebuildAllFolders();
             foreach (var folder in AllFolders.Where(f => expanded.Contains(f.Path)))
@@ -910,7 +928,9 @@ public sealed partial class SortViewModel : ObservableObject
                 AddProblem(problem);
             }
 
-            SelectedFolder = (selectPath is null ? null : AllFolders.FirstOrDefault(f => PathUtil.Comparer.Equals(f.Path, selectPath))) ?? root;
+            SelectedFolder = (selectPath is null ? null
+                                 : inbox is not null && PathUtil.Comparer.Equals(PathUtil.Normalize(selectPath), inbox.Path) ? inbox
+                                 : AllFolders.FirstOrDefault(f => PathUtil.Comparer.Equals(f.Path, selectPath))) ?? root;
             ExpandTo(SelectedFolder);
             if (!keepStatus)
             {
@@ -920,6 +940,7 @@ public sealed partial class SortViewModel : ObservableObject
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Folders.Clear();
+            Inbox = null;
             AllFolders.Clear();
             Photos.Clear();
             ResolveFavorites();
@@ -931,7 +952,8 @@ public sealed partial class SortViewModel : ObservableObject
         }
     }
 
-    private static SortFolderViewModel ReadFolder(string path, string name, SortFolderViewModel? parent, List<string> problems)
+    /// <param name="exclude">A folder left out of the tree (the Inbox, when it is inside the library).</param>
+    private static SortFolderViewModel ReadFolder(string path, string name, SortFolderViewModel? parent, List<string> problems, string? exclude = null)
     {
         var directory = new DirectoryInfo(path);
         var count = 0;
@@ -948,7 +970,10 @@ public sealed partial class SortViewModel : ObservableObject
 
                 if (entry is DirectoryInfo subfolder)
                 {
-                    subfolders.Add(subfolder);
+                    if (exclude is null || !PathUtil.Comparer.Equals(PathUtil.Normalize(subfolder.FullName), exclude))
+                    {
+                        subfolders.Add(subfolder);
+                    }
                 }
                 else if (MediaFormats.IsSupported(entry.Name))
                 {
@@ -969,7 +994,7 @@ public sealed partial class SortViewModel : ObservableObject
         var folder = new SortFolderViewModel(path, name, parent, count);
         foreach (var subfolder in subfolders.OrderBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            folder.Children.Add(ReadFolder(subfolder.FullName, subfolder.Name, folder, problems));
+            folder.Children.Add(ReadFolder(subfolder.FullName, subfolder.Name, folder, problems, exclude));
         }
 
         return folder;
@@ -989,9 +1014,13 @@ public sealed partial class SortViewModel : ObservableObject
 
         try
         {
-            var files = await Task.Run(() => new DirectoryInfo(folder.Path).EnumerateFiles()
-                .Where(f => f.LinkTarget is null && !f.Attributes.HasFlag(FileAttributes.Hidden) && MediaFormats.IsSupported(f.Name))
-                .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase)
+            var library = LibraryFolder;
+            var files = await Task.Run(() => (folder.IsInbox && library is not null
+                    // The Inbox: all its photos, also in subfolders, newest first (a phone import keeps the file dates).
+                    ? ListInboxFiles(folder.Path, library, problems: null).OrderByDescending(f => f.LastWriteTimeUtc)
+                    : new DirectoryInfo(folder.Path).EnumerateFiles()
+                        .Where(f => f.LinkTarget is null && !f.Attributes.HasFlag(FileAttributes.Hidden) && MediaFormats.IsSupported(f.Name))
+                        .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
                 .Select(f => new ShownFile(f.FullName, f.Length, f.LastWriteTimeUtc))
                 .ToList());
             if (load != _photoLoad)
@@ -1052,7 +1081,7 @@ public sealed partial class SortViewModel : ObservableObject
     {
         var target = MoveTarget;
         AllFolders.Clear();
-        foreach (var root in Folders)
+        foreach (var root in Folders.Where(f => !f.IsInbox))
         {
             AddWithChildren(root);
         }
@@ -1159,7 +1188,14 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
 
     /// <summary>The name is being typed in the tree.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowStar))]
     public partial bool IsEditing { get; set; }
+
+    /// <summary>The Inbox row at the top of the tree (the import folder), not a folder of the library.</summary>
+    public bool IsInbox { get; init; }
+
+    /// <summary>The favorite star: not while the name is typed, and never on the Inbox.</summary>
+    public bool ShowStar => !IsEditing && !IsInbox;
 
     [ObservableProperty]
     public partial string EditName { get; set; } = string.Empty;

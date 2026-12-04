@@ -310,6 +310,25 @@ public sealed class PhotoSorter(IHashCache? hashCache = null, ITrashService? tra
     /// <summary>Whether files and folders can be moved to the trash.</summary>
     public bool CanMoveToTrash => trash is not null;
 
+    /// <summary>
+    /// After photos were moved out of folders inside <paramref name="top"/> (e.g. the Inbox), moves the folders
+    /// this left empty to the trash, never <paramref name="top"/> itself or a folder in <paramref name="keepFolders"/>
+    /// (or one holding it). Folders that still hold other files are kept without a word; returns the errors.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> MoveEmptiedFoldersToTrashAsync(
+        string top, IEnumerable<string> foldersOfMovedFiles, IEnumerable<string> keepFolders, CancellationToken cancellationToken = default)
+    {
+        if (trash is null)
+        {
+            return [];
+        }
+
+        var problems = new List<string>();
+        await EmptiedFolders.MoveToTrashAsync(trash, top, foldersOfMovedFiles, includeTop: false, keepFolders, problems,
+            reportNonEmpty: false, cancellationToken).ConfigureAwait(false);
+        return problems;
+    }
+
     /// <summary>Moves files into <paramref name="targetFolder"/>. Files that cannot be moved are reported, the rest are moved.</summary>
     public MoveReport Move(IEnumerable<string> files, string targetFolder, CancellationToken cancellationToken = default)
     {

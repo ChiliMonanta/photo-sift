@@ -52,6 +52,11 @@ public sealed partial class MainWindowViewModel
         {
             _settings?.SetSetting(TabSetting, TabNames[value]);
         }
+
+        if (value == 2 && Sort is not null)
+        {
+            _ = Sort.RefreshInboxAsync(); // e.g. after an import on the first tab
+        }
     }
 
     private bool IsTabShown(int index) => index switch
