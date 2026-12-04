@@ -55,7 +55,8 @@ public partial class App : Application
                 drive: driveViewModel.IsAvailable
                     ? new OrganizeDrive(drive, cache, new Md5FileHasher(), driveViewModel.ChooseFolderAsync, // the paired Drive folder
                         upload is null ? null : new DriveUploader(upload.Journal, hashCache: cache), // the Upload tab's engine and journal
-                        busy => driveViewModel.SetAppBusy(busy, "organize"))
+                        busy => driveViewModel.SetAppBusy(busy, "organize"),
+                        new UploadedFilesRemover(TrashServiceFactory.Create())) // what stays on this computer after upload
                     : null);
             driveViewModel.PropertyChanged += (_, e) =>
             {

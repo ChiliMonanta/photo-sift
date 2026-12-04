@@ -46,6 +46,9 @@ public sealed class UploadPlan
     /// <summary>Files identical to another file in the same upload; only one copy is uploaded.</summary>
     public required int DuplicatesInFolder { get; init; }
 
+    /// <summary>The files counted in <see cref="DuplicatesInFolder"/>: identical to a file in <see cref="ToUpload"/>, so not sent.</summary>
+    public IReadOnlyList<UploadItem> Identical { get; init; } = [];
+
     /// <summary>Files that cannot be uploaded (e.g. unreadable or empty), with the reason.</summary>
     public required IReadOnlyList<string> Problems { get; init; }
 

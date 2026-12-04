@@ -336,6 +336,7 @@ public sealed partial class SortViewModel : ObservableObject
 
         FolderToDelete = null;
         PhotosTask = LoadPhotosAsync(value);
+        UpdateKeepMarks();
         RememberView();
     }
 
@@ -914,6 +915,7 @@ public sealed partial class SortViewModel : ObservableObject
         if (renamed is { } moved)
         {
             MoveFavorites(moved.From, moved.To);
+            MoveKeptFolders(moved.From, moved.To);
         }
 
         IsBusy = true;
@@ -1144,6 +1146,7 @@ public sealed partial class SortViewModel : ObservableObject
 
         MoveTarget = target is not null && AllFolders.Contains(target) ? target : null;
         ResolveFavorites();
+        UpdateKeepMarks();
 
         void AddWithChildren(SortFolderViewModel folder)
         {
@@ -1263,6 +1266,10 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
 
     /// <summary>A folder in the paired Google Drive folder that is not on this computer (read-only).</summary>
     public bool IsDriveOnly { get; init; }
+
+    /// <summary>With "Chosen folders": this folder (or one above it) keeps its photos on this computer after upload.</summary>
+    [ObservableProperty]
+    public partial bool IsKeptOnComputer { get; set; }
 
     /// <summary>The folder compared with Google Drive; null when it is not (no Drive, not paired, or the Inbox).</summary>
     [ObservableProperty]

@@ -56,6 +56,12 @@ public interface IDriveApi
     /// </summary>
     Task<byte[]> DownloadThumbnailAsync(string thumbnailLink, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Downloads a file's contents (<c>alt=media</c>) into <paramref name="destination"/>, reporting the bytes
+    /// written so far. Throws <see cref="DriveApiException"/> when Google refuses it.
+    /// </summary>
+    Task DownloadFileAsync(string id, Stream destination, IProgress<long>? progress, CancellationToken cancellationToken);
+
     /// <summary>Creates a folder. Drive allows several items with the same name, so look before creating.</summary>
     Task<DriveItem> CreateFolderAsync(string name, string parentId, CancellationToken cancellationToken);
 

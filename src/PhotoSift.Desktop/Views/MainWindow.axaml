@@ -466,7 +466,7 @@
                     </StackPanel>
                     <DockPanel IsVisible="{Binding IsUploadRunning}" Margin="0,4,0,0">
                       <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelUploadCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
-                              ToolTip.Tip="Stops the upload. Photos being sent continue where they stopped next time." />
+                              ToolTip.Tip="Stops the upload or download. Photos being uploaded continue where they stopped next time." />
                       <StackPanel Spacing="2">
                         <ProgressBar Minimum="0" Maximum="{Binding UploadProgressMaximum}" Value="{Binding UploadProgressValue}"
                                      IsIndeterminate="{Binding IsPreparingUpload}" />
@@ -558,6 +558,15 @@
                     <TextBlock Classes="muted" FontSize="12" Text="Not in Drive (created on upload)" VerticalAlignment="Center" />
                   </StackPanel>
                 </WrapPanel>
+                <!-- What stays on this computer after upload (remembered per photo folder) -->
+                <StackPanel x:Name="AfterUploadSetting" DockPanel.Dock="Bottom" Spacing="2" Margin="0,8,0,0"
+                            IsVisible="{Binding DriveFolder, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <TextBlock Text="After upload, on this computer" FontWeight="SemiBold" />
+                  <RadioButton GroupName="SortAfterUpload" Content="Everything (full mirror)" IsChecked="{Binding IsKeepEverything}" />
+                  <RadioButton GroupName="SortAfterUpload" Content="Chosen folders" IsChecked="{Binding IsKeepChosenFolders}" />
+                  <RadioButton GroupName="SortAfterUpload" Content="Nothing (waiting area)" IsChecked="{Binding IsKeepNothing}" />
+                  <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="{Binding AfterUploadHint}" />
+                </StackPanel>
                 <!-- Favorites: shortcuts to drop photos on, or Ctrl+1 … 9 (built-in drag and drop as in the tree) -->
                 <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8" IsVisible="{Binding LibraryFolder, Converter={x:Static ObjectConverters.IsNotNull}}">
                   <TextBlock Text="★ Favorites" FontWeight="SemiBold" />
@@ -622,6 +631,9 @@
                         <Button DockPanel.Dock="Right" Classes="folderStar" Classes.favorite="{Binding IsFavorite}"
                                 Classes.current="{Binding IsCurrent}" Content="{Binding Star}" ToolTip.Tip="{Binding StarToolTip}"
                                 IsVisible="{Binding ShowStar}" Focusable="False" Margin="6,0,16,0" />
+                        <!-- Chosen folders: kept on this computer after upload -->
+                        <TextBlock DockPanel.Dock="Right" Text="kept" Classes="muted" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
+                                   IsVisible="{Binding IsKeptOnComputer}" ToolTip.Tip="Kept on this computer after upload" />
                         <!-- Google Drive: "↑ 4", "Synced" or "Only in Drive" -->
                         <Border DockPanel.Dock="Right" Classes="driveBadge" Classes.upload="{Binding IsBadgeUpload}"
                                 Classes.synced="{Binding IsBadgeSynced}" Classes.driveOnly="{Binding IsBadgeDriveOnly}"
@@ -668,6 +680,8 @@
                                   ToolTip.Tip="Show the size, date, place and camera of the selected photo under the photos" />
                     <Button Content="{Binding SelectAlreadyInDriveText}" Command="{Binding SelectAlreadyInDriveCommand}" IsVisible="{Binding HasAlreadyInDrive}"
                             ToolTip.Tip="Selects the Inbox photos whose contents are already in the Google Drive folder, e.g. to move them to the trash" />
+                    <Button Content="{Binding DownloadText}" Command="{Binding DownloadFromDriveCommand}" IsVisible="{Binding CanShowDownload}"
+                            ToolTip.Tip="Copies this folder's photos that are only in Google Drive to this folder. Existing files are never replaced." />
                     <Button Content="Back to Inbox" Command="{Binding BackToInboxCommand}" IsVisible="{Binding Inbox, Converter={x:Static ObjectConverters.IsNotNull}}"
                             ToolTip.Tip="Moves the selected photos back to the Inbox folder (they leave the Upload queue)" />
                     <Button Content="Select all" Command="{Binding SelectAllCommand}" />
@@ -682,6 +696,9 @@
                       <TextBlock Classes="muted" Text="{Binding DriveCountsText}"
                                  IsVisible="{Binding DriveCountsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
+                    <CheckBox Content="{Binding KeepSelectedFolderText}" IsChecked="{Binding KeepSelectedFolder}"
+                              IsVisible="{Binding CanKeepSelectedFolder}" IsEnabled="{Binding IsKeepSelectedFolderEditable}"
+                              ToolTip.Tip="Ticked: this folder and its subfolders keep their photos on this computer after upload. Otherwise uploaded photos go to the trash." />
                   </StackPanel>
                 </DockPanel>
                 <!-- Which photos are shown, once the photo folder is compared with Google Drive -->
