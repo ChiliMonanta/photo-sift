@@ -49,9 +49,19 @@ public partial class App : Application
             var (upload, uploadWarning) = OpenUpload(cache, driveViewModel, folderPicker);
             var systemThumbnails = SystemThumbnailsFactory.Create();
             var sort = new SortViewModel(
-                new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(system: systemThumbnails), import?.Journal,
+                new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(sources, system: systemThumbnails), import?.Journal,
                 uri => window.Launcher.LaunchUriAsync(uri), new FileLauncher(),
-                inboxFolder: () => import?.DestinationFolder); // the Inbox in Organize: where phone imports land
+                inboxFolder: () => import?.DestinationFolder, // the Inbox in Organize: where phone imports land
+                drive: driveViewModel.IsAvailable
+                    ? new OrganizeDrive(drive, cache, new Md5FileHasher(), driveViewModel.ChooseFolderAsync) // the paired Drive folder
+                    : null);
+            driveViewModel.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(GoogleDriveViewModel.IsConnected))
+                {
+                    _ = sort.OnDriveConnectionChangedAsync();
+                }
+            };
             _ = sort.InitializeAsync();
             _ = upload?.InitializeAsync();
 

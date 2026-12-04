@@ -167,6 +167,38 @@ public sealed partial class GoogleDriveViewModel : ObservableObject
 
     private bool CanBrowse() => IsConnected && !IsBusy && _busyParts.Count == 0;
 
+    /// <summary>
+    /// Lets the user choose a folder in My Drive (e.g. the Drive folder paired with the photo folder in Organize).
+    /// Returns null when the browser is closed without choosing, or when Drive is not connected.
+    /// </summary>
+    public Task<DriveFolderChoice?> ChooseFolderAsync(string hint)
+    {
+        if (_connection.Api is not { } api || _connection.Account is not { } account)
+        {
+            return Task.FromResult<DriveFolderChoice?>(null);
+        }
+
+        Browser?.CloseCommand.Execute(null);
+        var chosen = new TaskCompletionSource<DriveFolderChoice?>();
+        DriveBrowserViewModel? browser = null;
+        browser = new DriveBrowserViewModel(api, account, addFolder: null, close: () =>
+        {
+            if (ReferenceEquals(Browser, browser))
+            {
+                Browser = null;
+            }
+
+            chosen.TrySetResult(null);
+        })
+        {
+            Choose = choice => chosen.TrySetResult(choice),
+            ChooseHint = hint,
+        };
+        Browser = browser;
+        _ = browser.LoadRootAsync();
+        return chosen.Task;
+    }
+
     private void UpdateState()
     {
         IsConnected = _connection.Account is not null;
@@ -188,13 +220,25 @@ public sealed partial class GoogleDriveViewModel : ObservableObject
 
 public sealed record DriveFolderNode(string Id, string Name);
 
+/// <summary>A folder chosen in the Drive browser, e.g. "My Drive/Photos".</summary>
+public sealed record DriveFolderChoice(string AccountId, string FolderId, string DisplayPath);
+
 /// <summary>Browses the folders in My Drive and adds the current folder to the scan or master folders.</summary>
 public sealed partial class DriveBrowserViewModel(IDriveApi api, DriveAccount account, AddDriveFolder? addFolder, Action close)
     : ObservableObject
 {
     public ObservableCollection<DriveFolderNode> PathNodes { get; } = [];
 
-    public string HintText => "Double-click a folder to open it. The buttons below add the folder shown above, including its subfolders.";
+    public string HintText => Choose is null
+        ? "Double-click a folder to open it. The buttons below add the folder shown above, including its subfolders."
+        : $"Double-click a folder to open it. {ChooseHint}";
+
+    /// <summary>Set when a folder is chosen for something else than scanning ("Use this folder" instead of the add buttons).</summary>
+    public Action<DriveFolderChoice>? Choose { get; init; }
+
+    public string ChooseHint { get; init; } = string.Empty;
+
+    public bool IsChoosing => Choose is not null;
 
     public ObservableCollection<DriveFolderNode> Children { get; } = [];
 
@@ -203,7 +247,7 @@ public sealed partial class DriveBrowserViewModel(IDriveApi api, DriveAccount ac
     public partial DriveFolderNode? SelectedChild { get; set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(UpCommand), nameof(AddToScanCommand), nameof(AddAsMasterCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(UpCommand), nameof(AddToScanCommand), nameof(AddAsMasterCommand), nameof(UseFolderCommand))]
     public partial bool IsLoading { get; private set; }
 
     [ObservableProperty]
@@ -261,6 +305,16 @@ public sealed partial class DriveBrowserViewModel(IDriveApi api, DriveAccount ac
     [RelayCommand]
     private void Close() => close();
 
+    /// <summary>Chooses the folder shown above (with its subfolders) and closes the browser.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseFolder))]
+    private void UseFolder()
+    {
+        Choose?.Invoke(new DriveFolderChoice(account.PermissionId, PathNodes[^1].Id, CurrentPath));
+        close();
+    }
+
+    private bool CanUseFolder() => Choose is not null && PathNodes.Count > 0 && !IsLoading;
+
     private void Add(bool asMaster)
     {
         var location = DriveLocations.Folder(account.PermissionId, PathNodes[^1].Id);
@@ -299,6 +353,7 @@ public sealed partial class DriveBrowserViewModel(IDriveApi api, DriveAccount ac
             UpCommand.NotifyCanExecuteChanged();
             AddToScanCommand.NotifyCanExecuteChanged();
             AddAsMasterCommand.NotifyCanExecuteChanged();
+            UseFolderCommand.NotifyCanExecuteChanged();
         }
     }
 }

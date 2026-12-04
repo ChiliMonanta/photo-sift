@@ -55,7 +55,7 @@ public sealed partial class MainWindowViewModel
 
         if (value == 2 && Sort is not null)
         {
-            _ = Sort.RefreshInboxAsync(); // e.g. after an import on the first tab
+            _ = Sort.OnShownAsync(); // the Inbox (e.g. after an import on the first tab), and Google Drive
         }
     }
 
