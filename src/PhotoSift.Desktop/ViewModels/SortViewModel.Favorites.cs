@@ -30,7 +30,7 @@ public sealed partial class SortViewModel
     /// <summary>The star next to a folder in the tree: makes it a favorite, or removes the favorite (not the folder).</summary>
     public void ToggleFavorite(SortFolderViewModel folder)
     {
-        if (folder.IsNew || folder.IsSpecial || folder.IsDriveOnly)
+        if (folder.IsNew || folder.IsSpecial)
         {
             return;
         }
@@ -55,7 +55,7 @@ public sealed partial class SortViewModel
             : $"Added \"{folder.DisplayPath}\" to favorites. Drag photos onto it.";
     }
 
-    private bool CanAddFavorite() => SelectedFolder is { IsNew: false, IsSpecial: false, IsDriveOnly: false } folder && FavoriteFor(folder.Path) is null;
+    private bool CanAddFavorite() => SelectedFolder is { IsNew: false, IsSpecial: false } folder && FavoriteFor(folder.Path) is null;
 
     /// <summary>Right-click a folder that is a favorite → Remove from favorites.</summary>
     [RelayCommand(CanExecute = nameof(IsSelectedFolderFavorite))]
@@ -146,9 +146,10 @@ public sealed partial class SortViewModel
                 // An unreadable setting: start without favorites rather than fail.
             }
 
-            foreach (var path in (relative ?? []).Select(r => Path.GetFullPath(Path.Combine(library, r))))
+            // Drive folders are kept as they are ("drive:/2024/Summer"); folders on this computer relative to the photo folder.
+            foreach (var path in (relative ?? []).Select(r => IsDrivePath(r) ? r : Path.GetFullPath(Path.Combine(library, r))))
             {
-                if ((PathUtil.Comparer.Equals(path, library) || PathUtil.IsInFolder(path, library)) && FavoriteFor(path) is null)
+                if ((IsDrivePath(path) || PathUtil.Comparer.Equals(path, library) || PathUtil.IsInFolder(path, library)) && FavoriteFor(path) is null)
                 {
                     Favorites.Add(new SortFavoriteViewModel(path));
                 }
@@ -214,9 +215,10 @@ public sealed partial class SortViewModel
         {
             var favorite = Favorites[i];
             favorite.Number = i + 1;
-            favorite.Label = names.Contains(favorite.Name) && Path.GetFileName(Path.GetDirectoryName(favorite.Path)) is { Length: > 0 } parent
+            var name = names.Contains(favorite.Name) && Path.GetFileName(Path.GetDirectoryName(favorite.Path)) is { Length: > 0 } parent && !IsDrivePath(parent + "/")
                 ? $"{parent}/{favorite.Name}"
                 : favorite.Name;
+            favorite.Label = favorite.IsDrive ? $"☁ {name}" : name; // a Drive folder: photos dropped there wait in the Outbox
             favorite.IsCurrent = SelectedFolder is { } selected && PathUtil.Comparer.Equals(selected.Path, favorite.Path);
         }
 
@@ -229,7 +231,7 @@ public sealed partial class SortViewModel
 
         if (save && LibraryFolder is { } library && FavoritesSetting is { } key && _settings is not null)
         {
-            _settings.SetSetting(key, JsonSerializer.Serialize(Favorites.Select(f => Path.GetRelativePath(library, f.Path)).ToArray()));
+            _settings.SetSetting(key, JsonSerializer.Serialize(Favorites.Select(f => f.IsDrive ? f.Path : Path.GetRelativePath(library, f.Path)).ToArray()));
         }
 
         OnPropertyChanged(nameof(HasFavorites));
@@ -244,7 +246,11 @@ public sealed partial class SortFavoriteViewModel(string path) : ObservableObjec
 {
     public string Path { get; } = path;
 
-    public string Name { get; } = System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;
+    public string Name { get; } = path == SortViewModel.DrivePathPrefix ? "Google Drive"
+        : System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;
+
+    /// <summary>A folder in the Google Drive part of the tree.</summary>
+    public bool IsDrive => SortViewModel.IsDrivePath(Path);
 
     /// <summary>The folder in the tree, or null when it is gone.</summary>
     [ObservableProperty]

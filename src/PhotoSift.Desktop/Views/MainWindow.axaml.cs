@@ -14,9 +14,6 @@ public partial class MainWindow : Window
     /// <summary>Photos dragged within PhotoSift; never offered to other apps.</summary>
     private static readonly DataFormat<DraggedPhotos> PhotosFormat = DataFormat.CreateInProcessFormat<DraggedPhotos>("PhotoSift.Photos");
 
-    /// <summary>A local folder dragged from the Upload tab's tree onto a Google Drive folder.</summary>
-    private static readonly DataFormat<DraggedFolder> FolderFormat = DataFormat.CreateInProcessFormat<DraggedFolder>("PhotoSift.Folder");
-
     /// <summary>A folder dragged within the Sort photos tree.</summary>
     private static readonly DataFormat<DraggedSortFolder> SortFolderFormat =
         DataFormat.CreateInProcessFormat<DraggedSortFolder>("PhotoSift.SortFolder");
@@ -40,7 +37,6 @@ public partial class MainWindow : Window
     private SortFolderViewModel? _pressedSortFolder;
     private SortFolderViewModel? _hoverFolder;
     private DateTime _hoverSince;
-    private LocalUploadFolderViewModel? _pressedFolder;
 
     public MainWindow()
     {
@@ -109,14 +105,6 @@ public partial class MainWindow : Window
                 };
             }
         };
-
-        UploadLocalTree.AddHandler(PointerPressedEvent, OnLocalFolderPointerPressed, RoutingStrategies.Tunnel);
-        UploadLocalTree.AddHandler(PointerMovedEvent, OnLocalFolderPointerMoved, RoutingStrategies.Tunnel);
-        UploadLocalTree.AddHandler(PointerReleasedEvent, (_, _) => _pressed = null, RoutingStrategies.Tunnel);
-
-        UploadDriveTree.AddHandler(DragDrop.DragOverEvent, OnDriveFolderDragOver);
-        UploadDriveTree.AddHandler(DragDrop.DragLeaveEvent, (_, _) => Upload?.ShowDropTarget(null));
-        UploadDriveTree.AddHandler(DragDrop.DropEvent, OnDriveFolderDrop);
     }
 
     private SortViewModel? Sort => (DataContext as MainWindowViewModel)?.Sort;
@@ -356,8 +344,6 @@ public partial class MainWindow : Window
             target.IsExpanded = true;
         }
     }
-
-    private UploadViewModel? Upload => (DataContext as MainWindowViewModel)?.Upload;
 
     private void OnDriveFolderDoubleTapped(object? sender, TappedEventArgs e)
     {
@@ -619,103 +605,11 @@ public partial class MainWindow : Window
             _ => null,
         }).FirstOrDefault(f => f is not null);
 
-    // ---- Upload: drag a local folder onto a Google Drive folder ------------------------------
-
-    private void OnLocalFolderPointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        _pressed = null;
-        if (e.GetCurrentPoint(UploadLocalTree).Properties.IsLeftButtonPressed &&
-            ItemAt<LocalUploadFolderViewModel>(e.Source) is { } folder)
-        {
-            _pressed = e;
-            _pressedAt = e.GetPosition(UploadLocalTree);
-            _pressedFolder = folder;
-        }
-    }
-
-    private async void OnLocalFolderPointerMoved(object? sender, PointerEventArgs e)
-    {
-        if (_pressed is not { } pressed || _pressedFolder is not { } folder || Upload is not { } upload)
-        {
-            return;
-        }
-
-        var delta = e.GetPosition(UploadLocalTree) - _pressedAt;
-        if (Math.Abs(delta.X) < DragThreshold && Math.Abs(delta.Y) < DragThreshold)
-        {
-            return;
-        }
-
-        _pressed = null;
-        var data = new DataTransfer();
-        data.Add(DataTransferItem.Create(FolderFormat, new DraggedFolder(folder)));
-        try
-        {
-            // Copy: the local folder stays where it is.
-            await DragDrop.DoDragDropAsync(pressed, data, DragDropEffects.Copy);
-        }
-        finally
-        {
-            upload.ShowDropTarget(null);
-        }
-    }
-
-    private void OnDriveFolderDragOver(object? sender, DragEventArgs e)
-    {
-        var target = ItemAt<DriveUploadFolderViewModel>(e.Source);
-        var canDrop = e.DataTransfer.Contains(FolderFormat) && Upload?.CanDropOn(target) == true;
-        e.DragEffects = canDrop ? DragDropEffects.Copy : DragDropEffects.None;
-        Upload?.ShowDropTarget(canDrop ? target : null);
-        e.Handled = true;
-    }
-
-    private void OnDriveFolderDrop(object? sender, DragEventArgs e)
-    {
-        e.Handled = true;
-        if (Upload is { } upload && ItemAt<DriveUploadFolderViewModel>(e.Source) is { } target &&
-            e.DataTransfer.TryGetValue(FolderFormat) is { } dragged && upload.CanDropOn(target))
-        {
-            e.DragEffects = DragDropEffects.Copy;
-            ShowDropChoices(upload, dragged.Folder, target, (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<TreeViewItem>().FirstOrDefault());
-        }
-        else
-        {
-            e.DragEffects = DragDropEffects.None;
-            Upload?.ShowDropTarget(null);
-        }
-    }
-
-    /// <summary>
-    /// After dropping a folder on a Google Drive folder: a small menu at that folder, as Windows does for a
-    /// right-button drag. "Put the photos in …" or "Create the folder … in …"; Esc (or clicking elsewhere) adds nothing.
-    /// </summary>
-    private void ShowDropChoices(UploadViewModel upload, LocalUploadFolderViewModel local, DriveUploadFolderViewModel target, Control? row)
-    {
-        upload.ShowDropTarget(target); // keep it marked while the menu is open
-        var into = new MenuItem { Header = UploadViewModel.IntoFolderChoice(target) };
-        ToolTip.SetTip(into, $"The photos and subfolders of \"{local.Name}\" go straight into {target.Path}, next to what is already there.");
-        into.Click += (_, _) => upload.Drop(local, target, intoFolder: true);
-        var asFolder = new MenuItem { Header = UploadViewModel.AsFolderChoice(local, target) };
-        ToolTip.SetTip(asFolder, $"Everything goes into {target.Path}/{local.Name} (an existing folder with that name is used).");
-        asFolder.Click += (_, _) => upload.Drop(local, target, intoFolder: false);
-        var menu = new ContextMenu { Items = { into, asFolder } };
-        var anchor = row ?? (Control)UploadDriveTree;
-        menu.Closed += (_, _) =>
-        {
-            anchor.ContextMenu = null;
-            upload.ShowDropTarget(null);
-        };
-        anchor.ContextMenu = menu;
-        menu.Open(anchor);
-    }
-
     /// <summary>The item of the tree item under the pointer.</summary>
     private static T? ItemAt<T>(object? source) where T : class =>
         (source as Visual)?.GetSelfAndVisualAncestors().OfType<TreeViewItem>().FirstOrDefault()?.DataContext as T;
 
     private sealed record DraggedSortFolder(SortFolderViewModel Folder);
-
-    private sealed record DraggedFolder(LocalUploadFolderViewModel Folder);
 
     private sealed record DraggedPhotos(IReadOnlyList<SortPhotoViewModel> Photos);
 }

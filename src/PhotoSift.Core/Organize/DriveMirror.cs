@@ -5,17 +5,9 @@ using PhotoSift.Core.Import;
 
 namespace PhotoSift.Core.Organize;
 
-/// <summary>The Drive folder a library is paired with.</summary>
+/// <summary>The Google Drive folder Organize shows and uploads to (its Drive part of the tree).</summary>
 /// <param name="DisplayPath">E.g. "My Drive/Photos".</param>
 public sealed record DrivePairing(string AccountId, string FolderId, string DisplayPath);
-
-/// <summary>Where a photo is: on this computer and in the paired Drive folder, only on this computer, or only in Drive.</summary>
-public enum MirrorStatus
-{
-    NotInDrive,
-    OnBoth,
-    OnlyInDrive,
-}
 
 /// <summary>
 /// The paired Drive folder and all its subfolders, read once (metadata only, no photo contents). Folders are
@@ -107,129 +99,48 @@ public sealed class DriveListedFolder(string relativePath, string name)
     public List<DriveItem> Files { get; } = [];
 }
 
-/// <summary>A photo or video on this computer, with its MD5 (null when it could not be read) and where it is.</summary>
-public sealed record LocalMirrorFile(string Path, long Size, DateTime LastWriteUtc, string? Md5, MirrorStatus Status);
-
-/// <summary>A photo or video in the Inbox: its MD5 (null when it could not be read), and the Drive folder with the same contents, if any.</summary>
-/// <param name="DriveFolder">The folder's path below the paired folder ("" for the paired folder itself); null when Drive does not have it.</param>
+/// <summary>A photo on this computer looked for in the paired Drive folder by contents.</summary>
+/// <param name="Md5">Null when the file could not be read.</param>
+/// <param name="DriveFolder">The Drive folder with the same contents ("2024/Summer"), or null when Drive has none.</param>
 public sealed record InboxMirrorFile(string Path, string? Md5, string? DriveFolder)
 {
     public bool IsInDrive => DriveFolder is not null;
 }
 
-/// <summary>One folder of the library compared with the matching Drive folder.</summary>
-public sealed class FolderComparison(string relativePath)
+/// <summary>Photos on this computer looked for in Google Drive, with the ones that could not be read.</summary>
+public sealed class DriveMatch
 {
-    /// <summary>The folder's path below the library, with <c>/</c> between names ("" is the library itself).</summary>
-    public string RelativePath { get; } = relativePath;
-
-    public bool OnComputer { get; set; }
-
-    public bool InDrive { get; set; }
-
-    public List<LocalMirrorFile> Local { get; } = [];
-
-    /// <summary>Drive files whose contents are not in the local folder.</summary>
-    public List<DriveItem> OnlyInDrive { get; } = [];
-
-    public int NotInDriveCount => Local.Count(f => f.Status == MirrorStatus.NotInDrive);
-
-    public int OnBothCount => Local.Count(f => f.Status == MirrorStatus.OnBoth);
-}
-
-/// <summary>The library compared with its paired Drive folder, folder by folder.</summary>
-public sealed class LibraryComparison
-{
-    public Dictionary<string, FolderComparison> Folders { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, InboxMirrorFile> Files { get; } = new(PathUtil.Comparer);
 
     public List<string> Problems { get; } = [];
-
-    /// <summary>The Inbox's photos by path, when the Inbox was compared too.</summary>
-    public Dictionary<string, InboxMirrorFile> Inbox { get; } = new(PathUtil.Comparer);
-
-    /// <summary>The Upload queue: every photo in the library whose contents are not in the matching Drive folder.</summary>
-    public IEnumerable<(FolderComparison Folder, LocalMirrorFile File)> NotInDrive =>
-        Folders.Values.Where(f => f.OnComputer)
-            .OrderBy(f => f.RelativePath, StringComparer.CurrentCultureIgnoreCase)
-            .SelectMany(f => f.Local.Where(l => l.Status == MirrorStatus.NotInDrive).Select(l => (f, l)));
-
-    public int NotInDriveCount => Folders.Values.Sum(f => f.NotInDriveCount);
-
-    public int OnBothCount => Folders.Values.Sum(f => f.OnBothCount);
-
-    public int OnlyInDriveCount => Folders.Values.Sum(f => f.OnlyInDrive.Count);
-
-    public FolderComparison? Get(string relativePath) => Folders.GetValueOrDefault(relativePath);
 }
 
 /// <summary>
-/// Compares a library with its paired Drive folder by relative path and MD5: a local photo is on both when the
-/// matching Drive folder has a file with the same contents; a Drive file is only in Drive when the matching local
-/// folder has no file with its contents. Local hashes come from the hash cache when the file is unchanged.
+/// Looks for photos on this computer in the paired Drive folder, by contents (MD5; local hashes from the hash
+/// cache). Drive's photos are known from a <see cref="DriveListing"/> (metadata only).
 /// </summary>
 public static class DriveMirror
 {
-    /// <param name="exclude">A folder in the library that is not part of it (the Inbox, when it is inside the library).</param>
-    /// <param name="hashed">Receives (photos checked, photos in all) while the local photos are hashed.</param>
-    /// <param name="inbox">The Inbox's photos: each is looked for anywhere in the paired folder, by contents.</param>
-    public static async Task<LibraryComparison> CompareAsync(
-        string library,
-        string? exclude,
+    /// <param name="hashed">Receives (photos checked, photos in all) while the photos are hashed.</param>
+    public static async Task<DriveMatch> MatchAsync(
+        IReadOnlyList<FileInfo> files,
         DriveListing drive,
         IHashCache cache,
         IFileHasher hasher,
         IProgress<(int Done, int Total)>? hashed = null,
-        CancellationToken cancellationToken = default,
-        IReadOnlyList<FileInfo>? inbox = null)
+        CancellationToken cancellationToken = default)
     {
-        var comparison = new LibraryComparison();
-        var local = ListLocal(PathUtil.Normalize(library), exclude is null ? null : PathUtil.Normalize(exclude), comparison.Problems);
-        var total = local.Sum(f => f.Files.Count) + (inbox?.Count ?? 0);
+        var match = new DriveMatch();
         var done = 0;
-        foreach (var file in inbox ?? [])
+        foreach (var file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var md5 = await HashAsync(file, cache, hasher, comparison.Problems, cancellationToken).ConfigureAwait(false);
-            hashed?.Report((++done, total));
-            comparison.Inbox[file.FullName] = new InboxMirrorFile(file.FullName, md5, md5 is null ? null : drive.FolderOf(md5));
+            var md5 = await HashAsync(file, cache, hasher, match.Problems, cancellationToken).ConfigureAwait(false);
+            hashed?.Report((++done, files.Count));
+            match.Files[file.FullName] = new InboxMirrorFile(file.FullName, md5, md5 is null ? null : drive.FolderOf(md5));
         }
 
-        foreach (var (relative, files) in local)
-        {
-            var folder = new FolderComparison(relative) { OnComputer = true };
-            comparison.Folders[relative] = folder;
-            var driveFolder = drive.Folders.GetValueOrDefault(relative);
-            folder.InDrive = driveFolder is not null;
-            var driveMd5s = (driveFolder?.Files ?? []).Select(f => f.Md5Checksum).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var localMd5s = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in files)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var md5 = await HashAsync(file, cache, hasher, comparison.Problems, cancellationToken).ConfigureAwait(false);
-                hashed?.Report((++done, total));
-                if (md5 is not null)
-                {
-                    localMd5s.Add(md5);
-                }
-
-                folder.Local.Add(new LocalMirrorFile(file.FullName, file.Length, file.LastWriteTimeUtc, md5,
-                    md5 is not null && driveMd5s.Contains(md5) ? MirrorStatus.OnBoth : MirrorStatus.NotInDrive));
-            }
-
-            if (driveFolder is not null)
-            {
-                folder.OnlyInDrive.AddRange(driveFolder.Files.Where(f => f.Md5Checksum is not { } md5 || !localMd5s.Contains(md5)));
-            }
-        }
-
-        foreach (var driveFolder in drive.Folders.Values.Where(f => !comparison.Folders.ContainsKey(f.RelativePath)))
-        {
-            var folder = new FolderComparison(driveFolder.RelativePath) { InDrive = true };
-            folder.OnlyInDrive.AddRange(driveFolder.Files);
-            comparison.Folders[driveFolder.RelativePath] = folder;
-        }
-
-        return comparison;
+        return match;
     }
 
     /// <summary>The path of a folder below the library, with <c>/</c> between names ("" for the library itself).</summary>
@@ -237,53 +148,6 @@ public static class DriveMirror
     {
         var relative = Path.GetRelativePath(PathUtil.Normalize(library), PathUtil.Normalize(folder));
         return relative == "." ? string.Empty : relative.Replace(Path.DirectorySeparatorChar, '/');
-    }
-
-    /// <summary>The library's folders and their photos and videos; hidden and system entries and links are skipped, as in the tree.</summary>
-    private static List<(string Relative, List<FileInfo> Files)> ListLocal(string library, string? exclude, List<string> problems)
-    {
-        var result = new List<(string, List<FileInfo>)>();
-        var pending = new Stack<DirectoryInfo>([new DirectoryInfo(library)]);
-        while (pending.TryPop(out var folder))
-        {
-            var files = new List<FileInfo>();
-            try
-            {
-                foreach (var entry in folder.EnumerateFileSystemInfos())
-                {
-                    if (entry.LinkTarget is not null || entry.Attributes.HasFlag(FileAttributes.Hidden) ||
-                        entry.Attributes.HasFlag(FileAttributes.System))
-                    {
-                        continue;
-                    }
-
-                    if (entry is DirectoryInfo subfolder)
-                    {
-                        if (exclude is null || !PathUtil.Comparer.Equals(PathUtil.Normalize(subfolder.FullName), exclude))
-                        {
-                            pending.Push(subfolder);
-                        }
-                    }
-                    else if (entry is FileInfo file && MediaFormats.IsSupported(file.Name))
-                    {
-                        files.Add(file);
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                if (result.Count == 0)
-                {
-                    throw; // the library itself
-                }
-
-                problems.Add($"{folder.FullName}: could not be read: {ex.Message}");
-            }
-
-            result.Add((RelativePathOf(library, folder.FullName), files));
-        }
-
-        return result;
     }
 
     private static async Task<string?> HashAsync(

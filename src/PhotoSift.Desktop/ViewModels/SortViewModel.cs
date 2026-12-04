@@ -75,7 +75,7 @@ public sealed partial class SortViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(NewFolderCommand), nameof(MoveCommand), nameof(RenameFolderCommand),
         nameof(DeleteFolderCommand), nameof(AddFavoriteCommand), nameof(RemoveSelectedFavoriteCommand))]
-    [NotifyPropertyChangedFor(nameof(IsSelectedFolderFavorite), nameof(HasPhotoFilters))]
+    [NotifyPropertyChangedFor(nameof(IsSelectedFolderFavorite))]
     public partial SortFolderViewModel? SelectedFolder { get; set; }
 
     [ObservableProperty]
@@ -171,7 +171,7 @@ public sealed partial class SortViewModel : ObservableObject
         var parent = SelectedFolder!;
         var name = "New folder";
         for (var n = 2; parent.Children.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) ||
-                        Directory.Exists(Path.Combine(parent.Path, name)); n++)
+                        (!parent.IsDrive && Directory.Exists(Path.Combine(parent.Path, name))); n++)
         {
             name = $"New folder ({n})";
         }
@@ -183,7 +183,8 @@ public sealed partial class SortViewModel : ObservableObject
         EditingFolder = row;
     }
 
-    private bool CanNewFolder() => !IsBusy && SelectedFolder is { IsSpecial: false, IsDriveOnly: false } && EditingFolder is null;
+    /// <summary>A new folder on this computer, or in the Drive folder (planned: created in Drive on upload).</summary>
+    private bool CanNewFolder() => !IsBusy && SelectedFolder is { IsSpecial: false } && EditingFolder is null;
 
     /// <summary>Makes the selected folder's name editable in the tree (F2; Enter on macOS). The photo folder cannot be renamed.</summary>
     [RelayCommand(CanExecute = nameof(CanRenameFolder))]
@@ -196,7 +197,7 @@ public sealed partial class SortViewModel : ObservableObject
         EditingFolder = folder;
     }
 
-    private bool CanRenameFolder() => !IsBusy && SelectedFolder is { Parent: not null, IsDriveOnly: false } && EditingFolder is null;
+    private bool CanRenameFolder() => !IsBusy && SelectedFolder is { Parent: not null, IsDrive: false } && EditingFolder is null;
 
     /// <summary>
     /// Enter (or clicking elsewhere): creates or renames the folder being edited. Returns false and
@@ -224,6 +225,24 @@ public sealed partial class SortViewModel : ObservableObject
 
         try
         {
+            if (folder.IsNew && folder.Parent is { IsDrive: true } driveParent)
+            {
+                // A Drive folder is only planned: it is created in Drive on upload, when photos go there.
+                if (driveParent.Children.Any(c => !c.IsNew && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    folder.EditProblem = $"\"{name}\" is already in this folder.";
+                    return false;
+                }
+
+                var relative = driveParent.DriveRelative.Length == 0 ? name : $"{driveParent.DriveRelative}/{name}";
+                EndEdit(folder);
+                _outbox?.AddPlannedFolder(relative);
+                driveParent.IsExpanded = true;
+                OutboxChanged();
+                StatusText = $"Planned \"{name}\" in Google Drive: it is created there when photos placed in it are uploaded.";
+                return true;
+            }
+
             if (folder.IsNew)
             {
                 var parent = folder.Parent!;
@@ -336,7 +355,8 @@ public sealed partial class SortViewModel : ObservableObject
 
         FolderToDelete = null;
         PhotosTask = LoadPhotosAsync(value);
-        UpdateKeepMarks();
+        OnPropertyChanged(nameof(HasUploaded));
+        DeletePhotosCommand.NotifyCanExecuteChanged();
         RememberView();
     }
 
@@ -346,6 +366,15 @@ public sealed partial class SortViewModel : ObservableObject
     private async Task DeleteFolderAsync()
     {
         var folder = SelectedFolder!;
+        if (folder.IsPlanned)
+        {
+            _outbox?.RemovePlannedFolders([folder.DriveRelative]);
+            SelectedFolder = folder.Parent;
+            OutboxChanged();
+            StatusText = $"\"{folder.Name}\" is no longer planned in Google Drive.";
+            return;
+        }
+
         try
         {
             var contents = await Task.Run(() => PhotoSorter.CountContents(folder.Path));
@@ -357,7 +386,9 @@ public sealed partial class SortViewModel : ObservableObject
         }
     }
 
-    private bool CanDeleteFolder() => !IsBusy && SelectedFolder is { Parent: not null, IsDriveOnly: false } && EditingFolder is null;
+    /// <summary>A folder on this computer (to the trash), or a planned Drive folder without photos placed in it.</summary>
+    private bool CanDeleteFolder() => !IsBusy && EditingFolder is null &&
+                                      SelectedFolder is { Parent: not null, IsDrive: false } or { IsPlanned: true, WaitingCount: 0, Children.Count: 0 };
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ConfirmDeleteAsync()
@@ -382,6 +413,7 @@ public sealed partial class SortViewModel : ObservableObject
 
             await _sorter.MoveFolderToTrashAsync(folder.Path);
             _lastMove = null;
+            _outbox?.Remove(_outbox.Items.Select(i => i.LocalPath).Where(i => PathUtil.IsInFolder(i, folder.Path)).ToList());
             ForgetFavoritesIn(folder.Path);
             StatusText = $"Moved \"{folder.DisplayPath}\" to the trash.";
         }
@@ -659,11 +691,12 @@ public sealed partial class SortViewModel : ObservableObject
             var report = await _sorter.MoveFilesToTrashAsync(photos.Select(p => new ShownFile(p.Path, p.Size, p.LastWriteUtc)).ToList());
             var trashed = report.Trashed.ToHashSet(PathUtil.Comparer);
             RemovePhotos(photos.Where(p => trashed.Contains(p.Path)).ToList(), focusIndex);
-            CountRemoved(folder, trashed);
+            folder.PhotoCount -= trashed.Count;
+            _outbox?.Remove(trashed);
             await TrashEmptiedInboxFoldersAsync(folder, trashed);
             if (trashed.Count > 0)
             {
-                _ = UpdateDriveStatusAsync();
+                OutboxChanged();
             }
             foreach (var problem in report.Problems)
             {
@@ -687,7 +720,8 @@ public sealed partial class SortViewModel : ObservableObject
         }
     }
 
-    private bool CanDeletePhotos() => !IsBusy && SelectedCount > 0 && _sorter.CanMoveToTrash;
+    /// <summary>Photos on this computer; in a Drive folder or the Outbox, Back to Inbox takes placed photos out instead.</summary>
+    private bool CanDeletePhotos() => !IsBusy && SelectedCount > 0 && _sorter.CanMoveToTrash && SelectedFolder is { IsDrive: false, IsOutbox: false };
 
     /// <summary>
     /// Removes photos from the grid; a removed focus goes to the next remaining photo (or else the previous one).
@@ -724,8 +758,7 @@ public sealed partial class SortViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanMove))]
     private Task MoveAsync() => MoveToAsync(MoveTarget!, Photos.Where(p => p.IsSelected).ToList());
 
-    private bool CanMove() => !IsBusy && MoveTarget is not null && SelectedFolder is not null && MoveTarget != SelectedFolder &&
-                              SelectedCount > 0;
+    private bool CanMove() => SelectedCount > 0 && CanDropOn(MoveTarget);
 
     // ---- Drag and drop -------------------------------------------------------------------
 
@@ -745,9 +778,13 @@ public sealed partial class SortViewModel : ObservableObject
         return Photos.Where(p => p.IsSelected).ToList();
     }
 
-    /// <summary>Whether photos from the shown folder can be dropped on <paramref name="target"/>.</summary>
+    /// <summary>
+    /// Whether photos from the shown folder can be dropped on <paramref name="target"/>: photos on this computer on any
+    /// folder (moved on this computer, or placed in a Drive folder); placed photos only on another Drive folder.
+    /// </summary>
     public bool CanDropOn(SortFolderViewModel? target) =>
-        !IsBusy && target is { IsNew: false, IsSpecial: false, IsDriveOnly: false } && SelectedFolder is not null && target != SelectedFolder;
+        !IsBusy && !IsReviewingUpload && target is { IsNew: false, IsSpecial: false } && SelectedFolder is { } source && target != source &&
+        (source is { IsDrive: false, IsOutbox: false } || target.IsDrive);
 
     /// <summary>Marks the folder the pointer is over during a drag (null when it leaves all folders).</summary>
     public void ShowDropTarget(SortFolderViewModel? target)
@@ -762,9 +799,9 @@ public sealed partial class SortViewModel : ObservableObject
 
     /// <summary>Whether <paramref name="folder"/> can be dropped on <paramref name="target"/> (moved into it).</summary>
     public bool CanDropFolderOn(SortFolderViewModel? folder, SortFolderViewModel? target) =>
-        !IsBusy && EditingFolder is null && folder is { Parent: not null, IsNew: false, IsDriveOnly: false } &&
-        target is { IsNew: false, IsSpecial: false, IsDriveOnly: false } &&
-        PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) is null;
+        !IsBusy && !IsReviewingUpload && EditingFolder is null && folder is { Parent: not null, IsNew: false, IsDrive: false } &&
+        target is { IsNew: false, IsSpecial: false } &&
+        (target.IsDrive || PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) is null);
 
     /// <summary>Marks the folder a dragged folder would be moved into (null when it is over no allowed folder).</summary>
     public void ShowFolderDropTarget(SortFolderViewModel? folder, SortFolderViewModel? target)
@@ -784,9 +821,14 @@ public sealed partial class SortViewModel : ObservableObject
     public async Task DropFolderAsync(SortFolderViewModel folder, SortFolderViewModel target)
     {
         ShowFolderDropTarget(null, null);
-        if (IsBusy || EditingFolder is not null || folder.Parent is null || folder.IsNew || target.IsNew || target.IsSpecial ||
-            folder.IsDriveOnly || target.IsDriveOnly)
+        if (IsBusy || EditingFolder is not null || folder.Parent is null || folder.IsNew || target.IsNew || target.IsSpecial || folder.IsDrive)
         {
+            return;
+        }
+
+        if (target.IsDrive)
+        {
+            await PlaceFolderAsync(folder, target);
             return;
         }
 
@@ -833,6 +875,17 @@ public sealed partial class SortViewModel : ObservableObject
     private async Task MoveToAsync(SortFolderViewModel target, IReadOnlyList<SortPhotoViewModel> selected)
     {
         var source = SelectedFolder!;
+        if (target.IsDrive)
+        {
+            Place(target, selected);
+            return;
+        }
+
+        if (source.IsDrive || source.IsOutbox)
+        {
+            return; // placed photos only move between Drive folders, or Back to Inbox
+        }
+
         IsBusy = true;
         Problems.Clear();
         OnPropertyChanged(nameof(HasProblems));
@@ -840,18 +893,16 @@ public sealed partial class SortViewModel : ObservableObject
         {
             var report = await Task.Run(() => _sorter.Move(selected.Select(p => p.Path).ToList(), target.Path));
             _lastMove = report.Moved.Count > 0 ? report : null;
+            _lastPlacement = null;
+            _outbox?.Moved(report.Moved.Select(m => (m.From, m.To)));
             var movedPaths = report.Moved.Select(m => m.From).ToHashSet(PathUtil.Comparer);
             var focusIndex = FocusedPhoto is { } focused ? Photos.IndexOf(focused) : -1;
             RemovePhotos(selected.Where(p => movedPaths.Contains(p.Path)).ToList(), focusIndex);
 
-            CountRemoved(source, report.Moved.Select(m => m.From).ToList());
+            source.PhotoCount -= report.Moved.Count;
             target.PhotoCount += report.Moved.Count;
             await TrashEmptiedInboxFoldersAsync(source, report.Moved.Select(m => m.From));
             ShowProblems(report);
-            if (report.Moved.Count > 0)
-            {
-                _ = UpdateDriveStatusAsync(); // the moved photos' status in their new folder
-            }
             StatusText = $"Moved {report.Moved.Count:N0} photo(s) to \"{target.DisplayPath}\"." +
                          (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty);
         }
@@ -866,6 +917,13 @@ public sealed partial class SortViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private async Task UndoAsync()
     {
+        if (_lastPlacement is { } placement)
+        {
+            _lastPlacement = null;
+            UndoPlacement(placement);
+            return;
+        }
+
         var last = _lastMove!;
         _lastMove = null;
         IsBusy = true;
@@ -886,7 +944,7 @@ public sealed partial class SortViewModel : ObservableObject
         await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true);
     }
 
-    private bool CanUndo() => !IsBusy && _lastMove is not null;
+    private bool CanUndo() => !IsBusy && !IsReviewingUpload && (_lastMove is not null || _lastPlacement is not null);
 
     private bool IsIdle() => !IsBusy;
 
@@ -912,10 +970,16 @@ public sealed partial class SortViewModel : ObservableObject
             .ToHashSet(PathUtil.Comparer);
         AddRestoredExpanded(expanded);
 
+        // Drive folders are built again when Drive is shown; their open state is kept for then.
+        foreach (var path in expanded.Where(IsDrivePath))
+        {
+            _driveExpanded.Add(path);
+        }
+
         if (renamed is { } moved)
         {
+            _outbox?.FolderMoved(moved.From, moved.To);
             MoveFavorites(moved.From, moved.To);
-            MoveKeptFolders(moved.From, moved.To);
         }
 
         IsBusy = true;
@@ -927,17 +991,22 @@ public sealed partial class SortViewModel : ObservableObject
         try
         {
             var problems = new List<string>();
+            if (LoadPairing() is { } pairing)
+            {
+                OpenOutbox(pairing); // placed Inbox photos are not counted in the Inbox
+            }
+
             var (inboxPath, inboxNote) = ResolveInbox(library);
             var root = await Task.Run(() => ReadFolder(library, Path.GetFileName(Path.TrimEndingDirectorySeparator(library)) is { Length: > 0 } n ? n : library,
                 null, problems, exclude: inboxPath));
             var inbox = inboxPath is null
                 ? null
-                : new SortFolderViewModel(inboxPath, "Inbox", null, await Task.Run(() => ListInboxFiles(inboxPath, library, problems).Count))
+                : new SortFolderViewModel(inboxPath, "Inbox", null, await Task.Run(() => UnplacedInboxFiles(inboxPath, library, problems).Count))
                 {
                     IsInbox = true,
                 };
             Folders.Clear();
-            UploadQueue = null;
+            OutboxFolder = null;
             if (inbox is not null)
             {
                 Folders.Add(inbox);
@@ -945,7 +1014,7 @@ public sealed partial class SortViewModel : ObservableObject
 
             Folders.Add(root);
             Inbox = inbox;
-            UpdateUploadQueue(); // from the last comparison, until the library is compared again
+            UpdateOutboxRow();
             InboxNote = inboxNote;
             root.IsExpanded = true;
             RebuildAllFolders();
@@ -960,10 +1029,11 @@ public sealed partial class SortViewModel : ObservableObject
             }
 
             var selected = selectPath is null ? null
-                : selectPath == UploadQueuePath ? UploadQueue
+                : selectPath == OutboxPath ? OutboxFolder
+                : IsDrivePath(selectPath) ? null
                 : inbox is not null && PathUtil.Comparer.Equals(PathUtil.Normalize(selectPath), inbox.Path) ? inbox
                 : AllFolders.FirstOrDefault(f => PathUtil.Comparer.Equals(f.Path, selectPath));
-            _wantedDriveOnlyFolder = selected is null && selectPath is not null && selectPath != UploadQueuePath ? PathUtil.Normalize(selectPath) : null; // a folder only in Drive, added once compared
+            _wantedDriveFolder = IsDrivePath(selectPath) ? selectPath : null; // a Drive folder, selected once Drive is shown
             SelectedFolder = selected ?? root;
             ExpandTo(SelectedFolder);
             _ = UpdateDriveStatusAsync(readDrive);
@@ -1048,9 +1118,9 @@ public sealed partial class SortViewModel : ObservableObject
             return;
         }
 
-        if (folder.IsDriveOnly || folder.IsUploadQueue)
+        if (folder.IsDrive || folder.IsOutbox)
         {
-            MergeDrivePhotos(); // a folder only in Drive has only Drive's photos; the queue's come from the comparison
+            MergeDrivePhotos(); // Drive's photos and the placeholders of placed photos
             return;
         }
 
@@ -1059,7 +1129,7 @@ public sealed partial class SortViewModel : ObservableObject
             var library = LibraryFolder;
             var files = await Task.Run(() => (folder.IsInbox && library is not null
                     // The Inbox: all its photos, also in subfolders, newest first (a phone import keeps the file dates).
-                    ? ListInboxFiles(folder.Path, library, problems: null).OrderByDescending(f => f.LastWriteTimeUtc)
+                    ? UnplacedInboxFiles(folder.Path, library).OrderByDescending(f => f.LastWriteTimeUtc)
                     : new DirectoryInfo(folder.Path).EnumerateFiles()
                         .Where(f => f.LinkTarget is null && !f.Attributes.HasFlag(FileAttributes.Hidden) && MediaFormats.IsSupported(f.Name))
                         .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -1082,19 +1152,16 @@ public sealed partial class SortViewModel : ObservableObject
         UpdateSelection();
     }
 
-    /// <param name="driveFile">For a photo only in Google Drive: its Drive file (read-only, with Drive's preview).</param>
-    /// <param name="destination">In the Upload queue: the folder the photo goes to, e.g. "2024 / Summer".</param>
-    private SortPhotoViewModel NewPhoto(string path, long size, DateTime lastWriteUtc, ScannedFile? driveFile = null, string? destination = null)
+    /// <param name="driveFile">For a photo in Google Drive: its Drive file (read-only, with Drive's preview).</param>
+    private SortPhotoViewModel NewPhoto(string path, long size, DateTime lastWriteUtc, ScannedFile? driveFile = null)
     {
         var photo = new SortPhotoViewModel(path, _thumbnails)
         {
-            Destination = destination,
             Size = size,
             LastWriteUtc = lastWriteUtc,
             DriveFile = driveFile,
             FileName = driveFile?.DisplayPath ?? System.IO.Path.GetFileName(path),
             IsVideo = MediaFormats.IsVideo(driveFile?.DisplayPath ?? path),
-            Status = driveFile is null ? null : MirrorStatus.OnlyInDrive,
         };
         photo.PropertyChanged += (_, e) =>
         {
@@ -1112,12 +1179,12 @@ public sealed partial class SortViewModel : ObservableObject
         var selected = SelectedCount;
         SelectionText = Photos.Count == 0
             ? SelectedFolder is null ? string.Empty
-                : SelectedFolder.IsUploadQueue ? "Everything is in Google Drive."
+                : SelectedFolder.IsOutbox ? "Nothing in the Outbox. Drag photos onto a Google Drive folder to place them there."
                 : "No photos or videos in this folder."
             : $"{selected:N0} of {Photos.Count:N0} selected";
         MoveCommand.NotifyCanExecuteChanged();
         DeletePhotosCommand.NotifyCanExecuteChanged();
-        BackToInboxCommand.NotifyCanExecuteChanged();
+        NotifyOutboxCommands();
         UpdateInfo();
     }
 
@@ -1139,20 +1206,20 @@ public sealed partial class SortViewModel : ObservableObject
     {
         var target = MoveTarget;
         AllFolders.Clear();
-        foreach (var root in Folders.Where(f => !f.IsSpecial))
+        foreach (var root in Folders.Where(f => !f.IsSpecial)) // the photo folder, then the Drive folder
         {
             AddWithChildren(root);
         }
 
-        MoveTarget = target is not null && AllFolders.Contains(target) ? target : null;
+        // The same folder, also when its row was built again (Drive folders are, after placing photos).
+        MoveTarget = target is null ? null : AllFolders.FirstOrDefault(f => PathUtil.Comparer.Equals(f.Path, target.Path));
         ResolveFavorites();
-        UpdateKeepMarks();
 
         void AddWithChildren(SortFolderViewModel folder)
         {
-            if (folder.IsDriveOnly)
+            if (folder.IsNew)
             {
-                return; // not on this computer: nothing can be moved into it
+                return;
             }
 
             AllFolders.Add(folder);
@@ -1258,59 +1325,40 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
     /// <summary>The Inbox row at the top of the tree (the import folder), not a folder of the library.</summary>
     public bool IsInbox { get; init; }
 
-    /// <summary>The Upload queue row at the top of the tree: the library's photos not in Google Drive yet, from all folders.</summary>
-    public bool IsUploadQueue { get; init; }
+    /// <summary>The Outbox row at the top of the tree: the photos placed in Google Drive folders, waiting to be uploaded.</summary>
+    public bool IsOutbox { get; init; }
 
-    /// <summary>The Inbox or the Upload queue: rows above the library, not folders of it.</summary>
-    public bool IsSpecial => IsInbox || IsUploadQueue;
+    /// <summary>The Inbox or the Outbox: rows above the folders, not folders themselves.</summary>
+    public bool IsSpecial => IsInbox || IsOutbox;
 
-    /// <summary>A folder in the paired Google Drive folder that is not on this computer (read-only).</summary>
-    public bool IsDriveOnly { get; init; }
+    /// <summary>A folder in the Google Drive folder (the Drive part of the tree), not on this computer.</summary>
+    public bool IsDrive { get; init; }
 
-    /// <summary>With "Chosen folders": this folder (or one above it) keeps its photos on this computer after upload.</summary>
+    /// <summary>For a Drive folder: its path below the Drive folder ("2024/Summer"; "" for the Drive folder itself).</summary>
+    public string DriveRelative { get; init; } = string.Empty;
+
+    /// <summary>A Drive folder created in Organize that is not in Drive yet: created there on upload (dashed icon).</summary>
+    public bool IsPlanned { get; init; }
+
+    /// <summary>For a Drive folder: photos placed in it, waiting to be uploaded.</summary>
     [ObservableProperty]
-    public partial bool IsKeptOnComputer { get; set; }
+    [NotifyPropertyChangedFor(nameof(DriveBadge), nameof(HasDriveBadge), nameof(DriveToolTip))]
+    public partial int WaitingCount { get; set; }
 
-    /// <summary>The folder compared with Google Drive; null when it is not (no Drive, not paired, or the Inbox).</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DriveBadge), nameof(HasDriveBadge), nameof(IsBadgeUpload), nameof(IsBadgeSynced),
-        nameof(IsBadgeDriveOnly), nameof(HasFolderIcon), nameof(IsMissingInDrive), nameof(DriveToolTip))]
-    public partial FolderDriveState? Drive { get; set; }
-
-    /// <summary>"↑ 4" (photos not in Drive yet), "Synced", or "Only in Drive".</summary>
-    public string? DriveBadge => Drive switch
-    {
-        null => null,
-        { OnComputer: false } => "Only in Drive",
-        { NotInDrive: > 0 } d => $"↑ {d.NotInDrive:N0}",
-        { InDrive: true } => "Synced",
-        _ => null,
-    };
+    /// <summary>"↑ 3": photos waiting to be uploaded to this Drive folder.</summary>
+    public string? DriveBadge => WaitingCount > 0 ? $"↑ {WaitingCount:N0}" : null;
 
     public bool HasDriveBadge => DriveBadge is not null;
 
-    public bool IsBadgeUpload => Drive is { OnComputer: true, NotInDrive: > 0 };
+    /// <summary>Drive folders have a folder icon (dashed when planned), so they stand apart from folders on this computer.</summary>
+    public bool HasFolderIcon => IsDrive;
 
-    public bool IsBadgeSynced => Drive is { OnComputer: true, NotInDrive: 0, InDrive: true };
-
-    public bool IsBadgeDriveOnly => Drive is { OnComputer: false };
-
-    /// <summary>A folder icon is shown once the library is compared with Drive (dashed when the folder is not in Drive).</summary>
-    public bool HasFolderIcon => Drive is not null;
-
-    /// <summary>A folder on this computer that is not in Drive yet (created there on upload).</summary>
-    public bool IsMissingInDrive => Drive is { OnComputer: true, InDrive: false };
-
-    public string? DriveToolTip => Drive switch
-    {
-        null => null,
-        { OnComputer: false } d => $"Only in Google Drive: {d.OnlyInDrive:N0} photo(s) and video(s). Not on this computer.",
-        var d => (d.InDrive ? string.Empty : "Not in Google Drive yet; it is created there on upload. ") +
-                 $"{d.NotInDrive:N0} not in Drive yet · {d.OnBoth:N0} on both · {d.OnlyInDrive:N0} only in Drive",
-    };
+    public string? DriveToolTip => !IsDrive ? null
+        : (IsPlanned ? "Not in Google Drive yet: created there when the photos placed in it are uploaded. " : "In Google Drive. ") +
+          (WaitingCount > 0 ? $"{WaitingCount:N0} photo(s) waiting to be uploaded here." : string.Empty);
 
     /// <summary>The favorite star: not while the name is typed, and never on the Inbox.</summary>
-    public bool ShowStar => !IsEditing && !IsSpecial && !IsDriveOnly;
+    public bool ShowStar => !IsEditing && !IsSpecial;
 
     [ObservableProperty]
     public partial string EditName { get; set; } = string.Empty;
@@ -1342,41 +1390,52 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     /// <summary>A video, shown with a play symbol; double-click plays it in the system's player.</summary>
     public bool IsVideo { get; init; } = MediaFormats.IsVideo(path);
 
-    /// <summary>In the Upload queue: the folder the photo goes to (e.g. "2024 / Summer"); null elsewhere.</summary>
-    public string? Destination { get; init; }
+    /// <summary>Placed in a Google Drive folder (waiting or uploaded); null when it is not.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusMark), nameof(HasStatus), nameof(StatusToolTip), nameof(IsPlaceholder), nameof(ToolTip))]
+    public partial OutboxItem? Placement { get; set; }
+
+    /// <summary>Waiting to be uploaded to a Drive folder: shown there as a placeholder ("↑ Not uploaded").</summary>
+    public bool IsPlaceholder => Placement is { Status: OutboxStatus.Waiting };
+
+    /// <summary>The Drive folder a placed photo goes to (e.g. "2024 / Summer"); null when it is not placed.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDestination), nameof(ToolTip))]
+    public partial string? Destination { get; set; }
 
     public bool HasDestination => Destination is not null;
 
-    /// <summary>In the Inbox, once compared with Google Drive: Already in Drive (with where) or New; null before.</summary>
+    /// <summary>A placed photo that is no longer on this computer.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusMark), nameof(StatusToolTip))]
+    public partial bool IsMissing { get; set; }
+
+    /// <summary>In the Inbox, once looked for in Google Drive: Already in Drive (with where) or New; null before.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusMark), nameof(HasStatus), nameof(StatusToolTip), nameof(IsAlreadyInDrive))]
     public partial InboxDriveMatch? InboxMatch { get; set; }
 
     public bool IsAlreadyInDrive => InboxMatch is { IsInDrive: true };
 
-    /// <summary>For a photo only in Google Drive: its Drive file. Such photos are shown faded and cannot be selected.</summary>
+    /// <summary>For a photo in Google Drive: its Drive file. Such photos are read-only here and cannot be selected.</summary>
     public ScannedFile? DriveFile { get; init; }
 
     public bool IsDriveOnly => DriveFile is not null;
 
-    /// <summary>The path on this computer, or for a photo only in Google Drive, its name and where it is.</summary>
-    public string ToolTip => IsDriveOnly ? $"{FileName} (only in Google Drive)"
-        : Destination is { } destination ? $"{Path}{Environment.NewLine}Goes to {destination} in Google Drive"
-        : Path;
+    /// <summary>The path on this computer (and where it goes, when placed), or for a photo in Google Drive, its name.</summary>
+    public string ToolTip => IsDriveOnly ? $"{FileName} (in Google Drive)"
+        : Destination is { } destination
+            ? $"{Path}{Environment.NewLine}" + (Placement is { Status: OutboxStatus.Uploaded } ? $"Uploaded to {destination} in Google Drive" : $"Goes to {destination} in Google Drive on Upload")
+            : Path;
 
-    /// <summary>Where the photo is, once the library is compared with Google Drive; null before (or in the Inbox).</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StatusMark), nameof(HasStatus), nameof(StatusToolTip))]
-    public partial MirrorStatus? Status { get; set; }
+    public bool HasStatus => Placement is not null || InboxMatch is not null;
 
-    public bool HasStatus => Status is not null || InboxMatch is not null;
-
-    /// <summary>A small mark in the corner: ↑ not in Drive yet, ✓ on both, ☁ only in Drive.</summary>
-    public string StatusMark => Status switch
+    /// <summary>A small mark: a placed photo's state, or in the Inbox whether Drive has it already.</summary>
+    public string StatusMark => Placement switch
     {
-        MirrorStatus.NotInDrive => "↑",
-        MirrorStatus.OnBoth => "✓",
-        MirrorStatus.OnlyInDrive => "☁",
+        { Status: OutboxStatus.Uploaded } => "✓ Uploaded",
+        not null when IsMissing => "⚠ Missing",
+        not null => "↑ Not uploaded",
         _ => InboxMatch switch
         {
             { IsInDrive: true } => "✓ In Drive",
@@ -1385,11 +1444,11 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
         },
     };
 
-    public string StatusToolTip => Status switch
+    public string StatusToolTip => Placement switch
     {
-        MirrorStatus.NotInDrive => "Not in Google Drive yet",
-        MirrorStatus.OnBoth => "On this computer and in Google Drive",
-        MirrorStatus.OnlyInDrive => "Only in Google Drive (read-only here)",
+        { Status: OutboxStatus.Uploaded } => "Uploaded to Google Drive; Drive confirmed its contents",
+        not null when IsMissing => "No longer on this computer, so it cannot be uploaded. Take it out with Back to Inbox.",
+        not null => "Placed in a Google Drive folder; not uploaded yet. Nothing is sent until you click Upload.",
         _ => InboxMatch switch
         {
             { Folder: { } folder } => $"Already in Google Drive: same photo in {folder}",
@@ -1403,7 +1462,7 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     public DateTime LastWriteUtc { get; init; }
 
-    /// <summary>Selected for moving or deleting; never a photo only in Google Drive.</summary>
+    /// <summary>Selected for moving or deleting; never a photo in Google Drive (read-only here).</summary>
     public bool IsSelected
     {
         get;
@@ -1454,7 +1513,7 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     private async Task LoadThumbnailAsync()
     {
         // Videos get a frame from the operating system's preview, as in its file manager, when it has one.
-        // Photos only in Google Drive get Drive's preview.
+        // Photos in Google Drive get Drive's preview.
         var result = DriveFile is { } driveFile ? await thumbnails.LoadAsync([driveFile]) : await thumbnails.LoadFileAsync(Path);
         // Without a preview, a video says so, with Windows' reason when there is one (e.g. the file is only in the cloud).
         ThumbnailStatus = result.Bitmap is not null ? string.Empty

@@ -1,0 +1,440 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using PhotoSift.Core;
+using PhotoSift.Core.Caching;
+using PhotoSift.Core.GoogleDrive;
+using PhotoSift.Core.Hashing;
+using PhotoSift.Core.Organize;
+using PhotoSift.Core.Sorting;
+using PhotoSift.Core.Upload;
+using PhotoSift.Desktop.Services;
+using PhotoSift.Desktop.ViewModels;
+
+namespace PhotoSift.Tests;
+
+/// <summary>
+/// Organize with a Google Drive folder in the tree and an Outbox: photos dropped on a Drive folder are placed there
+/// (not uploaded), leave the Inbox, show as placeholders, and are uploaded after a review. Drive is a fake; the
+/// photos are generated in a temp folder, and the trash is a fake.
+/// </summary>
+public sealed class OrganizeOutboxTests : IDisposable
+{
+    private readonly TempFolder _temp = new();
+    private readonly FakeDriveApi _api = new();
+    private readonly FakeDriveSession _session;
+    private readonly Settings _settings = new();
+    private readonly MemoryHashCache _cache = new();
+    private readonly FakeTrashService _trash = new();
+    private readonly Picker _picker = new();
+    private readonly UploadJournal _journal;
+    private readonly string _photosId;
+    private readonly string _summerId;
+
+    public OrganizeOutboxTests()
+    {
+        _session = new FakeDriveSession(_api);
+        _journal = new UploadJournal(_temp.PathOf("upload.db"));
+
+        // On this computer: Photos/{root.jpg, 2024/Summer/{beach.jpg, new.jpg}}, and an Inbox.
+        _temp.WriteImage("Photos/root.jpg", seed: 1);
+        _temp.WriteImage("Photos/2024/Summer/beach.jpg", seed: 2);
+        _temp.WriteImage("Photos/2024/Summer/new.jpg", seed: 3);
+        _temp.WriteBytes("Inbox/Camera/same-as-beach.jpg", File.ReadAllBytes(_temp.PathOf("Photos/2024/Summer/beach.jpg")));
+        _temp.WriteImage("Inbox/Camera/fresh.jpg", seed: 4);
+
+        // In Drive: My Drive/Photos/{root.jpg, 2024/Summer/beach.jpg}.
+        _photosId = _api.AddFolder("Photos");
+        _api.AddFile("root.jpg", _photosId, Md5Of("Photos/root.jpg"));
+        var y2024 = _api.AddFolder("2024", _photosId);
+        _summerId = _api.AddFolder("Summer", y2024);
+        _api.AddFile("beach.jpg", _summerId, Md5Of("Photos/2024/Summer/beach.jpg"));
+    }
+
+    public void Dispose()
+    {
+        _journal.Dispose();
+        _temp.Dispose();
+    }
+
+    private string Md5Of(string relative) => Convert.ToHexStringLower(MD5.HashData(File.ReadAllBytes(_temp.PathOf(relative))));
+
+    private string Fresh => _temp.PathOf("Inbox/Camera/fresh.jpg");
+
+    private async Task<SortViewModel> OpenAsync(bool choose = true)
+    {
+        _settings.Values["sort.library"] = _temp.PathOf("Photos");
+        var choice = new DriveFolderChoice(_api.Account.PermissionId, _photosId, "My Drive/Photos");
+        var vm = new SortViewModel(new PhotoSorter(_cache, _trash), _picker, new ThumbnailLoader(), _settings,
+            inboxFolder: () => _temp.PathOf("Inbox"),
+            drive: new OrganizeDrive(_session, _cache, new Md5FileHasher(), _ => Task.FromResult<DriveFolderChoice?>(choice),
+                new DriveUploader(_journal, hashCache: _cache)));
+        await vm.InitializeAsync();
+        await vm.PhotosTask;
+        await vm.DriveTask;
+        if (choose)
+        {
+            await vm.ChangeDriveFolderCommand.ExecuteAsync(null);
+            await vm.DriveTask;
+            await vm.PhotosTask;
+        }
+
+        return vm;
+    }
+
+    private static IEnumerable<SortFolderViewModel> Walk(SortFolderViewModel f) => f.Children.SelectMany(Walk).Prepend(f);
+
+    private static SortFolderViewModel DriveFolder(SortViewModel vm, string name) =>
+        vm.Folders.SelectMany(Walk).Single(f => f.IsDrive && f.Name == name);
+
+    private static SortFolderViewModel DriveRoot(SortViewModel vm) => vm.Folders.Single(f => f.IsDrive);
+
+    private static SortFolderViewModel DriveFolderAt(SortViewModel vm, string relative) =>
+        vm.Folders.SelectMany(Walk).Single(f => f.IsDrive && f.DriveRelative == relative);
+
+    private static SortFolderViewModel LocalFolder(SortViewModel vm, string name) =>
+        vm.Folders.SelectMany(Walk).Single(f => !f.IsDrive && !f.IsSpecial && f.Name == name);
+
+    private static async Task SelectAsync(SortViewModel vm, SortFolderViewModel folder)
+    {
+        vm.SelectedFolder = folder;
+        await vm.PhotosTask;
+    }
+
+    /// <summary>Opens the Inbox and drops fresh.jpg on a Drive folder.</summary>
+    private async Task PlaceFreshAsync(SortViewModel vm, string driveFolder)
+    {
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(DriveFolder(vm, driveFolder), [vm.Photos.Single(p => p.Path == Fresh)]);
+    }
+
+    // ---- The Drive folder in the tree ------------------------------------------------------
+
+    [Fact]
+    public async Task The_Drive_folder_is_shown_in_the_tree_with_its_folders_and_photos()
+    {
+        var vm = await OpenAsync();
+
+        Assert.Equal(["Inbox", "Outbox", "Photos", "Photos (Google Drive)"], vm.Folders.Select(f => f.Name));
+        var summer = DriveFolderAt(vm, "2024/Summer");
+        Assert.Equal("2024", summer.Parent!.Name);
+        Assert.Equal(1, summer.PhotoCount);
+        Assert.False(summer.IsPlanned);
+
+        await SelectAsync(vm, summer);
+
+        var beach = Assert.Single(vm.Photos);
+        Assert.True(beach.IsDriveOnly);
+        beach.IsSelected = true;
+        Assert.False(beach.IsSelected); // read-only here
+    }
+
+    [Fact]
+    public async Task Without_a_Drive_folder_there_is_no_Drive_part_and_no_Outbox()
+    {
+        var vm = await OpenAsync(choose: false);
+
+        Assert.DoesNotContain(vm.Folders, f => f.IsDrive || f.IsOutbox);
+        Assert.False(vm.HasOutbox);
+    }
+
+    [Fact]
+    public async Task Inbox_photos_already_in_Drive_are_marked()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+
+        var same = vm.Photos.Single(p => p.FileName == "same-as-beach.jpg");
+        Assert.Equal("✓ In Drive", same.StatusMark);
+        Assert.Contains("2024 / Summer", same.StatusToolTip);
+        Assert.Equal("New", vm.Photos.Single(p => p.Path == Fresh).StatusMark);
+    }
+
+    // ---- Placing photos ----------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_photo_dropped_on_a_Drive_folder_leaves_the_Inbox_and_waits_there_as_a_placeholder()
+    {
+        var vm = await OpenAsync();
+
+        await PlaceFreshAsync(vm, "Summer");
+
+        Assert.DoesNotContain(vm.Photos, p => p.Path == Fresh); // sorted: no longer in the Inbox
+        Assert.Equal(1, vm.Inbox!.PhotoCount);
+        Assert.Equal(1, vm.OutboxFolder!.PhotoCount);
+        var summer = DriveFolder(vm, "Summer");
+        Assert.Equal("↑ 1", summer.DriveBadge);
+        Assert.Equal(2, summer.PhotoCount);
+        Assert.True(File.Exists(Fresh)); // nothing moves on this computer
+        Assert.Empty(_api.StartedUploads); // nothing is uploaded
+        Assert.StartsWith("Upload 1 photo(s)", vm.UploadButtonText);
+
+        await SelectAsync(vm, summer);
+
+        var placeholder = vm.Photos.Single(p => p.Path == Fresh);
+        Assert.True(placeholder.IsPlaceholder);
+        Assert.Equal("↑ Not uploaded", placeholder.StatusMark);
+        Assert.False(vm.DeletePhotosCommand.CanExecute(null)); // a placeholder is taken out with Back to Inbox
+    }
+
+    [Fact]
+    public async Task Placed_photos_are_remembered()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+
+        var again = await OpenAsync();
+
+        Assert.Equal(1, again.Inbox!.PhotoCount);
+        Assert.Equal(1, again.OutboxFolder!.PhotoCount);
+        Assert.Equal(1, DriveFolder(again, "Summer").WaitingCount);
+    }
+
+    [Fact]
+    public async Task Back_to_Inbox_takes_a_placed_photo_out_and_Undo_places_it_again()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+        await SelectAsync(vm, DriveFolder(vm, "Summer"));
+        vm.Photos.Single(p => p.Path == Fresh).IsSelected = true;
+
+        await vm.BackToInboxCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, vm.OutboxFolder!.PhotoCount);
+        Assert.Equal(2, vm.Inbox!.PhotoCount);
+        Assert.DoesNotContain(vm.Photos, p => p.Path == Fresh);
+
+        await vm.UndoCommand.ExecuteAsync(null);
+        await vm.PhotosTask;
+
+        Assert.Equal(1, vm.OutboxFolder!.PhotoCount);
+        Assert.Equal(1, vm.Inbox!.PhotoCount);
+    }
+
+    [Fact]
+    public async Task A_placed_photo_can_be_moved_to_another_Drive_folder_but_not_to_one_on_this_computer()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+        await SelectAsync(vm, DriveFolder(vm, "Summer"));
+        var placeholder = vm.Photos.Single(p => p.Path == Fresh);
+
+        Assert.False(vm.CanDropOn(LocalFolder(vm, "2024")));
+        await vm.DropAsync(DriveFolder(vm, "2024"), [placeholder]);
+
+        Assert.Equal(0, DriveFolder(vm, "Summer").WaitingCount);
+        Assert.Equal(1, DriveFolder(vm, "2024").WaitingCount);
+    }
+
+    [Fact]
+    public async Task A_new_Drive_folder_is_planned_until_upload()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, DriveRoot(vm));
+        vm.NewFolderCommand.Execute(null);
+        vm.EditingFolder!.EditName = "2025";
+
+        Assert.True(await vm.CommitEditAsync());
+
+        var planned = DriveFolder(vm, "2025");
+        Assert.True(planned.IsPlanned);
+        Assert.Null(_api.Find("2025")); // nothing in Drive yet
+        vm.SelectedFolder = planned;
+        Assert.True(vm.DeleteFolderCommand.CanExecute(null)); // an empty planned folder can be deleted again
+        Assert.False(vm.RenameFolderCommand.CanExecute(null));
+
+        await PlaceFreshAsync(vm, "2025");
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        Assert.Contains(vm.ReviewNotes, n => n.Contains("created in Google Drive: 2025"));
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.Equal("My Drive/Photos/2025/fresh.jpg", _api.PathOf(_api.Find("fresh.jpg")!.Id));
+        Assert.False(DriveFolder(vm, "2025").IsPlanned);
+    }
+
+    [Fact]
+    public async Task A_folder_on_this_computer_dropped_on_a_Drive_folder_places_its_photos_in_a_folder_with_its_name()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, LocalFolder(vm, "2024"));
+
+        await vm.DropFolderAsync(LocalFolder(vm, "Summer"), DriveRoot(vm));
+
+        var planned = DriveFolderAt(vm, "Summer"); // a new folder in the Drive folder itself, not 2024/Summer
+        Assert.True(planned.IsPlanned);
+        Assert.Equal(2, planned.WaitingCount);
+        Assert.Equal(0, DriveFolderAt(vm, "2024/Summer").WaitingCount);
+        Assert.True(File.Exists(_temp.PathOf("Photos/2024/Summer/beach.jpg"))); // nothing moves on this computer
+
+        await SelectAsync(vm, LocalFolder(vm, "Summer"));
+        Assert.All(vm.Photos, p => Assert.Equal("Summer", p.Destination));
+    }
+
+    [Fact]
+    public async Task Drive_folders_can_be_favorites_and_photos_go_there_with_the_shortcut()
+    {
+        var vm = await OpenAsync();
+        vm.ToggleFavorite(DriveFolder(vm, "Summer"));
+        Assert.Equal("☁ Summer", Assert.Single(vm.Favorites).Label);
+
+        await SelectAsync(vm, vm.Inbox!);
+        vm.Photos.Single(p => p.Path == Fresh).IsSelected = true;
+        await vm.MoveToFavoriteAsync(1);
+
+        Assert.Equal(1, DriveFolder(vm, "Summer").WaitingCount);
+
+        var again = await OpenAsync();
+        Assert.Same(DriveFolder(again, "Summer"), Assert.Single(again.Favorites).Folder);
+    }
+
+    // ---- Uploading -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Upload_shows_a_review_first_then_sends_each_photo_to_its_Drive_folder()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsReviewingUpload);
+        Assert.Empty(_api.StartedUploads);
+        Assert.Contains(vm.ReviewFolders, f => f.StartsWith("2024 / Summer · 1 photo(s)"));
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("On this computer: nothing changes"));
+
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.Equal(_summerId, _api.Find("fresh.jpg")!.Parents.Single());
+        Assert.Equal("Nothing waiting in the Outbox", vm.UploadButtonText);
+        Assert.Equal(0, DriveFolder(vm, "Summer").WaitingCount);
+        Assert.True(File.Exists(Fresh));
+
+        await SelectAsync(vm, vm.OutboxFolder!);
+        Assert.Equal("✓ Uploaded", Assert.Single(vm.Photos).StatusMark);
+        Assert.True(vm.HasUploaded);
+
+        await SelectAsync(vm, DriveFolder(vm, "Summer"));
+        Assert.Equal(2, vm.Photos.Count(p => p.IsDriveOnly)); // beach and fresh, in Drive now
+    }
+
+    [Fact]
+    public async Task Uploaded_photos_can_be_moved_to_the_trash_after_they_are_checked()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
+        await SelectAsync(vm, vm.OutboxFolder!);
+
+        vm.MoveUploadedToTrashCommand.Execute(null);
+        Assert.True(vm.IsConfirmingTrashUploaded);
+        Assert.True(File.Exists(Fresh)); // asked first
+        await vm.ConfirmTrashUploadedCommand.ExecuteAsync(null);
+
+        Assert.False(File.Exists(Fresh));
+        Assert.Contains(Fresh, _trash.Trashed);
+        Assert.Empty(vm.Photos);
+        Assert.StartsWith("Moved 1 uploaded photo(s) to the trash.", vm.StatusText);
+    }
+
+    [Fact]
+    public async Task A_changed_uploaded_photo_is_not_moved_to_the_trash()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
+        _temp.WriteImage("Inbox/Camera/fresh.jpg", seed: 99); // edited after the upload
+
+        vm.MoveUploadedToTrashCommand.Execute(null);
+        await vm.ConfirmTrashUploadedCommand.ExecuteAsync(null);
+
+        Assert.True(File.Exists(Fresh));
+        Assert.Contains(vm.Problems, p => p.Contains("changed since the upload"));
+    }
+
+    [Fact]
+    public async Task Clearing_uploaded_photos_keeps_them_and_they_are_in_the_Inbox_again_marked_in_Drive()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        await vm.ClearUploadedCommand.ExecuteAsync(null);
+        await vm.UpdateDriveStatusAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DriveTask;
+
+        Assert.True(File.Exists(Fresh));
+        Assert.Equal("✓ In Drive", vm.Photos.Single(p => p.Path == Fresh).StatusMark);
+    }
+
+    [Fact]
+    public async Task Failed_uploads_stay_in_the_Outbox()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        _api.FailStartUpload = new DriveApiException(403, "Not allowed.");
+
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.Contains(vm.Problems, p => p.Contains("fresh.jpg") && p.Contains("not uploaded"));
+        Assert.Equal(1, vm.OutboxFolder!.PhotoCount);
+        Assert.Equal(1, DriveFolder(vm, "Summer").WaitingCount);
+    }
+
+    [Fact]
+    public async Task Upload_needs_permission_to_upload()
+    {
+        _session.AllowsChanges = false;
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+
+        Assert.False(vm.ReviewUploadCommand.CanExecute(null));
+        Assert.Contains("permission to upload", vm.UploadNote);
+    }
+
+    // ---- The Inbox folder --------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_Inbox_folder_can_be_chosen_apart_from_the_import_destination()
+    {
+        _temp.WriteImage("Elsewhere/a.jpg", seed: 20);
+        var vm = await OpenAsync();
+        _picker.Next = [_temp.PathOf("Elsewhere")];
+
+        await vm.ChangeInboxCommand.ExecuteAsync(null);
+        await vm.PhotosTask;
+
+        Assert.Equal(PathUtil.Normalize(_temp.PathOf("Elsewhere")), vm.Inbox!.Path);
+        Assert.Equal(1, vm.Inbox.PhotoCount);
+        Assert.Equal(_temp.PathOf("Elsewhere"), vm.InboxFolderText);
+    }
+
+    private sealed class Picker : IFolderPicker
+    {
+        public IReadOnlyList<string> Next { get; set; } = [];
+
+        public Task<FolderPickResult> PickFoldersAsync(string title, bool allowMultiple) => Task.FromResult(new FolderPickResult(Next, 0));
+    }
+
+    private sealed class Settings : ISettingsStore
+    {
+        public Dictionary<string, string> Values { get; } = [];
+
+        public string? GetSetting(string key) => Values.GetValueOrDefault(key);
+
+        public void SetSetting(string key, string value) => Values[key] = value;
+    }
+
+    private sealed class MemoryHashCache : IHashCache
+    {
+        private readonly ConcurrentDictionary<string, (long, DateTime, string)> _entries = new(StringComparer.OrdinalIgnoreCase);
+
+        public string? TryGet(string path, long size, DateTime lastWriteUtc) =>
+            _entries.TryGetValue(path, out var e) && e.Item1 == size && e.Item2 == lastWriteUtc ? e.Item3 : null;
+
+        public void Set(string path, long size, DateTime lastWriteUtc, string hash) => _entries[path] = (size, lastWriteUtc, hash);
+    }
+}

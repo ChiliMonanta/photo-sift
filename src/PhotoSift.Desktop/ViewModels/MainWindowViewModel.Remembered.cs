@@ -63,7 +63,7 @@ public sealed partial class MainWindowViewModel
     {
         0 => HasImport,
         2 => HasSort,
-        3 => HasUpload,
+        3 => false, // the Upload tab is gone: Organize uploads
         _ => true,
     };
 

@@ -26,13 +26,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         string? startupWarning = null,
         GoogleDriveViewModel? drive = null,
         ImportViewModel? import = null,
-        UploadViewModel? upload = null,
         SortViewModel? sort = null,
         ISettingsStore? settings = null)
     {
         Sort = sort;
         Import = import;
-        Upload = upload;
         _scanner = scanner;
         _deleter = deleter;
         _folderPicker = folderPicker;
@@ -76,11 +74,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Phone import (the "Import from phone" tab); null when the settings could not be opened.</summary>
     public ImportViewModel? Import { get; }
-
-    /// <summary>Uploading to Google Drive (the "Upload to Google Drive" tab); null without Drive support or upload journal.</summary>
-    public UploadViewModel? Upload { get; }
-
-    public bool HasUpload => Upload is not null;
 
     /// <summary>Sorting photos into folders (the "Sort photos" tab).</summary>
     public SortViewModel? Sort { get; }

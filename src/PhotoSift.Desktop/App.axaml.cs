@@ -47,17 +47,16 @@ public partial class App : Application
             var folderPicker = new FolderPicker(window);
             var (import, importWarning) = OpenImport(cache, folderPicker);
             Tips.Current.Remember(import?.Settings); // closed tips are remembered with the app's other settings
-            var (upload, uploadWarning) = OpenUpload(cache, driveViewModel, folderPicker);
+            var (uploadJournal, uploadWarning) = OpenUploadJournal();
             var systemThumbnails = SystemThumbnailsFactory.Create();
             var sort = new SortViewModel(
                 new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(sources, system: systemThumbnails), import?.Settings,
                 uri => window.Launcher.LaunchUriAsync(uri), new FileLauncher(),
                 inboxFolder: () => import?.DestinationFolder, // the Inbox in Organize: where phone imports land
                 drive: driveViewModel.IsAvailable
-                    ? new OrganizeDrive(drive, cache, new Md5FileHasher(), driveViewModel.ChooseFolderAsync, // the paired Drive folder
-                        upload is null ? null : new DriveUploader(upload.Journal, hashCache: cache), // the Upload tab's engine and journal
-                        busy => driveViewModel.SetAppBusy(busy, "organize"),
-                        new UploadedFilesRemover(TrashServiceFactory.Create())) // what stays on this computer after upload
+                    ? new OrganizeDrive(drive, cache, new Md5FileHasher(), driveViewModel.ChooseFolderAsync, // the Drive folder in the tree
+                        uploadJournal is null ? null : new DriveUploader(uploadJournal, hashCache: cache), // uploads the Outbox
+                        busy => driveViewModel.SetAppBusy(busy, "organize"))
                     : null);
             driveViewModel.PropertyChanged += (_, e) =>
             {
@@ -67,7 +66,6 @@ public partial class App : Application
                 }
             };
             _ = sort.InitializeAsync();
-            _ = upload?.InitializeAsync();
 
             window.DataContext = new MainWindowViewModel(
                 new DuplicateScanner(sources),
@@ -77,7 +75,6 @@ public partial class App : Application
                 cacheWarning ?? importWarning ?? uploadWarning,
                 driveViewModel,
                 import,
-                upload,
                 sort,
                 import?.Settings);
 
@@ -88,7 +85,7 @@ public partial class App : Application
                 sort.RememberView(); // the open folders in Sort photos; saved before the settings are closed
                 import?.Dispose();
                 import?.Settings.Dispose();
-                upload?.Journal.Dispose();
+                uploadJournal?.Dispose();
                 (cache as IDisposable)?.Dispose();
                 http.Dispose();
             };
@@ -120,14 +117,11 @@ public partial class App : Application
         }
     }
 
-    private static (UploadViewModel? Upload, string? Warning) OpenUpload(
-        IHashCache cache, GoogleDriveViewModel drive, IFolderPicker folderPicker)
+    private static (UploadJournal? Journal, string? Warning) OpenUploadJournal()
     {
         try
         {
-            var journal = new UploadJournal(UploadJournal.DefaultPath);
-            return (new UploadViewModel(new DriveUploader(journal, hashCache: cache), journal, drive, folderPicker,
-                new UploadedFilesRemover(TrashServiceFactory.Create())), null);
+            return (new UploadJournal(UploadJournal.DefaultPath), null);
         }
         catch (Exception ex)
         {

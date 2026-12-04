@@ -109,8 +109,13 @@
     <Style Selector="Border.driveMark.inDrive">
       <Setter Property="Background" Value="#E0D8F0DE" />
     </Style>
-    <Style Selector="Border.photoTile.driveOnly">
-      <Setter Property="Opacity" Value="0.55" />
+    <!-- A photo placed in a Google Drive folder, not uploaded yet: a placeholder until Upload -->
+    <Style Selector="Border.photoTile.placeholder">
+      <Setter Property="BorderBrush" Value="#C0F0A020" />
+      <Setter Property="Opacity" Value="0.8" />
+    </Style>
+    <Style Selector="Border.driveMark.waiting">
+      <Setter Property="Background" Value="#F0FBE3B8" />
     </Style>
     <Style Selector="RadioButton.filter">
       <Setter Property="Margin" Value="0,0,8,0" />
@@ -446,10 +451,19 @@
               <StackPanel Spacing="4" Margin="0,0,12,0">
                 <TextBlock Classes="heading" Text="Photo folder" />
                 <TextBlock Text="{Binding LibraryFolder, TargetNullValue='No folder chosen'}" TextWrapping="Wrap" />
-                <!-- The Google Drive folder the photo folder is paired with (Windows, where Drive is available) -->
+                <!-- The Inbox: the folder with the photos to sort (at first the import destination) -->
+                <DockPanel Margin="0,6,0,0">
+                  <Button DockPanel.Dock="Right" Content="Change…" Command="{Binding ChangeInboxCommand}" VerticalAlignment="Top"
+                          ToolTip.Tip="Choose the folder with the photos to sort. It can differ from where Import from phone copies to." />
+                  <StackPanel Spacing="2" Margin="0,0,12,0">
+                    <TextBlock Classes="heading" Text="Inbox" />
+                    <TextBlock Text="{Binding InboxFolderText}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </DockPanel>
+                <!-- The Google Drive folder shown in the tree (Windows, where Drive is available) -->
                 <DockPanel IsVisible="{Binding IsDriveAvailable}" Margin="0,6,0,0">
                   <Button DockPanel.Dock="Right" Content="Change…" Command="{Binding ChangeDriveFolderCommand}" VerticalAlignment="Top"
-                          ToolTip.Tip="Choose the Google Drive folder that keeps this photo folder. Nothing in Google Drive is changed." />
+                          ToolTip.Tip="Choose the Google Drive folder to sort photos into. Nothing in Google Drive is changed until you upload." />
                   <StackPanel Spacing="2" Margin="0,0,12,0">
                     <TextBlock Classes="heading" Text="Google Drive folder" />
                     <TextBlock Text="{Binding DriveFolderText}" TextWrapping="Wrap" />
@@ -457,8 +471,8 @@
                       <ProgressBar IsIndeterminate="True" Width="60" MinWidth="0" IsVisible="{Binding IsComparing}" VerticalAlignment="Center" />
                       <TextBlock Classes="muted" Text="{Binding DriveStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
-                    <!-- Uploading the Upload queue: a review first, then progress with Cancel -->
-                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasUploadQueue}">
+                    <!-- Uploading the Outbox: a review first, then progress with Cancel -->
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasOutbox}">
                       <Button x:Name="OrganizeUploadButton" Content="{Binding UploadButtonText}" Command="{Binding ReviewUploadCommand}" Classes="accent"
                               IsVisible="{Binding !IsUploadRunning}"
                               ToolTip.Tip="Shows what will be uploaded first; nothing is sent before Upload there." />
@@ -467,7 +481,7 @@
                     </StackPanel>
                     <DockPanel IsVisible="{Binding IsUploadRunning}" Margin="0,4,0,0">
                       <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelUploadCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
-                              ToolTip.Tip="Stops the upload or download. Photos being uploaded continue where they stopped next time." />
+                              ToolTip.Tip="Stops the upload. Photos being uploaded continue where they stopped next time; the others stay in the Outbox." />
                       <StackPanel Spacing="2">
                         <ProgressBar Minimum="0" Maximum="{Binding UploadProgressMaximum}" Value="{Binding UploadProgressValue}"
                                      IsIndeterminate="{Binding IsPreparingUpload}" />
@@ -492,6 +506,16 @@
                   <Button x:Name="ConfirmDeleteFolderButton" Content="Delete folder" Command="{Binding ConfirmDeleteCommand}" Classes="accent" />
                 </StackPanel>
                 <TextBlock Text="{Binding DeleteConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
+            <!-- Moving the uploaded photos to the trash: asked first -->
+            <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingTrashUploaded}">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                  <Button Content="Cancel" Command="{Binding CancelTrashUploadedCommand}" />
+                  <Button Content="Move to trash" Command="{Binding ConfirmTrashUploadedCommand}" Classes="accent" />
+                </StackPanel>
+                <TextBlock Text="{Binding TrashUploadedQuestion}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
               </DockPanel>
             </Border>
             <!-- The review before uploading from Organize: Upload here is the only way anything is sent -->
@@ -549,25 +573,20 @@
                 </DockPanel>
                 <views:Tip DockPanel.Dock="Bottom" Key="sort.tree" Margin="0,8,0,0"
                            Text="Right-click a folder for New folder, Rename (F2) and Delete folder. Click ☆ to make it a favorite." />
-                <!-- What the Google Drive badges mean (shown once the photo folder is compared with Drive) -->
+                <!-- What the Google Drive marks mean (shown once the Drive folder is read) -->
                 <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding HasDriveStatus}">
-                  <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="↑ Not in Drive yet" /></Border>
-                  <Border Classes="driveBadge synced" Margin="0,0,6,4"><TextBlock Text="Synced" /></Border>
-                  <Border Classes="driveBadge driveOnly" Margin="0,0,6,4"><TextBlock Text="Only in Drive" /></Border>
+                  <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="↑ Waiting to upload" /></Border>
+                  <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4">
+                    <Path Classes="folderIcon" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" VerticalAlignment="Center" />
+                    <TextBlock Classes="muted" FontSize="12" Text="In Google Drive" VerticalAlignment="Center" Margin="0,0,6,0" />
+                  </StackPanel>
                   <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4">
                     <Path Classes="folderIcon" StrokeDashArray="2,1.5" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" VerticalAlignment="Center" />
-                    <TextBlock Classes="muted" FontSize="12" Text="Not in Drive (created on upload)" VerticalAlignment="Center" />
+                    <TextBlock Classes="muted" FontSize="12" Text="Planned (created on upload)" VerticalAlignment="Center" />
                   </StackPanel>
+                  <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                             Text="Photos dropped on a Drive folder wait in the Outbox. Nothing is sent until you click Upload." />
                 </WrapPanel>
-                <!-- What stays on this computer after upload (remembered per photo folder) -->
-                <StackPanel x:Name="AfterUploadSetting" DockPanel.Dock="Bottom" Spacing="2" Margin="0,8,0,0"
-                            IsVisible="{Binding DriveFolder, Converter={x:Static ObjectConverters.IsNotNull}}">
-                  <TextBlock Text="After upload, on this computer" FontWeight="SemiBold" />
-                  <RadioButton GroupName="SortAfterUpload" Content="Everything (full mirror)" IsChecked="{Binding IsKeepEverything}" />
-                  <RadioButton GroupName="SortAfterUpload" Content="Chosen folders" IsChecked="{Binding IsKeepChosenFolders}" />
-                  <RadioButton GroupName="SortAfterUpload" Content="Nothing (waiting area)" IsChecked="{Binding IsKeepNothing}" />
-                  <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="{Binding AfterUploadHint}" />
-                </StackPanel>
                 <!-- Favorites: shortcuts to drop photos on, or Ctrl+1 … 9 (built-in drag and drop as in the tree) -->
                 <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8" IsVisible="{Binding LibraryFolder, Converter={x:Static ObjectConverters.IsNotNull}}">
                   <TextBlock Text="★ Favorites" FontWeight="SemiBold" />
@@ -632,28 +651,23 @@
                         <Button DockPanel.Dock="Right" Classes="folderStar" Classes.favorite="{Binding IsFavorite}"
                                 Classes.current="{Binding IsCurrent}" Content="{Binding Star}" ToolTip.Tip="{Binding StarToolTip}"
                                 IsVisible="{Binding ShowStar}" Focusable="False" Margin="6,0,16,0" />
-                        <!-- Chosen folders: kept on this computer after upload -->
-                        <TextBlock DockPanel.Dock="Right" Text="kept" Classes="muted" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
-                                   IsVisible="{Binding IsKeptOnComputer}" ToolTip.Tip="Kept on this computer after upload" />
-                        <!-- Google Drive: "↑ 4", "Synced" or "Only in Drive" -->
-                        <Border DockPanel.Dock="Right" Classes="driveBadge" Classes.upload="{Binding IsBadgeUpload}"
-                                Classes.synced="{Binding IsBadgeSynced}" Classes.driveOnly="{Binding IsBadgeDriveOnly}"
+                        <!-- A Drive folder: "↑ 3" photos waiting to be uploaded to it -->
+                        <Border DockPanel.Dock="Right" Classes="driveBadge upload"
                                 IsVisible="{Binding HasDriveBadge}" Margin="6,0,0,0" VerticalAlignment="Center"
                                 ToolTip.Tip="{Binding DriveToolTip}">
                           <TextBlock Text="{Binding DriveBadge}" />
                         </Border>
-                        <!-- A folder icon once compared with Drive: dashed when the folder is not in Drive yet, faded when only in Drive -->
+                        <!-- Drive folders have a folder icon: dashed when planned (created in Drive on upload) -->
                         <Panel DockPanel.Dock="Left" IsVisible="{Binding HasFolderIcon}" Margin="0,0,5,0" VerticalAlignment="Center"
                                ToolTip.Tip="{Binding DriveToolTip}">
-                          <Path Classes="folderIcon" IsVisible="{Binding !IsMissingInDrive}" Opacity="{Binding IsDriveOnly, Converter={x:Static svc:FadeConverter.Instance}}"
+                          <Path Classes="folderIcon" IsVisible="{Binding !IsPlanned}"
                                 Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" />
-                          <Path Classes="folderIcon" IsVisible="{Binding IsMissingInDrive}" StrokeDashArray="2,1.5"
+                          <Path Classes="folderIcon" IsVisible="{Binding IsPlanned}" StrokeDashArray="2,1.5"
                                 Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" />
                         </Panel>
                         <Panel>
-                          <!-- The Inbox (the import folder, at the top) is in bold; folders only in Drive are faded -->
+                          <!-- The Inbox and the Outbox (at the top) are in bold -->
                           <TextBlock Text="{Binding Label}" IsVisible="{Binding !IsEditing}"
-                                     Opacity="{Binding IsDriveOnly, Converter={x:Static svc:FadeConverter.Instance}}"
                                      FontWeight="{Binding IsSpecial, Converter={x:Static svc:BoldConverter.Instance}}" />
                           <!-- Typing a new folder's name, or renaming: Enter saves, Esc cancels -->
                           <StackPanel IsVisible="{Binding IsEditing}" Spacing="2">
@@ -681,10 +695,12 @@
                                   ToolTip.Tip="Show the size, date, place and camera of the selected photo under the photos" />
                     <Button Content="{Binding SelectAlreadyInDriveText}" Command="{Binding SelectAlreadyInDriveCommand}" IsVisible="{Binding HasAlreadyInDrive}"
                             ToolTip.Tip="Selects the Inbox photos whose contents are already in the Google Drive folder, e.g. to move them to the trash" />
-                    <Button Content="{Binding DownloadText}" Command="{Binding DownloadFromDriveCommand}" IsVisible="{Binding CanShowDownload}"
-                            ToolTip.Tip="Copies this folder's photos that are only in Google Drive to this folder. Existing files are never replaced." />
+                    <Button Content="Move uploaded to trash…" Command="{Binding MoveUploadedToTrashCommand}" IsVisible="{Binding HasUploaded}"
+                            ToolTip.Tip="Moves the uploaded photos on this computer to the trash, each checked against Google Drive first. You are asked first." />
+                    <Button Content="Clear uploaded" Command="{Binding ClearUploadedCommand}" IsVisible="{Binding HasUploaded}"
+                            ToolTip.Tip="Takes the uploaded photos out of the Outbox. They stay on this computer." />
                     <Button Content="Back to Inbox" Command="{Binding BackToInboxCommand}" IsVisible="{Binding Inbox, Converter={x:Static ObjectConverters.IsNotNull}}"
-                            ToolTip.Tip="Moves the selected photos back to the Inbox folder (they leave the Upload queue)" />
+                            ToolTip.Tip="Placed photos: takes them out of the Outbox. Photos in a folder on this computer: moves them back to the Inbox folder." />
                     <Button Content="Select all" Command="{Binding SelectAllCommand}" />
                     <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
                     <Button Content="Move to trash" Command="{Binding DeletePhotosCommand}" Margin="8,0,0,0"
@@ -697,18 +713,8 @@
                       <TextBlock Classes="muted" Text="{Binding DriveCountsText}"
                                  IsVisible="{Binding DriveCountsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
-                    <CheckBox Content="{Binding KeepSelectedFolderText}" IsChecked="{Binding KeepSelectedFolder}"
-                              IsVisible="{Binding CanKeepSelectedFolder}" IsEnabled="{Binding IsKeepSelectedFolderEditable}"
-                              ToolTip.Tip="Ticked: this folder and its subfolders keep their photos on this computer after upload. Otherwise uploaded photos go to the trash." />
                   </StackPanel>
                 </DockPanel>
-                <!-- Which photos are shown, once the photo folder is compared with Google Drive -->
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="4" Margin="0,0,0,8" IsVisible="{Binding HasPhotoFilters}">
-                  <RadioButton Classes="filter" GroupName="SortDriveFilter" Content="{Binding FilterAllText}" IsChecked="{Binding IsFilterAll}" />
-                  <RadioButton Classes="filter" GroupName="SortDriveFilter" Content="{Binding FilterNotInDriveText}" IsChecked="{Binding IsFilterNotInDrive}" />
-                  <RadioButton Classes="filter" GroupName="SortDriveFilter" Content="{Binding FilterOnlyInDriveText}" IsChecked="{Binding IsFilterOnlyInDrive}" />
-                  <RadioButton Classes="filter" GroupName="SortDriveFilter" Content="{Binding FilterOnBothText}" IsChecked="{Binding IsFilterOnBoth}" />
-                </StackPanel>
                 <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                   <TextBlock DockPanel.Dock="Left" Text="Move selected to" VerticalAlignment="Center" Margin="0,0,8,0" />
                   <Button DockPanel.Dock="Right" Content="Undo last move" Command="{Binding UndoCommand}" Margin="8,0,0,0" />
@@ -743,11 +749,11 @@
                     <ItemsRepeater.ItemTemplate>
                       <DataTemplate x:DataType="vm:SortPhotoViewModel">
                         <Border Classes="photoTile" Classes.selected="{Binding IsSelected}" Classes.focused="{Binding IsFocused}"
-                                Classes.driveOnly="{Binding IsDriveOnly}"
+                                Classes.placeholder="{Binding IsPlaceholder}"
                                 Width="156" Height="176" Padding="4" CornerRadius="4" BorderThickness="2" ToolTip.Tip="{Binding ToolTip}">
                           <Panel>
                             <DockPanel>
-                              <!-- In the Upload queue: the folder the photo goes to -->
+                              <!-- A placed photo: the Drive folder it goes to -->
                               <TextBlock DockPanel.Dock="Bottom" Text="{Binding Destination, StringFormat='→ {0}'}" TextTrimming="CharacterEllipsis"
                                          FontSize="11" Margin="2,0,2,0" Classes="muted" IsVisible="{Binding HasDestination}" />
                               <TextBlock DockPanel.Dock="Bottom" Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
@@ -766,8 +772,8 @@
                               </Panel>
                             </DockPanel>
                             <!-- Clicking here adds or removes the photo, keeping the others (like Ctrl+click) -->
-                            <!-- Google Drive: ↑ not in Drive yet, ✓ on both, ☁ only in Drive -->
-                            <Border Classes="driveMark" Classes.inDrive="{Binding IsAlreadyInDrive}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" IsVisible="{Binding HasStatus}"
+                            <!-- Google Drive: ↑ Not uploaded (placed), ✓ Uploaded, or in the Inbox ✓ In Drive / New -->
+                            <Border Classes="driveMark" Classes.inDrive="{Binding IsAlreadyInDrive}" Classes.waiting="{Binding IsPlaceholder}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" IsVisible="{Binding HasStatus}"
                                     ToolTip.Tip="{Binding StatusToolTip}">
                               <TextBlock Text="{Binding StatusMark}" />
                             </Border>
@@ -787,205 +793,6 @@
               </DockPanel>
             </Border>
           </Grid>
-        </DockPanel>
-      </TabItem>
-
-      <!-- Upload to Google Drive -->
-      <TabItem Header="4 · Upload to Google Drive" IsVisible="{Binding HasUpload}">
-        <DockPanel Margin="8">
-          <Panel DockPanel.Dock="Top" Margin="0,0,0,12" IsVisible="{Binding HasDrive}">
-            <views:DriveBar DataContext="{Binding Drive}" />
-          </Panel>
-          <DockPanel DataContext="{Binding Upload}" x:DataType="vm:UploadViewModel">
-            <Border DockPanel.Dock="Top" Background="#33FFA500" CornerRadius="4" Padding="8" Margin="0,0,0,12"
-                    IsVisible="{Binding HasConnectionText}">
-              <TextBlock Text="{Binding ConnectionText}" TextWrapping="Wrap" FontWeight="SemiBold" />
-            </Border>
-
-            <!-- Queue, progress and status -->
-            <Border DockPanel.Dock="Bottom" Classes="card" Margin="0,12,0,0">
-              <StackPanel Spacing="6">
-                <DockPanel>
-                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
-                    <Button Content="Move uploaded to trash…" Command="{Binding CleanUpCommand}" IsVisible="{Binding CanRemoveAfterUpload}"
-                            ToolTip.Tip="For the selected queued folder (or the folders selected in the two trees): moves its photos and videos whose contents are in Google Drive to this computer's trash. You are asked first." />
-                    <Button Content="Cancel" Command="{Binding CleanUpCancelCommand}" IsVisible="{Binding CleanUpCommand.IsRunning}" />
-                    <Button Content="Cancel" Command="{Binding ConfirmCleanUpCancelCommand}" IsVisible="{Binding ConfirmCleanUpCommand.IsRunning}" />
-                    <Button Content="Remove" Command="{Binding RemoveFromQueueCommand}"
-                            ToolTip.Tip="Removes the selected folder from the queue. Nothing is changed in Google Drive." />
-                    <Button Content="Clear" Command="{Binding ClearQueueCommand}"
-                            ToolTip.Tip="Empties the queue, also folders not uploaded yet. Nothing is changed on this computer or in Google Drive." />
-                    <Button Content="Check" Command="{Binding CheckCommand}"
-                            ToolTip.Tip="Counts the new files in each queued folder, without uploading anything." />
-                    <Button Content="Upload" Command="{Binding StartCommand}" Classes="accent" />
-                    <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
-                    <Button Content="Cancel" Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}" />
-                  </StackPanel>
-                  <TextBlock Classes="heading" Text="Upload queue" VerticalAlignment="Center" />
-                </DockPanel>
-                <CheckBox IsChecked="{Binding RemoveAfterUploadDefault}" IsVisible="{Binding CanRemoveAfterUpload}"
-                          Content="Move to trash after upload, for folders added from now on"
-                          ToolTip.Tip="Folders you add get &quot;Move to trash after upload&quot; ticked. You can change it for each folder in the queue." />
-                <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingCleanUp}">
-                  <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
-                      <Button Content="Cancel" Command="{Binding CancelCleanUpCommand}" />
-                      <Button Content="Move to trash" Command="{Binding ConfirmCleanUpCommand}" Classes="accent" />
-                    </StackPanel>
-                    <TextBlock Text="{Binding CleanUpConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
-                  </DockPanel>
-                </Border>
-                <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingUpload}">
-                  <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
-                      <Button Content="Cancel" Command="{Binding CancelUploadCommand}" />
-                      <Button Content="Upload and move" Command="{Binding ConfirmUploadCommand}" Classes="accent" />
-                    </StackPanel>
-                    <TextBlock Text="{Binding UploadConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
-                  </DockPanel>
-                </Border>
-                <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingAdd}">
-                  <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
-                      <Button Content="Cancel" Command="{Binding CancelAddCommand}" />
-                      <Button Content="Add anyway" Command="{Binding ConfirmAddCommand}" Classes="accent" />
-                    </StackPanel>
-                    <TextBlock Text="{Binding AddWarningText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
-                  </DockPanel>
-                </Border>
-                <Panel>
-                  <ListBox ItemsSource="{Binding Queue}" SelectedItem="{Binding SelectedQueueItem}" Height="104">
-                    <ListBox.ItemTemplate>
-                      <DataTemplate x:DataType="vm:UploadQueueItemViewModel">
-                        <DockPanel>
-                          <CheckBox DockPanel.Dock="Right" IsChecked="{Binding RemoveAfterUpload}" Margin="12,0,0,0" VerticalAlignment="Center"
-                                    Content="Move to trash after upload" IsEnabled="{Binding !IsRunning}"
-                                    IsVisible="{Binding $parent[ListBox].((vm:UploadViewModel)DataContext).CanRemoveAfterUpload, FallbackValue=False}"
-                                    ToolTip.Tip="After uploading, the photos and videos of this folder whose contents are in Google Drive are moved to this computer's trash. You are asked first." />
-                          <StackPanel Spacing="2" ToolTip.Tip="{Binding LocalFolder}">
-                            <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Classes="muted" />
-                          </StackPanel>
-                        </DockPanel>
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
-                  <TextBlock Text="The queue is empty. Drag a folder from this computer onto a Google Drive folder." Classes="muted"
-                             Margin="12" IsHitTestVisible="False" IsVisible="{Binding !HasQueue}" TextWrapping="Wrap" />
-                </Panel>
-                <TextBlock Text="{Binding SummaryText}" FontWeight="SemiBold" TextWrapping="Wrap"
-                           IsVisible="{Binding SummaryText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                <StackPanel Spacing="6" IsVisible="{Binding IsBusy}">
-                  <DockPanel>
-                    <!-- Stops after the files being sent; what was sent stays, and Upload continues later -->
-                    <Button DockPanel.Dock="Right" Content="Cancel upload" Command="{Binding StartCancelCommand}" Margin="8,0,0,0"
-                            IsVisible="{Binding StartCommand.IsRunning}"
-                            ToolTip.Tip="Stops the upload. Files already in Google Drive stay; click Upload later to continue where it stopped." />
-                    <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
-                                 IsIndeterminate="{Binding IsProgressIndeterminate}" VerticalAlignment="Center" />
-                  </DockPanel>
-                  <TextBlock Text="{Binding FilesLeftText}" TextWrapping="Wrap"
-                             IsVisible="{Binding FilesLeftText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                  <TextBlock Text="{Binding CurrentFileText}" TextWrapping="Wrap" Classes="muted"
-                             IsVisible="{Binding CurrentFileText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                </StackPanel>
-                <!-- Upload speed over the whole upload: a flat line at the bottom means it is stuck -->
-                <StackPanel Spacing="2" IsVisible="{Binding HasSpeedHistory}">
-                  <TextBlock Text="Upload speed" Classes="muted" FontSize="12" />
-                  <views:SpeedGraph Samples="{Binding Speed.Points}" Average="{Binding SpeedAverage}" Height="56" HorizontalAlignment="Stretch" />
-                </StackPanel>
-                <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
-                <Expander Header="Problems" HorizontalAlignment="Stretch" IsVisible="{Binding HasProblems}" IsExpanded="True">
-                  <ListBox ItemsSource="{Binding Problems}" MaxHeight="160" />
-                </Expander>
-              </StackPanel>
-            </Border>
-
-            <!-- The two trees -->
-            <Grid ColumnDefinitions="*,12,*">
-              <Border Classes="card">
-                <DockPanel>
-                  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                    <!-- Small toolbar, as in Sort photos -->
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Top">
-                      <Button Classes="treeTool" Content="+" Command="{Binding ExpandAllLocalCommand}" ToolTip.Tip="Expand all folders" />
-                      <Button Classes="treeTool" Content="−" Command="{Binding CollapseAllLocalCommand}" ToolTip.Tip="Collapse all folders" />
-                      <Button Classes="treeTool" Content="⟳" Command="{Binding RefreshLocalCommand}" ToolTip.Tip="Refresh: read the folders again" />
-                      <views:TipToggle Key="upload.local" />
-                      <Button Content="Change…" Command="{Binding ChangeLocalFolderCommand}" Margin="8,0,0,0" />
-                    </StackPanel>
-                    <StackPanel Spacing="2">
-                      <TextBlock Classes="heading" Text="On this computer" />
-                      <TextBlock Classes="muted" Text="{Binding LocalFolder, TargetNullValue='No folder chosen'}" TextWrapping="Wrap" />
-                    </StackPanel>
-                  </DockPanel>
-                  <views:Tip DockPanel.Dock="Bottom" Key="upload.local" Margin="0,8,0,0"
-                             Text="Drag a folder onto a Google Drive folder, then choose: put its photos and subfolders in that folder, or create a folder with the same name there." />
-                  <TreeView x:Name="UploadLocalTree" ItemsSource="{Binding LocalFolders}" SelectedItem="{Binding SelectedLocalFolder}">
-                    <TreeView.Styles>
-                      <Style Selector="TreeViewItem" x:DataType="vm:LocalUploadFolderViewModel">
-                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
-                      </Style>
-                    </TreeView.Styles>
-                    <TreeView.ItemTemplate>
-                      <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:LocalUploadFolderViewModel">
-                        <TextBlock Text="{Binding Label}" ToolTip.Tip="{Binding Path}" />
-                      </TreeDataTemplate>
-                    </TreeView.ItemTemplate>
-                  </TreeView>
-                </DockPanel>
-              </Border>
-
-              <Border Grid.Column="2" Classes="card">
-                <DockPanel>
-                  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
-                      <!-- Small toolbar, as in Sort photos (no "expand all": it would read every folder in Drive) -->
-                      <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                        <Button Classes="treeTool" Content="−" Command="{Binding CollapseAllDriveCommand}" ToolTip.Tip="Collapse all folders" />
-                        <Button Classes="treeTool" Content="⟳" Command="{Binding RefreshDriveCommand}" ToolTip.Tip="Refresh: read the Google Drive folders again" />
-                        <views:TipToggle Key="upload.drive" />
-                      </StackPanel>
-                      <!-- Two ways to add: into the Drive folder, or as a new folder in it (as when dropping) -->
-                      <Button x:Name="AddToQueueButton" Content="Add to queue ▾"
-                              IsEnabled="{Binding CanAdd}"
-                              ToolTip.Tip="Adds the selected folder on this computer to the queue: its photos go into the selected Google Drive folder, or into a new folder there.">
-                        <Button.Flyout>
-                          <MenuFlyout Placement="BottomEdgeAlignedRight">
-                            <MenuItem Header="{Binding AddIntoText}" Command="{Binding AddIntoQueueCommand}" />
-                            <MenuItem Header="{Binding AddAsFolderText}" Command="{Binding AddToQueueCommand}" />
-                          </MenuFlyout>
-                        </Button.Flyout>
-                      </Button>
-                    </StackPanel>
-                    <TextBlock Classes="heading" Text="Google Drive" VerticalAlignment="Center" />
-                  </DockPanel>
-                  <views:Tip DockPanel.Dock="Bottom" Key="upload.drive" Margin="0,8,0,0"
-                             Text="Files whose contents are already in the Google Drive folder are skipped. Nothing in Google Drive is changed or deleted." />
-                  <Panel>
-                    <TreeView x:Name="UploadDriveTree" ItemsSource="{Binding DriveFolders}" SelectedItem="{Binding SelectedDriveFolder}"
-                              DragDrop.AllowDrop="True">
-                      <TreeView.Styles>
-                        <Style Selector="TreeViewItem" x:DataType="vm:DriveUploadFolderViewModel">
-                          <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
-                        </Style>
-                      </TreeView.Styles>
-                      <TreeView.ItemTemplate>
-                        <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:DriveUploadFolderViewModel">
-                          <Border CornerRadius="3" Padding="4,1" Margin="-4,0"
-                                  Background="{Binding IsDropTarget, Converter={x:Static svc:DropTargetBrush.Converter}}">
-                            <TextBlock Text="{Binding Name}" Classes.muted="{Binding IsPlaceholder}" />
-                          </Border>
-                        </TreeDataTemplate>
-                      </TreeView.ItemTemplate>
-                    </TreeView>
-                    <TextBlock Text="{Binding DriveTreeText}" Classes="muted" Margin="12" TextWrapping="Wrap" IsHitTestVisible="False"
-                               VerticalAlignment="Bottom" />
-                  </Panel>
-                </DockPanel>
-              </Border>
-            </Grid>
-          </DockPanel>
         </DockPanel>
       </TabItem>
     </TabControl>
