@@ -236,7 +236,7 @@ Uploads photos and videos from a folder on the computer to a Google Drive folder
 
 ## 11. Sort Photos (Post-MVP)
 
-Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicates**). The first version is manual; automatic sorting (e.g. by date, place, or event) builds on it later.
+Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicates**); it becomes the **Organize** tab (section 12). The first version is manual; automatic sorting (e.g. by date, place, or event) builds on it later.
 
 * **Photo folder:** the user chooses a local folder (remembered). The tab shows its folders as a tree, with the number of photos and videos directly in each folder. Hidden and system folders and symbolic links are skipped. Above the tree, small buttons (as in VS Code's Explorer) make a **new folder**, expand all folders (**+**), collapse all folders except the photo folder (**−**), and **Refresh** (⟳) reads the folders and photos again. The selected folder and the open folders are remembered per photo folder, so the tree opens where the user left it (the photo folder when the remembered folder is gone).
 * **Photos:** selecting a folder shows its photos and videos (the same formats as phone import) as a grid of previews. Previews load only for the photos shown, from local files. Formats the app cannot decode itself, including videos, use the operating system's own preview, as its file manager shows it: the Windows shell thumbnail (a frame from a video with the codecs Windows has; HEIC when the HEIF extension is installed), Quick Look on macOS, and on Linux a video frame from `ffmpegthumbnailer` or `ffmpeg` when installed. Only real previews are used, never a file type icon; without one the tile shows a placeholder ("Video" for videos). Videos have a play symbol in the corner. No video library or ffmpeg is bundled. Photos are selected as in file managers:
@@ -269,12 +269,53 @@ Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicat
   * **One photo:** name, file size, dimensions (as shown, turned by the camera's orientation), a video's length, when it was taken, the camera or phone, and the position (`59.3293° N, 18.0686° E`). Parts that are not known are left out. The date says where it came from when not from the photo itself: "(from the file name)", or "Modified … (when it was taken is unknown)". Dates and times use the system's short date and time format (e.g. `2025-06-12 14:03` with Swedish settings) and the computer's current time zone: a time whose offset from UTC is known (EXIF offset, videos) is converted to it, so a photo taken at 22:03 in Sydney reads 14:03 in Stockholm; a time without a known offset is shown as the camera wrote it. No UTC offset is shown. Coordinates always use a decimal point, so they can be pasted into map services.
   * **Map ↗** (shown when there is a position) opens the place on OpenStreetMap in the web browser; nothing is sent anywhere until it is clicked.
   * **Several selected:** how many, their total size, and the range of dates they were taken (e.g. "Taken 2025-06-12 – 2025-06-14"), plus how many have no known date. Dates are left out above 500 selected photos.
-  * The details are read from the start of each file the first time it is shown here (in the background), using the metadata reader in section 12. A file that cannot be read says why.
+  * The details are read from the start of each file the first time it is shown here (in the background), using the metadata reader in section 13. A file that cannot be read says why.
 * **Not yet:** sorting Google Drive folders, and moving sidecar files (e.g. `.xmp`, `.aae`) with their photos.
 
 ---
 
-## 12. Future Features (Post-MVP)
+## 12. Organize (Post-MVP, Planned)
+
+Sorting and uploading become one tab, **Organize**, built on Sort photos (section 11). The tabs read as steps: **1 · Import from phone**, **2 · Find duplicates**, **3 · Organize**. Photos come in through an **Inbox**, are sorted into a **library** folder on the computer, and the library is kept in a paired Google Drive folder. Nothing goes to Drive until the user clicks **Upload**. Delivered in stages; each stage keeps everything Sort photos does (favorites, Ctrl+1 … 9, drag and drop, new/rename/move/delete folders, Delete to trash, Undo last move, the info bar, opening files).
+
+**Stage 1 – Organize tab with an Inbox (local):**
+* The **Sort photos** tab is renamed **3 · Organize**; the other tabs get their numbers. **Upload to Google Drive** stays as a fourth tab for uploading folders outside the library.
+* **Library:** the photo folder of Sort photos (remembered as before).
+* **Inbox:** the destination folder of Import from phone. It is shown above the library tree with the number of photos and videos in it, **including all its subfolders** (phone imports land in folders such as `Pixel 8\Internal shared storage\DCIM\Camera`). Selecting it shows all of them in one grid, newest first, each with when it was taken. Moving photos out of the Inbox into a library folder is how they are sorted; the Inbox's own folders that are left empty go to the trash, never the Inbox folder itself.
+* When the Inbox folder is inside the library, it is shown only as the Inbox, not also in the tree. When the library is inside the Inbox folder (or they are the same), the Inbox is not shown, and the tab says why.
+* Without a library, the tab asks for one; without an import destination chosen yet, the Inbox uses the import default (the user's Pictures folder) only when that is not the library itself.
+
+**Stage 2 – A library paired with Google Drive (Windows first, like all Drive features):**
+* The library is paired with one Drive folder (e.g. `Pictures\Photos` ↔ `My Drive/Photos`), chosen with **Change…** at the top of the tab and remembered per library and Google account. Without Drive (not connected, or not supported on the platform) Organize works as in stage 1 and shows no Drive status.
+* PhotoSift lists the paired Drive folder with all subfolders (metadata only) when the tab opens and on **Refresh**, and compares by **relative path and MD5** (local hashes from the hash cache):
+  * **On both:** the matching Drive folder has a file with the same contents.
+  * **Not in Drive yet:** a local photo whose contents are not in the matching Drive folder. These form the **Upload queue**.
+  * **Only in Drive:** a Drive file whose contents are not in the matching local folder. Shown with Drive's thumbnail (as in Find duplicates), slightly faded.
+* The tree shows the library's folders and Drive folders that exist only in Drive. Each folder has a badge: `↑ 4` (photos not in Drive yet), **Synced**, or **Only in Drive**. A local folder that does not exist in Drive has a dashed icon (it is created on upload). A legend at the bottom of the left column explains the colors.
+* A folder's grid has filters **All**, **Not in Drive yet**, **Only in Drive**, **On both**, and its subtitle counts each.
+* **Only in Drive** photos are read-only in this version: they cannot be selected, moved or deleted from Organize, and nothing in Drive is ever changed except by uploading (stage 3).
+
+**Stage 3 – Uploading from Organize:**
+* **Upload queue** (left column, with a count) lists every photo in the library that is not in Drive yet, each with the folder it goes to. Sorting a new photo into a library folder puts it in the queue; **Back to Inbox** moves selected ones back to the Inbox folder. There is no separate queue to manage: the queue is what the library has and Drive does not.
+* **Inbox:** photos whose contents are anywhere in the paired Drive folder are marked **Already in Drive**, with the folder (e.g. "Same photo in 2024 / Summer"); **Select the N already in Drive** selects them, e.g. to move them to the trash with Delete. Other Inbox photos are marked **New**.
+* **Upload N photos (size)…** opens a review: the photos per folder, which Drive folders will be created, that photos Drive already has (same contents, anywhere in the paired folder) are skipped, and what happens on the computer afterwards (stage 4). Nothing is sent before **Upload** in it.
+* Files go to the same relative path in the paired Drive folder. Uploading uses the upload engine of section 10 unchanged: resumable sessions, the upload journal, MD5 verification, numbered names for different files with the same name, three files at a time, progress with speed and Cancel.
+* **Everything is in Google Drive** is shown when the queue is empty.
+
+**Stage 4 – What stays on the computer:**
+* A setting in the left column, **After upload, on this computer** (remembered per library):
+  * **Everything (full mirror)** (the default): nothing is moved to the trash.
+  * **Chosen folders:** folders with **Keep this folder on this computer** ticked keep their copies; the others' uploaded photos go to the trash.
+  * **Nothing (waiting area):** all uploaded photos go to the trash. Their folders stay in the tree as **Only in Drive**.
+* Moving to the trash follows section 10's rules exactly: each file is hashed again right before, and goes only when Drive confirmed a file with that MD5; files that changed or are not confirmed are kept and listed under Problems; emptied folders go to the trash too, never the library folder. The review before uploading states plainly which photos will be moved to the trash; **Upload** there is the confirmation. Nothing is ever deleted permanently.
+* **Download N from Drive:** in a folder kept on the computer (full mirror, or a kept folder), copies its Only-in-Drive photos into the local folder. Downloads are verified against Drive's MD5, written to a temporary file and renamed only when complete, keep Drive's modification date, and never replace an existing file (a different file with the same name gets a numbered name). Photo contents are downloaded only when the user asks for this.
+
+**Stage 5 – Similar folder names:**
+* When a library folder that would be created in Drive has a sibling in Drive with a similar name, Organize asks before uploading: e.g. **"2025 / Ski trip" is not in Drive. Drive has a folder with a similar name, 2025 / Skiing. Same trip?** with **Use "Skiing"** (the local folder is renamed to match, and its photos go there) and **Keep "Ski trip" as a new folder** (remembered, not asked again). The review dialog repeats an open question. Names are similar when, ignoring case, they differ by at most two letters, or the first word of one (at least three letters) starts the first word of the other.
+
+---
+
+## 13. Future Features (Post-MVP)
 * Scheduled background scanning.
 * EXIF handling (the ability to copy metadata from a duplicate before deleting it).
 * Support for additional cloud services (OneDrive, Dropbox).
@@ -292,7 +333,7 @@ Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicat
 
 ---
 
-## 13. MVP Acceptance Criteria
+## 14. MVP Acceptance Criteria
 * Only supported image files in the selected local folders and subfolders are scanned; non-image files are excluded.
 * Files with identical contents are grouped together regardless of filename or folder. Groups contain all copies, including groups with three or more files; modified or re-encoded images are not grouped as exact duplicates.
 * A master-folder selection keeps copies in any of the selected master folders and marks matching copies outside all of them for deletion. If no copy exists in a master folder, no file in that group is selected automatically.
