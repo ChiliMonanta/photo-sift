@@ -103,12 +103,12 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
         Assert.Equal("IMG_9.jpg", _vm.Files[0].FileName);
         Assert.Equal("DCIM", _vm.Files[0].Folder);
         Assert.All(_vm.Files, f => Assert.True(f.IsSelected));
-        Assert.StartsWith("10 of 10 new files selected (", _vm.SelectionText);
+        Assert.StartsWith("10 of 10 files selected (", _vm.SelectionText);
         Assert.Empty(Copied());
     }
 
     [Fact]
-    public async Task Only_the_checked_files_are_copied_and_the_others_stay_new()
+    public async Task Only_the_checked_files_are_copied_and_a_new_check_shows_which_are_in_the_destination()
     {
         await _vm.CheckCommand.ExecuteAsync(null);
         _vm.SelectNoneCommand.Execute(null);
@@ -116,16 +116,21 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
 
         _vm.Files.Single(f => f.FileName == "IMG_3.jpg").IsSelected = true;
         _vm.Files.Single(f => f.FileName == "IMG_7.jpg").IsSelected = true;
-        Assert.StartsWith("2 of 10 new files selected", _vm.SelectionText);
+        Assert.StartsWith("2 of 10 files selected", _vm.SelectionText);
         await _vm.StartCommand.ExecuteAsync(null);
 
         Assert.Equal("Import finished: 2 copied.", _vm.StatusText);
         Assert.Equal(["IMG_3.jpg", "IMG_7.jpg"], Copied());
-        Assert.False(_vm.HasFiles);
+        Assert.Equal(10, _vm.Files.Count);
+        Assert.Equal(ImportFileState.Copied, _vm.Files.Single(f => f.FileName == "IMG_3.jpg").State);
+        Assert.Equal(ImportFileState.NotCopied, _vm.Files.Single(f => f.FileName == "IMG_4.jpg").State);
 
         await _vm.CheckCommand.ExecuteAsync(null);
-        Assert.Equal(8, _vm.Files.Count);
-        Assert.StartsWith("8 new files", _vm.SummaryText);
+        Assert.Equal(10, _vm.Files.Count);
+        Assert.Equal(["IMG_3.jpg", "IMG_7.jpg"],
+            _vm.Files.Where(f => f.State == ImportFileState.InDestination).Select(f => f.FileName).Order());
+        Assert.Equal(8, _vm.SelectedCount); // the ones not in the destination
+        Assert.Contains(" · 2 in the destination folder · 8 not copied (", _vm.SummaryText);
     }
 
     [Fact]

@@ -237,12 +237,12 @@
                   </ComboBox>
                   <ComboBox ItemsSource="{Binding SampleKinds}" SelectedItem="{Binding SampleKind}" MinWidth="150" />
                   <Button Content="Select" Command="{Binding SelectSampleCommand}"
-                          ToolTip.Tip="Selects this share of the new files and nothing else: the newest ones, or files spread evenly from the oldest to the newest." />
+                          ToolTip.Tip="Selects this share of the files not copied yet and nothing else: the newest ones, or files spread evenly from the oldest to the newest." />
                   <Button Content="Select all" Command="{Binding SelectAllCommand}" Margin="8,0,0,0" />
                   <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
                 </StackPanel>
                 <StackPanel Spacing="2" VerticalAlignment="Center">
-                  <TextBlock Classes="heading" Text="New files" />
+                  <TextBlock Classes="heading" Text="Files on the source" />
                   <TextBlock Classes="muted" Text="{Binding SelectionText}" />
                 </StackPanel>
               </DockPanel>
@@ -255,13 +255,17 @@
                 </ListBox.Styles>
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:ImportFileViewModel">
-                    <Grid ColumnDefinitions="Auto,2*,3*,140,80">
-                      <CheckBox IsChecked="{Binding IsSelected}" Padding="0" MinWidth="0" MinHeight="0" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <Grid ColumnDefinitions="Auto,2*,3*,140,80,130">
+                      <CheckBox IsChecked="{Binding IsSelected}" IsEnabled="{Binding CanSelect}" Padding="0" MinWidth="0" MinHeight="0" Margin="0,0,8,0" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="1" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="2" Text="{Binding Folder}" TextTrimming="CharacterEllipsis" Classes="muted"
                                  VerticalAlignment="Center" Margin="8,0" ToolTip.Tip="{Binding Folder}" />
                       <TextBlock Grid.Column="3" Text="{Binding DateText}" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="4" Text="{Binding SizeText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                      <!-- Whether the destination folder has the file: in green when it has -->
+                      <TextBlock Grid.Column="5" Text="{Binding StateText}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                 Foreground="{Binding IsDone, Converter={x:Static svc:DoneBrushConverter.Instance}}"
+                                 ToolTip.Tip="{Binding FailReason}" />
                     </Grid>
                   </DataTemplate>
                 </ListBox.ItemTemplate>

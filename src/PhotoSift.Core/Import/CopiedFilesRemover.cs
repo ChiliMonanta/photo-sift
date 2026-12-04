@@ -24,7 +24,11 @@ public sealed class RemovalPlan
     public long BytesToRemove => ToRemove.Sum(f => f.Item.Size);
 }
 
-public sealed record RemovalReport(int Removed, IReadOnlyList<string> Problems, bool WasCanceled, string? StopReason);
+/// <param name="RemovedPaths">The paths on the source of the removed files.</param>
+public sealed record RemovalReport(int Removed, IReadOnlyList<string> Problems, bool WasCanceled, string? StopReason)
+{
+    public IReadOnlyList<string> RemovedPaths { get; init; } = [];
+}
 
 /// <summary>
 /// Removes files from a phone (or folder) after they were copied, to free space on it. There is no record of
@@ -125,13 +129,14 @@ public sealed class CopiedFilesRemover(IFileHasher? hasher = null)
         }
 
         var removed = 0;
+        var removedPaths = new List<string>();
         var failuresInARow = 0;
         var problems = new List<string>();
         foreach (var file in plan.ToRemove)
         {
             if (cancellationToken.IsCancellationRequested)
             {
-                return new RemovalReport(removed, problems, WasCanceled: true, null);
+                return new RemovalReport(removed, problems, WasCanceled: true, null) { RemovedPaths = removedPaths };
             }
 
             // The copy was verified when the plan was made; it must still be there now.
@@ -146,12 +151,13 @@ public sealed class CopiedFilesRemover(IFileHasher? hasher = null)
             {
                 await plan.Source.RemoveAsync(file.Item, cancellationToken).ConfigureAwait(false);
                 removed++;
+                removedPaths.Add(file.Item.RelativePath);
                 failuresInARow = 0;
                 removedSoFar?.Report(removed);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                return new RemovalReport(removed, problems, WasCanceled: true, null);
+                return new RemovalReport(removed, problems, WasCanceled: true, null) { RemovedPaths = removedPaths };
             }
             catch (Exception ex)
             {
@@ -159,12 +165,12 @@ public sealed class CopiedFilesRemover(IFileHasher? hasher = null)
                 if (++failuresInARow >= MaxFailuresInARow)
                 {
                     return new RemovalReport(removed, problems, WasCanceled: false,
-                        "Three files in a row could not be removed. Check that the phone is connected and unlocked.");
+                        "Three files in a row could not be removed. Check that the phone is connected and unlocked.") { RemovedPaths = removedPaths };
                 }
             }
         }
 
-        return new RemovalReport(removed, problems, WasCanceled: false, null);
+        return new RemovalReport(removed, problems, WasCanceled: false, null) { RemovedPaths = removedPaths };
     }
 
     /// <summary>Null when the file on the source has the same contents as <paramref name="copyPath"/>; otherwise why it is kept.</summary>
