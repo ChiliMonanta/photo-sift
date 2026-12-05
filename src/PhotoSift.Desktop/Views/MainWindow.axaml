@@ -446,7 +446,7 @@
             <DockPanel>
               <views:TipToggle DockPanel.Dock="Right" Key="sort.photos" VerticalAlignment="Top" />
               <StackPanel Spacing="4" Margin="0,0,12,0">
-                <!-- The three folders, in one grid: name, Change… (in a straight column, next to what it changes), path -->
+                <!-- The three folders, in the order photos go (as in the tree): name, Change… (in a straight column), path -->
                 <Grid ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto,Auto,Auto">
                   <Grid.Styles>
                     <Style Selector="Grid > TextBlock.heading">
@@ -462,15 +462,15 @@
                       <Setter Property="TextWrapping" Value="Wrap" />
                     </Style>
                   </Grid.Styles>
-                  <TextBlock Grid.Row="0" Classes="heading" Text="Photo folder" />
-                  <Button Grid.Row="0" Grid.Column="1" Content="Change…" Command="{Binding ChangeLibraryCommand}"
-                          ToolTip.Tip="Choose the photo folder on this computer: the folders to sort photos into." />
-                  <TextBlock Grid.Row="0" Grid.Column="2" Classes="path" Text="{Binding LibraryFolder, TargetNullValue='No folder chosen'}" />
                   <!-- The Inbox: the folder with the photos to sort (at first the import destination) -->
-                  <TextBlock Grid.Row="1" Classes="heading" Text="Inbox" />
-                  <Button Grid.Row="1" Grid.Column="1" Content="Change…" Command="{Binding ChangeInboxCommand}"
+                  <TextBlock Grid.Row="0" Classes="heading" Text="Inbox" />
+                  <Button Grid.Row="0" Grid.Column="1" Content="Change…" Command="{Binding ChangeInboxCommand}"
                           ToolTip.Tip="Choose the folder with the photos to sort. It can differ from where Import from phone copies to." />
-                  <TextBlock Grid.Row="1" Grid.Column="2" Classes="path" Text="{Binding InboxFolderText}" />
+                  <TextBlock Grid.Row="0" Grid.Column="2" Classes="path" Text="{Binding InboxFolderText}" />
+                  <TextBlock Grid.Row="1" Classes="heading" Text="Photo folder" />
+                  <Button Grid.Row="1" Grid.Column="1" Content="Change…" Command="{Binding ChangeLibraryCommand}"
+                          ToolTip.Tip="Choose the photo folder on this computer: the folders to sort photos into." />
+                  <TextBlock Grid.Row="1" Grid.Column="2" Classes="path" Text="{Binding LibraryFolder, TargetNullValue='No folder chosen'}" />
                   <!-- The Google Drive folder shown in the tree (Windows, where Drive is available) -->
                   <TextBlock Grid.Row="2" Classes="heading" Text="Google Drive folder" IsVisible="{Binding IsDriveAvailable}" />
                   <Button Grid.Row="2" Grid.Column="1" Content="Change…" Command="{Binding ChangeDriveFolderCommand}" IsVisible="{Binding IsDriveAvailable}"
