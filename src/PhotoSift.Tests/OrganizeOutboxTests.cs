@@ -60,6 +60,9 @@ public sealed class OrganizeOutboxTests : IDisposable
 
     private string Fresh => _temp.PathOf("Inbox/Camera/fresh.jpg");
 
+    /// <summary>The upload's request size; small, so a test photo takes a few requests and can be paused halfway.</summary>
+    private const int Chunk = 256 * 1024;
+
     private async Task<SortViewModel> OpenAsync(bool choose = true)
     {
         _settings.Values["sort.library"] = _temp.PathOf("Photos");
@@ -67,7 +70,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         var vm = new SortViewModel(new PhotoSorter(_cache, _trash), _picker, new ThumbnailLoader(), _settings,
             inboxFolder: () => _temp.PathOf("Inbox"),
             drive: new OrganizeDrive(_session, _cache, new Md5FileHasher(), _ => Task.FromResult<DriveFolderChoice?>(choice),
-                new DriveUploader(_journal, hashCache: _cache)));
+                new DriveUploader(_journal, hashCache: _cache, chunkSize: Chunk)));
         await vm.InitializeAsync();
         await vm.PhotosTask;
         await vm.DriveTask;
@@ -348,6 +351,48 @@ public sealed class OrganizeOutboxTests : IDisposable
 
         await SelectAsync(vm, DriveFolder(vm, "Summer"));
         Assert.Equal(2, vm.Photos.Count(p => p.IsDriveOnly)); // beach and fresh, in Drive now
+    }
+
+    [Fact]
+    public async Task A_paused_upload_is_resumed_after_a_restart_without_a_new_review_or_sending_anything_twice()
+    {
+        _temp.WriteImage("Inbox/Camera/big.jpg", seed: 30, length: 3 * Chunk);
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(DriveFolder(vm, "Summer"), vm.Photos.Where(p => p.FileName is "big.jpg" or "fresh.jpg").ToList());
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+
+        // Pause during the first request: big.jpg is then partly sent.
+        _api.FailChunk = n =>
+        {
+            if (n == 1)
+            {
+                vm.CancelUploadCommand.Execute(null);
+            }
+
+            return null;
+        };
+        await vm.StartUploadCommand.ExecuteAsync(null);
+        _api.FailChunk = null;
+
+        Assert.Contains("Paused", vm.StatusText);
+        Assert.True(vm.HasPausedUpload);
+        Assert.Null(_api.Find("big.jpg"));
+        var started = _api.StartedUploads.Count;
+
+        var again = await OpenAsync(); // PhotoSift started again (e.g. after the computer was turned off)
+        Assert.True(again.HasPausedUpload);
+        Assert.StartsWith("Resume upload (", again.ResumeUploadText);
+
+        await again.ResumeUploadCommand.ExecuteAsync(null);
+
+        Assert.False(again.IsReviewingUpload);
+        Assert.Equal(_summerId, _api.Find("big.jpg")!.Parents.Single());
+        Assert.NotNull(_api.Find("fresh.jpg"));
+        Assert.Single(_api.Items, i => i.Name == "big.jpg" && !i.Trashed); // not sent twice
+        Assert.True(_api.StartedUploads.Count - started <= 1); // big.jpg continued its session; at most fresh.jpg started anew
+        Assert.False(again.HasPausedUpload);
+        Assert.Equal("Nothing waiting in the Outbox", again.UploadButtonText);
     }
 
     [Fact]

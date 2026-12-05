@@ -473,15 +473,22 @@
                     </StackPanel>
                     <!-- Uploading the Outbox: a review first, then progress with Cancel -->
                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasOutbox}">
-                      <Button x:Name="OrganizeUploadButton" Content="{Binding UploadButtonText}" Command="{Binding ReviewUploadCommand}" Classes="accent"
-                              IsVisible="{Binding !IsUploadRunning}"
+                      <!-- A paused (or cut-off) upload: continues without a new review, also after a restart -->
+                      <Button Content="{Binding ResumeUploadText}" Command="{Binding ResumeUploadCommand}" Classes="accent"
+                              IsVisible="{Binding HasPausedUpload}"
+                              ToolTip.Tip="Continues the paused upload: the photos approved in its review. Photos being sent continue where they stopped." />
+                      <Button x:Name="OrganizeUploadButton" Content="{Binding UploadButtonText}" Command="{Binding ReviewUploadCommand}"
+                              Classes.accent="{Binding !HasPausedUpload}" IsVisible="{Binding !IsUploadRunning}"
                               ToolTip.Tip="Shows what will be uploaded first; nothing is sent before Upload there." />
                       <TextBlock Classes="muted" Text="{Binding UploadNote}" TextWrapping="Wrap" VerticalAlignment="Center"
                                  IsVisible="{Binding UploadNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
                     <DockPanel IsVisible="{Binding IsUploadRunning}" Margin="0,4,0,0">
+                      <Button DockPanel.Dock="Right" Content="Pause" Command="{Binding CancelUploadCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
+                              IsVisible="{Binding IsUploading}"
+                              ToolTip.Tip="Pauses the upload. Resume upload continues it, also after closing PhotoSift or turning off the computer; nothing is lost." />
                       <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelUploadCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
-                              ToolTip.Tip="Stops the upload. Photos being uploaded continue where they stopped next time; the others stay in the Outbox." />
+                              IsVisible="{Binding IsPreparingUpload}" ToolTip.Tip="Stops preparing. Nothing was sent." />
                       <StackPanel Spacing="2">
                         <ProgressBar Minimum="0" Maximum="{Binding UploadProgressMaximum}" Value="{Binding UploadProgressValue}"
                                      IsIndeterminate="{Binding IsPreparingUpload}" />

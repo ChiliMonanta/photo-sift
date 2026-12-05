@@ -51,6 +51,7 @@ public sealed partial class SortViewModel
         MoveUploadedToTrashCommand.NotifyCanExecuteChanged();
         ClearUploadedCommand.NotifyCanExecuteChanged();
         EmptyOutboxCommand.NotifyCanExecuteChanged();
+        ResumeUploadCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanEmptyOutboxShown));
         UndoCommand.NotifyCanExecuteChanged();
     }
@@ -129,6 +130,10 @@ public sealed partial class SortViewModel
         UploadButtonText = waiting.Count == 0
             ? "Nothing waiting in the Outbox"
             : $"Upload {waiting.Count:N0} photo(s) ({Formatting.FileSize(bytes)})…";
+        var paused = _outbox?.Paused ?? [];
+        HasPausedUpload = paused.Count > 0;
+        ResumeUploadText = $"Resume upload ({paused.Count:N0} photo(s), " +
+                           $"{Formatting.FileSize(paused.Sum(i => new FileInfo(i.LocalPath) is { Exists: true } f ? f.Length : 0))})";
         UploadNote = waiting.Count > 0 && _drive is { } drive && !drive.Session.CanUpload
             ? "To upload, connect Google Drive with permission to upload (on the Find duplicates tab)."
             : waiting.Count > 0 && _drive?.Uploader is null
@@ -399,20 +404,7 @@ public sealed partial class SortViewModel
         }
 
         var missing = new List<string>();
-        var files = new List<ImportItem>();
-        foreach (var item in outbox.Waiting)
-        {
-            var file = new FileInfo(item.LocalPath);
-            if (!file.Exists)
-            {
-                missing.Add(item.LocalPath);
-                continue;
-            }
-
-            files.Add(new ImportItem(file.FullName, item.DriveFolder.Length == 0 ? file.Name : $"{item.DriveFolder}/{file.Name}",
-                file.Length, file.LastWriteTimeUtc));
-        }
-
+        var files = UploadFiles(outbox.Waiting, missing);
         var run = new CancellationTokenSource();
         _uploadRun = run;
         IsBusy = true;
@@ -448,6 +440,26 @@ public sealed partial class SortViewModel
             UploadProgressText = string.Empty;
             IsBusy = keepBusy;
         }
+    }
+
+    /// <summary>The placed photos to upload, each at its Drive folder ("2024/Summer/IMG_1.jpg"); missing ones are listed apart.</summary>
+    private static List<ImportItem> UploadFiles(IEnumerable<OutboxItem> items, List<string> missing)
+    {
+        var files = new List<ImportItem>();
+        foreach (var item in items)
+        {
+            var file = new FileInfo(item.LocalPath);
+            if (!file.Exists)
+            {
+                missing.Add(item.LocalPath);
+                continue;
+            }
+
+            files.Add(new ImportItem(file.FullName, item.DriveFolder.Length == 0 ? file.Name : $"{item.DriveFolder}/{file.Name}",
+                file.Length, file.LastWriteTimeUtc));
+        }
+
+        return files;
     }
 
     private bool CanReviewUpload() =>
@@ -511,13 +523,30 @@ public sealed partial class SortViewModel
     [RelayCommand(CanExecute = nameof(CanStartUpload))]
     private async Task StartUploadAsync()
     {
-        if (_uploadPlan is not { } plan || _drive is not { Uploader: { } uploader } drive || _outbox is not { } outbox)
+        if (_uploadPlan is not { } plan)
         {
             return;
         }
 
         IsReviewingUpload = false;
         _uploadPlan = null;
+        await RunUploadAsync(plan);
+    }
+
+    /// <summary>
+    /// Uploads a plan's photos, three at a time, with progress and Pause. The photos are remembered as approved first,
+    /// so a pause, a closed app or a computer turned off can be resumed later (Resume upload), without a new review.
+    /// </summary>
+    private async Task RunUploadAsync(UploadPlan plan)
+    {
+        if (_drive is not { Uploader: { } uploader } drive || _outbox is not { } outbox)
+        {
+            IsBusy = false;
+            return;
+        }
+
+        outbox.MarkApproved(plan.ToUpload.Concat(plan.Identical).Select(i => i.File.Key));
+        UpdateUploadButton();
         var run = new CancellationTokenSource();
         _uploadRun = run;
         IsBusy = true;
@@ -541,10 +570,16 @@ public sealed partial class SortViewModel
             var uploaded = report.Outcomes.Where(o => o.Status == UploadOutcomeStatus.Uploaded).Select(o => o.Item).ToList();
             var md5s = uploaded.Select(i => i.Md5).ToHashSet(StringComparer.OrdinalIgnoreCase);
             outbox.MarkUploaded(uploaded.Concat(plan.Identical.Where(i => md5s.Contains(i.Md5))).Select(i => (i.File.Key, i.Md5)));
+            if (!report.WasCanceled && report.StopReason is null)
+            {
+                outbox.ClearApproved(); // ran to its end: nothing to resume
+            }
 
             StatusText = $"Uploaded {report.UploadedCount:N0} photo(s) to {plan.Target.DisplayPath}." +
                          (report.FailedCount > 0 ? $" {report.FailedCount:N0} could not be uploaded; they stay in the Outbox (see Problems)." : string.Empty) +
-                         (report.WasCanceled ? $" The upload was canceled; {report.NotStarted:N0} photo(s) were not sent and stay in the Outbox." : string.Empty) +
+                         (report.WasCanceled
+                             ? " Paused: click Resume upload to continue, now or after restarting PhotoSift. Photos being sent continue where they stopped."
+                             : string.Empty) +
                          (report.StopReason is { } why ? $" {why}" : string.Empty);
         }
         catch (Exception ex)
@@ -568,6 +603,81 @@ public sealed partial class SortViewModel
     }
 
     private bool CanStartUpload() => IsReviewingUpload && _uploadPlan is { ToUpload.Count: > 0 };
+
+    // ---- Pausing and resuming --------------------------------------------------------------
+
+    /// <summary>An upload was paused or cut off and can be resumed (also after a restart).</summary>
+    [ObservableProperty]
+    public partial bool HasPausedUpload { get; private set; }
+
+    /// <summary>"Resume upload (120 photo(s), 480 MB)".</summary>
+    [ObservableProperty]
+    public partial string ResumeUploadText { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Continues a paused or cut-off upload: the photos approved in its review that are not in Drive yet, without a new
+    /// review. Files that were partly sent continue where they stopped (the upload journal keeps their sessions).
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanResumeUpload))]
+    private async Task ResumeUploadAsync()
+    {
+        if (_drive is not { Uploader: { } uploader } drive || drive.Session.Api is not { } api || DriveFolder is not { } pairing ||
+            LibraryFolder is not { } library || _outbox is not { } outbox)
+        {
+            return;
+        }
+
+        var missing = new List<string>();
+        var files = UploadFiles(outbox.Paused, missing);
+        foreach (var path in missing)
+        {
+            AddProblem($"{path}: no longer on this computer, so it is not uploaded.");
+        }
+
+        var run = new CancellationTokenSource();
+        _uploadRun = run;
+        IsBusy = true;
+        IsPreparingUpload = true;
+        UploadProgressText = "Preparing to resume the upload…";
+        UploadPlan plan;
+        try
+        {
+            var status = new Progress<string>(text =>
+            {
+                if (IsPreparingUpload)
+                {
+                    UploadProgressText = text;
+                }
+            });
+            plan = await Task.Run(() => uploader.PlanFilesAsync(api, library,
+                new DriveFolderTarget(pairing.AccountId, pairing.FolderId, pairing.DisplayPath), files, status, run.Token), run.Token);
+        }
+        catch (OperationCanceledException) when (run.IsCancellationRequested)
+        {
+            StatusText = "The upload is still paused.";
+            IsBusy = false;
+            return;
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"The upload could not be resumed: {ex.Message}";
+            IsBusy = false;
+            return;
+        }
+        finally
+        {
+            IsPreparingUpload = false;
+            UploadProgressText = string.Empty;
+        }
+
+        await RunUploadAsync(plan);
+    }
+
+    private bool CanResumeUpload() =>
+        !IsBusy && !IsComparing && !IsReviewingUpload && HasPausedUpload && _drive is { Uploader: not null } drive && drive.Session.CanUpload &&
+        DriveFolder is not null;
+
+    partial void OnHasPausedUploadChanged(bool value) => ResumeUploadCommand.NotifyCanExecuteChanged();
 
     /// <summary>Waiting photos whose contents Drive has in the very folder they were placed in count as uploaded.</summary>
     private async Task MarkAlreadyThereAsync()
@@ -607,7 +717,7 @@ public sealed partial class SortViewModel
         }
     }
 
-    /// <summary>Cancel: closes the review, or stops preparing or uploading (files being sent continue next time).</summary>
+    /// <summary>Cancel: closes the review, or stops preparing. Pause (the same command while uploading) stops uploading; Resume upload continues.</summary>
     [RelayCommand(CanExecute = nameof(CanCancelUpload))]
     private void CancelUpload()
     {
