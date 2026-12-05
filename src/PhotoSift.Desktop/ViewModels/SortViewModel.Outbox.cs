@@ -130,7 +130,7 @@ public sealed partial class SortViewModel
         HasPausedUpload = paused.Count > 0;
         ResumeUploadText = $"Resume upload ({paused.Count:N0} photo(s), {Formatting.FileSize(SizeOf(paused))})";
         UploadNote = waiting.Count > 0 && _drive is { } drive && !drive.Session.CanUpload
-            ? "To upload, connect Google Drive with permission to upload (on the Find duplicates tab). Moves run anyway."
+            ? "To upload, connect Google Drive with permission to upload (top right). Moves run anyway."
             : waiting.Count > 0 && _drive?.Uploader is null
                 ? "Uploading is unavailable: the upload journal could not be opened. Moves run anyway."
                 : string.Empty;

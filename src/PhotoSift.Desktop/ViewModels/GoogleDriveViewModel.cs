@@ -53,6 +53,10 @@ public sealed partial class GoogleDriveViewModel : ObservableObject
     [ObservableProperty]
     public partial string StatusText { get; private set; } = string.Empty;
 
+    /// <summary>The signed-in account for the corner of the window, e.g. "☁ you@gmail.com"; empty when not connected.</summary>
+    [ObservableProperty]
+    public partial string AccountText { get; private set; } = string.Empty;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBrowsing))]
     public partial DriveBrowserViewModel? Browser { get; private set; }
@@ -203,13 +207,16 @@ public sealed partial class GoogleDriveViewModel : ObservableObject
     {
         IsConnected = _connection.Account is not null;
         CanUpload = _connection.CanUpload;
+        AccountText = _connection.Account is { } signedIn
+            ? $"☁ {signedIn.Email}{(_connection.CanUpload ? string.Empty : " (read-only)")}"
+            : string.Empty;
         OnPropertyChanged(nameof(NeedsUploadPermission));
         StatusText = _connection.UnavailableReason
                      ?? (_connection.Account is { } account
                          ? ConnectedText(account)
                          : _connection.NeedsReconnect
                              ? "PhotoSift now also shows previews from Google Drive, which needs a new permission. Connect Google Drive again."
-                             : "Not connected. Connect to scan folders in your My Drive and to upload photos.");
+                             : "Not connected. Connect Google Drive (top right) to scan folders in your My Drive and to upload photos.");
         OnPropertyChanged(nameof(IsAvailable));
     }
 
