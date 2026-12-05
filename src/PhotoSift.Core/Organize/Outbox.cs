@@ -16,7 +16,12 @@ public enum OutboxStatus
 /// <param name="LocalPath">The photo on this computer.</param>
 /// <param name="DriveFolder">The Drive folder, below the paired folder ("2024/Summer"; "" for the paired folder itself).</param>
 /// <param name="Md5">Once uploaded: its contents as Drive confirmed them.</param>
-public sealed record OutboxItem(string LocalPath, string DriveFolder, OutboxStatus Status = OutboxStatus.Waiting, string? Md5 = null);
+/// <param name="Approved">
+/// Waiting, and approved for uploading in a review: an upload of it started and was paused or cut off (e.g. the
+/// computer was turned off). It is resumed without a new review.
+/// </param>
+public sealed record OutboxItem(
+    string LocalPath, string DriveFolder, OutboxStatus Status = OutboxStatus.Waiting, string? Md5 = null, bool Approved = false);
 
 /// <summary>
 /// The Outbox in Organize: photos placed in Google Drive folders, to be uploaded when the user clicks Upload, and
@@ -57,6 +62,9 @@ public sealed class Outbox
     public IReadOnlyList<OutboxItem> Waiting => Items.Where(i => i.Status == OutboxStatus.Waiting).ToList();
 
     public IReadOnlyList<OutboxItem> Uploaded => Items.Where(i => i.Status == OutboxStatus.Uploaded).ToList();
+
+    /// <summary>Waiting photos of an upload that was paused or cut off: resumed without a new review.</summary>
+    public IReadOnlyList<OutboxItem> Paused => Items.Where(i => i is { Status: OutboxStatus.Waiting, Approved: true }).ToList();
 
     /// <summary>Drive folders created in Organize that are not in Drive yet ("2025/Ski trip"); created on upload.</summary>
     public IReadOnlyCollection<string> PlannedFolders
@@ -154,8 +162,39 @@ public sealed class Outbox
                 var path = PathUtil.Normalize(localPath);
                 if (_items.TryGetValue(path, out var item))
                 {
-                    _items[path] = item with { Status = OutboxStatus.Uploaded, Md5 = md5 };
+                    _items[path] = item with { Status = OutboxStatus.Uploaded, Md5 = md5, Approved = false };
                 }
+            }
+
+            Save();
+        }
+    }
+
+    /// <summary>Photos approved in a review, as their upload starts (so it can be resumed after a pause or a restart).</summary>
+    public void MarkApproved(IEnumerable<string> localPaths)
+    {
+        lock (_lock)
+        {
+            foreach (var path in localPaths.Select(PathUtil.Normalize))
+            {
+                if (_items.TryGetValue(path, out var item) && item.Status == OutboxStatus.Waiting)
+                {
+                    _items[path] = item with { Approved = true };
+                }
+            }
+
+            Save();
+        }
+    }
+
+    /// <summary>An upload ran to its end: photos left waiting (failed or skipped) go through a review again next time.</summary>
+    public void ClearApproved()
+    {
+        lock (_lock)
+        {
+            foreach (var item in _items.Values.Where(i => i.Approved).ToList())
+            {
+                _items[item.LocalPath] = item with { Approved = false };
             }
 
             Save();
