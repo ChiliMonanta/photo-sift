@@ -286,6 +286,40 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Same(DriveFolder(again, "Summer"), Assert.Single(again.Favorites).Folder);
     }
 
+    [Fact]
+    public async Task Emptying_the_Outbox_asks_first_then_starts_over_without_touching_any_file()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+        await SelectAsync(vm, DriveRoot(vm));
+        vm.NewFolderCommand.Execute(null);
+        vm.EditingFolder!.EditName = "2025";
+        await vm.CommitEditAsync();
+        await SelectAsync(vm, vm.OutboxFolder!);
+        Assert.True(vm.CanEmptyOutboxShown);
+
+        vm.EmptyOutboxCommand.Execute(null);
+        Assert.True(vm.IsConfirmingEmptyOutbox);
+        Assert.Contains("1 photo(s) waiting", vm.EmptyOutboxQuestion);
+        Assert.Contains("1 planned Google Drive folder(s)", vm.EmptyOutboxQuestion);
+        vm.CancelEmptyOutboxCommand.Execute(null);
+        Assert.Equal(1, vm.OutboxFolder!.PhotoCount);
+
+        vm.EmptyOutboxCommand.Execute(null);
+        await vm.ConfirmEmptyOutboxCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, vm.OutboxFolder!.PhotoCount);
+        Assert.Empty(vm.Photos);
+        Assert.Equal(2, vm.Inbox!.PhotoCount); // back in the Inbox
+        Assert.DoesNotContain(vm.Folders.SelectMany(Walk), f => f.IsDrive && f.Name == "2025");
+        Assert.True(File.Exists(Fresh));
+        Assert.Empty(_api.StartedUploads);
+        Assert.False(vm.EmptyOutboxCommand.CanExecute(null));
+
+        var again = await OpenAsync();
+        Assert.Equal(0, again.OutboxFolder!.PhotoCount); // remembered
+    }
+
     // ---- Uploading -------------------------------------------------------------------------
 
     [Fact]
