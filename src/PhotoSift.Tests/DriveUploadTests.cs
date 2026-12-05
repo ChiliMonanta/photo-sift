@@ -168,9 +168,11 @@ public sealed class DriveUploadTests : IDisposable
 
         using var cancel = new CancellationTokenSource();
         _drive.ChunkLatency = TimeSpan.FromMilliseconds(30);
+        var uploader = Uploader();
+        var plan = await uploader.PlanAsync(_drive, Local, Target); // hashing first, so the cancel lands while sending (slow CI machines)
         cancel.CancelAfter(TimeSpan.FromMilliseconds(100)); // a few chunks in: files are half sent
 
-        var first = await UploadAsync(cancellationToken: cancel.Token);
+        var first = await uploader.RunAsync(plan, cancellationToken: cancel.Token);
         Assert.True(first.WasCanceled);
         Assert.True(first.UploadedCount < 6);
 
