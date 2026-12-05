@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PhotoSift.Desktop.ViewModels"
+             x:Class="PhotoSift.Desktop.Views.DriveAccount"
+             x:DataType="vm:GoogleDriveViewModel">
+  <!-- The Google Drive account, in the window's top right corner, for every tab: sign in, allow uploads, sign out. -->
+  <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+    <!-- Signed out (or signing in): why, in short, and Connect -->
+    <TextBlock Text="{Binding StatusText}" Classes="muted" VerticalAlignment="Center" MaxWidth="380" TextTrimming="CharacterEllipsis"
+               ToolTip.Tip="{Binding StatusText}" IsVisible="{Binding !IsConnected}" />
+    <Button Content="Connect Google Drive…" Command="{Binding ConnectCommand}" Padding="10,3"
+            ToolTip.Tip="Signs in to Google in your web browser. PhotoSift then scans and uploads to your My Drive."
+            IsVisible="{Binding !IsConnected}" />
+    <Button Content="Cancel sign-in" Command="{Binding ConnectCancelCommand}" Padding="10,3" IsVisible="{Binding IsBusy}" />
+    <!-- Signed in: the account, with a small menu -->
+    <Button Content="{Binding AccountText, StringFormat='{}{0} ▾'}" Padding="10,3" IsVisible="{Binding IsConnected}"
+            ToolTip.Tip="{Binding StatusText}">
+      <Button.Flyout>
+        <MenuFlyout Placement="BottomEdgeAlignedRight">
+          <MenuItem Header="Allow uploads…" Command="{Binding ConnectCommand}" IsVisible="{Binding NeedsUploadPermission}"
+                    ToolTip.Tip="Signs in again with permission to add files, to upload photos and to move Drive duplicates to the Drive trash." />
+          <MenuItem Header="Disconnect" Command="{Binding DisconnectCommand}"
+                    ToolTip.Tip="Signs out on this computer and removes PhotoSift's access from your Google account. Nothing in Drive is changed." />
+        </MenuFlyout>
+      </Button.Flyout>
+    </Button>
+  </StackPanel>
+</UserControl>

@@ -3,19 +3,17 @@
              xmlns:vm="using:PhotoSift.Desktop.ViewModels"
              x:Class="PhotoSift.Desktop.Views.DriveBar"
              x:DataType="vm:GoogleDriveViewModel">
-  <!-- The Google Drive connection, shown in every tab that uses Drive. -->
+  <!-- Google Drive in Find duplicates: adding Drive folders to scan. Signing in and out is in the window's top right corner. -->
   <Border Classes="card">
     <DockPanel>
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-        <Button Content="Connect Google Drive…" Command="{Binding ConnectCommand}" IsVisible="{Binding !IsConnected}" />
-        <Button Content="Allow uploads…" Command="{Binding ConnectCommand}" IsVisible="{Binding NeedsUploadPermission}" />
-        <Button Content="Cancel sign-in" Command="{Binding ConnectCancelCommand}" IsVisible="{Binding IsBusy}" />
-        <Button Content="Browse Google Drive…" Command="{Binding BrowseCommand}" IsVisible="{Binding IsConnected}" />
-        <Button Content="Disconnect" Command="{Binding DisconnectCommand}" IsVisible="{Binding IsConnected}" />
-      </StackPanel>
+      <Button DockPanel.Dock="Right" Content="Browse Google Drive…" Command="{Binding BrowseCommand}" VerticalAlignment="Center"
+              IsVisible="{Binding IsConnected}" ToolTip.Tip="Choose folders in your My Drive to scan for duplicates." />
       <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,12,0">
         <TextBlock Classes="heading" Text="Google Drive" />
-        <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Classes="muted" />
+        <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsConnected}"
+                   Text="Add folders in your My Drive to scan them with the folders on this computer." />
+        <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}"
+                   Text="Connect Google Drive (top right) to scan folders in your My Drive too." />
       </StackPanel>
     </DockPanel>
   </Border>

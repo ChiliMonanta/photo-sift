@@ -61,7 +61,7 @@ public sealed partial class SortViewModel
 
     public string DriveFolderText => DriveFolder?.DisplayPath
                                      ?? (_drive?.Session.Account is null
-                                         ? "Not connected. Connect Google Drive on the Find duplicates tab to sort photos into Drive folders."
+                                         ? "Not connected. Connect Google Drive (top right) to sort photos into Drive folders."
                                          : "Not chosen. Click Change… to choose the Google Drive folder to sort photos into.");
 
     /// <summary>Reading Drive, the result, or why it failed.</summary>
