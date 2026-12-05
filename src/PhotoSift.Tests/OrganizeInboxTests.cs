@@ -71,7 +71,7 @@ public sealed class OrganizeInboxTests : IDisposable
 
         Assert.NotNull(vm.Inbox);
         Assert.Same(vm.Inbox, vm.Folders[0]);
-        Assert.Equal("Photos", vm.Folders[1].Name);
+        Assert.Equal(["Inbox", "Outbox", "Photos"], vm.Folders.Select(f => f.Name));
         Assert.Equal(4, vm.Inbox!.PhotoCount); // three from the phone and the loose one; not the library's
         Assert.Equal("Inbox (4)", vm.Inbox.Label);
         Assert.DoesNotContain(vm.AllFolders, f => f.IsInbox); // not a "Move to" target
@@ -99,6 +99,7 @@ public sealed class OrganizeInboxTests : IDisposable
 
         vm.MoveTarget = Folder(vm, "Trips");
         await vm.MoveCommand.ExecuteAsync(null);
+        await vm.RunQueueAsync();
 
         Assert.True(File.Exists(_temp.PathOf("Pictures/Photos/2025/Trips/IMG_1.jpg")));
         Assert.True(File.Exists(_temp.PathOf("Pictures/Photos/2025/Trips/IMG_2.jpg")));
@@ -120,6 +121,7 @@ public sealed class OrganizeInboxTests : IDisposable
 
         vm.MoveTarget = Folder(vm, "Trips");
         await vm.MoveCommand.ExecuteAsync(null);
+        await vm.RunQueueAsync();
 
         Assert.Equal(0, vm.Inbox!.PhotoCount);
         Assert.False(Directory.Exists(_temp.PathOf("Pictures/Pixel 8")));
@@ -141,6 +143,7 @@ public sealed class OrganizeInboxTests : IDisposable
 
         vm.MoveTarget = Folder(vm, "Trips");
         await vm.MoveCommand.ExecuteAsync(null);
+        await vm.RunQueueAsync();
 
         Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/notes.txt")));
         Assert.Empty(_trash.Trashed);
@@ -159,6 +162,7 @@ public sealed class OrganizeInboxTests : IDisposable
 
         vm.MoveTarget = Folder(vm, "Trips");
         await vm.MoveCommand.ExecuteAsync(null);
+        await vm.RunQueueAsync();
         await vm.UndoCommand.ExecuteAsync(null);
 
         Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/IMG_1.jpg")));
@@ -188,6 +192,7 @@ public sealed class OrganizeInboxTests : IDisposable
 
         vm.MoveTarget = Folder(vm, "Trips");
         await vm.MoveCommand.ExecuteAsync(null);
+        await vm.RunQueueAsync();
 
         Assert.True(Directory.Exists(_temp.PathOf("Pictures/Photos/2024/Summer"))); // empty, but a library folder
         Assert.Empty(_trash.Trashed);
@@ -234,7 +239,7 @@ public sealed class OrganizeInboxTests : IDisposable
 
         Assert.Null(vm.Inbox);
         Assert.Contains("the Inbox folder is the photo folder itself", vm.InboxNote);
-        Assert.Equal("Photos", vm.Folders.Single().Name);
+        Assert.Equal("Photos", vm.Folders.Single(f => !f.IsSpecial).Name);
     }
 
     [Fact]

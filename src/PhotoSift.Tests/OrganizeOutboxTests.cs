@@ -132,12 +132,13 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [Fact]
-    public async Task Without_a_Drive_folder_there_is_no_Drive_part_and_no_Outbox()
+    public async Task Without_a_Drive_folder_there_is_no_Drive_part_but_the_Outbox_queues_moves()
     {
         var vm = await OpenAsync(choose: false);
 
-        Assert.DoesNotContain(vm.Folders, f => f.IsDrive || f.IsOutbox);
-        Assert.False(vm.HasOutbox);
+        Assert.DoesNotContain(vm.Folders, f => f.IsDrive);
+        Assert.Contains(vm.Folders, f => f.IsOutbox);
+        Assert.True(vm.HasOutbox);
     }
 
     [Fact]
@@ -169,7 +170,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(2, summer.PhotoCount);
         Assert.True(File.Exists(Fresh)); // nothing moves on this computer
         Assert.Empty(_api.StartedUploads); // nothing is uploaded
-        Assert.StartsWith("Upload 1 photo(s)", vm.UploadButtonText);
+        Assert.StartsWith("Run queue: upload 1 (", vm.UploadButtonText);
 
         await SelectAsync(vm, summer);
 
@@ -214,18 +215,71 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [Fact]
-    public async Task A_placed_photo_can_be_moved_to_another_Drive_folder_but_not_to_one_on_this_computer()
+    public async Task A_queued_photo_can_be_queued_for_another_folder_in_Drive_or_on_this_computer()
     {
         var vm = await OpenAsync();
         await PlaceFreshAsync(vm, "Summer");
         await SelectAsync(vm, DriveFolder(vm, "Summer"));
-        var placeholder = vm.Photos.Single(p => p.Path == Fresh);
 
-        Assert.False(vm.CanDropOn(LocalFolder(vm, "2024")));
-        await vm.DropAsync(DriveFolder(vm, "2024"), [placeholder]);
+        await vm.DropAsync(DriveFolder(vm, "2024"), [vm.Photos.Single(p => p.Path == Fresh)]);
 
         Assert.Equal(0, DriveFolder(vm, "Summer").WaitingCount);
         Assert.Equal(1, DriveFolder(vm, "2024").WaitingCount);
+
+        await SelectAsync(vm, DriveFolder(vm, "2024"));
+        Assert.True(vm.CanDropOn(LocalFolder(vm, "2024")));
+        await vm.DropAsync(LocalFolder(vm, "2024"), [vm.Photos.Single(p => p.Path == Fresh)]);
+
+        Assert.Equal(0, DriveFolder(vm, "2024").WaitingCount); // sorted once: now it goes to the folder on this computer
+        Assert.Equal("→ 1", LocalFolder(vm, "2024").DriveBadge);
+        Assert.True(File.Exists(Fresh)); // nothing moved yet
+    }
+
+    [Fact]
+    public async Task One_run_moves_the_queued_photos_and_uploads_the_others()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.FileName == "same-as-beach.jpg")]);
+        await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == Fresh)]);
+        Assert.Equal(0, vm.Inbox!.PhotoCount);
+        Assert.StartsWith("Run queue: move 1, upload 1 (", vm.UploadButtonText);
+
+        await SelectAsync(vm, LocalFolder(vm, "Summer"));
+        var placeholder = vm.Photos.Single(p => p.FileName == "same-as-beach.jpg");
+        Assert.Equal("→ Waiting to move", placeholder.StatusMark);
+        Assert.False(vm.DeletePhotosCommand.CanExecute(null) && placeholder.IsSelected);
+
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        Assert.Contains(vm.ReviewFolders, f => f.StartsWith("Move to Photos/2024/Summer (this computer) · 1 photo(s)"));
+        Assert.Contains(vm.ReviewFolders, f => f.StartsWith("Upload to 2024 / Summer (Google Drive) · 1 photo(s)"));
+        Assert.True(File.Exists(_temp.PathOf("Inbox/Camera/same-as-beach.jpg"))); // nothing before Run
+
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.True(File.Exists(_temp.PathOf("Photos/2024/Summer/same-as-beach.jpg")));
+        Assert.False(File.Exists(_temp.PathOf("Inbox/Camera/same-as-beach.jpg")));
+        Assert.Equal(_summerId, _api.Find("fresh.jpg")!.Parents.Single());
+        Assert.True(File.Exists(Fresh)); // uploaded photos stay on this computer
+        Assert.StartsWith("Moved 1 photo(s) into their folders. Uploaded 1 photo(s)", vm.StatusText);
+        Assert.Equal("The queue is empty", vm.UploadButtonText);
+    }
+
+    [Fact]
+    public async Task Without_Drive_the_queue_moves_photos_on_this_computer()
+    {
+        var vm = await OpenAsync(choose: false);
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == Fresh)]);
+
+        Assert.True(vm.ReviewUploadCommand.CanExecute(null));
+        await vm.RunQueueAsync();
+
+        Assert.True(File.Exists(_temp.PathOf("Photos/2024/Summer/fresh.jpg")));
+        Assert.Equal("The queue is empty", vm.UploadButtonText);
+
+        await vm.UndoCommand.ExecuteAsync(null); // the run's moves can be undone
+        Assert.True(File.Exists(Fresh));
     }
 
     [Fact]
@@ -335,13 +389,13 @@ public sealed class OrganizeOutboxTests : IDisposable
 
         Assert.True(vm.IsReviewingUpload);
         Assert.Empty(_api.StartedUploads);
-        Assert.Contains(vm.ReviewFolders, f => f.StartsWith("2024 / Summer · 1 photo(s)"));
+        Assert.Contains(vm.ReviewFolders, f => f.StartsWith("Upload to 2024 / Summer (Google Drive) · 1 photo(s)"));
         Assert.Contains(vm.ReviewNotes, n => n.StartsWith("On this computer: nothing changes"));
 
         await vm.StartUploadCommand.ExecuteAsync(null);
 
         Assert.Equal(_summerId, _api.Find("fresh.jpg")!.Parents.Single());
-        Assert.Equal("Nothing waiting in the Outbox", vm.UploadButtonText);
+        Assert.Equal("The queue is empty", vm.UploadButtonText);
         Assert.Equal(0, DriveFolder(vm, "Summer").WaitingCount);
         Assert.True(File.Exists(Fresh));
 
@@ -392,7 +446,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Single(_api.Items, i => i.Name == "big.jpg" && !i.Trashed); // not sent twice
         Assert.True(_api.StartedUploads.Count - started <= 1); // big.jpg continued its session; at most fresh.jpg started anew
         Assert.False(again.HasPausedUpload);
-        Assert.Equal("Nothing waiting in the Outbox", again.UploadButtonText);
+        Assert.Equal("The queue is empty", again.UploadButtonText);
     }
 
     [Fact]

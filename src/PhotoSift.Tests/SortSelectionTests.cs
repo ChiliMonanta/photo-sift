@@ -213,7 +213,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.True(year.IsExpanded);
 
         _vm.CollapseAllCommand.Execute(null);
-        Assert.True(_vm.Folders.Single().IsExpanded);
+        Assert.True(_vm.Folders.Single(f => !f.IsSpecial).IsExpanded);
         Assert.False(trips.IsExpanded);
         Assert.False(year.IsExpanded);
     }
@@ -462,7 +462,7 @@ public sealed class SortSelectionTests : IDisposable
 
         // And back out, onto the photo folder (once its photos are read: reading them keeps the folder open on Windows).
         await _vm.PhotosTask;
-        await _vm.DropFolderAsync(FolderNamed("Photos/Trips/2024/Inbox"), _vm.Folders[0]);
+        await _vm.DropFolderAsync(FolderNamed("Photos/Trips/2024/Inbox"), _vm.Folders.First(f => !f.IsSpecial));
         Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox")));
     }
 
@@ -471,7 +471,7 @@ public sealed class SortSelectionTests : IDisposable
     {
         Directory.CreateDirectory(_temp.PathOf("Photos/Inbox/Sub"));
         await OpenAsync();
-        var root = _vm.Folders[0];
+        var root = _vm.Folders.First(f => !f.IsSpecial);
         var inbox = FolderNamed("Photos/Inbox");
         var sub = FolderNamed("Photos/Inbox/Sub");
 

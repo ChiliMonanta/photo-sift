@@ -178,16 +178,7 @@ public sealed partial class SortViewModel
             return;
         }
 
-        if (OpenOutbox(pairing) && Inbox is { } shownInbox)
-        {
-            // Another Outbox: other photos are placed, so the Inbox shows others.
-            shownInbox.PhotoCount = UnplacedInboxFiles(shownInbox.Path, library).Count;
-            if (ReferenceEquals(SelectedFolder, shownInbox))
-            {
-                PhotosTask = LoadPhotosAsync(shownInbox);
-            }
-        }
-
+        OpenOutbox(library, pairing.FolderId); // uploads are for this Drive folder
         var token = run.Token;
         IsComparing = true;
 
@@ -289,9 +280,10 @@ public sealed partial class SortViewModel
             }
         }
 
-        if (DriveFolder is null)
+        if (DriveFolder is null && _outbox is { } outbox)
         {
-            CloseOutbox();
+            outbox.DriveRootId = null; // no Drive folder: nothing to upload to (moves still run)
+            UpdateOutboxRow();
         }
 
         MergeDrivePhotos();
@@ -447,7 +439,26 @@ public sealed partial class SortViewModel
         foreach (var photo in _folderPhotos)
         {
             photo.Placement = _outbox?.Find(photo.Path);
-            photo.Destination = photo.Placement is { } placed ? DriveFolderName(placed.DriveFolder) : null;
+            photo.Destination = photo.Placement is { } placed ? DestinationOf(placed) : null;
+        }
+
+        // Queued photos are sorted: they show in the folder they go to, not in the folder they are in.
+        if (folder is { IsSpecial: false, IsDrive: false })
+        {
+            var here = PathUtil.Normalize(folder.Path);
+            _folderPhotos.RemoveAll(p => p.Placement is { Status: OutboxStatus.Waiting } queued &&
+                                         !(queued.MoveTo is { } to && PathUtil.Comparer.Equals(to, here)));
+
+        }
+
+        // A folder on this computer: the photos queued to move into it, as placeholders.
+        if (folder is { IsSpecial: false, IsDrive: false } && _outbox is { } outbox)
+        {
+            var shown = _folderPhotos.Select(p => p.Path).ToHashSet(PathUtil.Comparer);
+            foreach (var queued in outbox.Moves.Where(i => PathUtil.Comparer.Equals(i.MoveTo!, PathUtil.Normalize(folder.Path)) && !shown.Contains(i.LocalPath)))
+            {
+                _folderPhotos.Add(PlacedPhoto(queued));
+            }
         }
 
         ShowFolderPhotos();
@@ -487,10 +498,16 @@ public sealed partial class SortViewModel
         var file = new FileInfo(placed.LocalPath);
         var photo = NewPhoto(placed.LocalPath, file.Exists ? file.Length : 0, file.Exists ? file.LastWriteTimeUtc : default);
         photo.Placement = placed;
-        photo.Destination = DriveFolderName(placed.DriveFolder);
+        photo.Destination = DestinationOf(placed);
         photo.IsMissing = !file.Exists;
         return photo;
     }
+
+    /// <summary>Where a queued photo goes: "Photos/2024/Summer" on this computer, or "2024 / Summer" in Google Drive.</summary>
+    private string DestinationOf(OutboxItem placed) =>
+        placed.MoveTo is { } folder ? LocalFolderName(folder)
+        : placed.DriveRoot != DriveFolder?.FolderId ? $"{DriveFolderName(placed.DriveFolder)} (another Drive folder)"
+        : DriveFolderName(placed.DriveFolder);
 
     private static ScannedFile DriveFileOf(string location, DriveItem item) =>
         new(location, item.Size ?? 0, item.ModifiedUtc, item.Md5Checksum ?? item.Id)

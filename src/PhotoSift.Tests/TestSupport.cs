@@ -98,3 +98,16 @@ public sealed class FakeTrashService : ITrashService
         return Task.CompletedTask;
     }
 }
+
+/// <summary>Helpers for Organize: sorted photos are queued, and move (or upload) when the queue runs.</summary>
+public static class SortQueueExtensions
+{
+    /// <summary>Runs the queue as the user does: Run queue… (the review), then Run.</summary>
+    public static async Task RunQueueAsync(this PhotoSift.Desktop.ViewModels.SortViewModel vm)
+    {
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
+        await vm.PhotosTask;
+        await vm.DriveTask;
+    }
+}
