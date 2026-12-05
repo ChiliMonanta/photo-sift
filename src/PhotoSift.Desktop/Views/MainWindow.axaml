@@ -471,31 +471,31 @@
                       <ProgressBar IsIndeterminate="True" Width="60" MinWidth="0" IsVisible="{Binding IsComparing}" VerticalAlignment="Center" />
                       <TextBlock Classes="muted" Text="{Binding DriveStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
-                    <!-- Uploading the Outbox: a review first, then progress with Cancel -->
-                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasOutbox}">
-                      <!-- A paused (or cut-off) upload: continues without a new review, also after a restart -->
-                      <Button Content="{Binding ResumeUploadText}" Command="{Binding ResumeUploadCommand}" Classes="accent"
-                              IsVisible="{Binding HasPausedUpload}"
-                              ToolTip.Tip="Continues the paused upload: the photos approved in its review. Photos being sent continue where they stopped." />
-                      <Button x:Name="OrganizeUploadButton" Content="{Binding UploadButtonText}" Command="{Binding ReviewUploadCommand}"
-                              Classes.accent="{Binding !HasPausedUpload}" IsVisible="{Binding !IsUploadRunning}"
-                              ToolTip.Tip="Shows what will be uploaded first; nothing is sent before Upload there." />
-                      <TextBlock Classes="muted" Text="{Binding UploadNote}" TextWrapping="Wrap" VerticalAlignment="Center"
-                                 IsVisible="{Binding UploadNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    </StackPanel>
-                    <DockPanel IsVisible="{Binding IsUploadRunning}" Margin="0,4,0,0">
-                      <Button DockPanel.Dock="Right" Content="Pause" Command="{Binding CancelUploadCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
-                              IsVisible="{Binding IsUploading}"
-                              ToolTip.Tip="Pauses the upload. Resume upload continues it, also after closing PhotoSift or turning off the computer; nothing is lost." />
-                      <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelUploadCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
-                              IsVisible="{Binding IsPreparingUpload}" ToolTip.Tip="Stops preparing. Nothing was sent." />
-                      <StackPanel Spacing="2">
-                        <ProgressBar Minimum="0" Maximum="{Binding UploadProgressMaximum}" Value="{Binding UploadProgressValue}"
-                                     IsIndeterminate="{Binding IsPreparingUpload}" />
-                        <TextBlock Classes="muted" Text="{Binding UploadProgressText}" TextWrapping="Wrap" />
-                        <TextBlock Classes="muted" FontSize="12" Text="{Binding UploadCurrentFile}" TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
-                    </DockPanel>
+                  </StackPanel>
+                </DockPanel>
+            <!-- Running the queue (the Outbox): a review first, then the moves, then the uploads with Pause -->
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasOutbox}">
+                  <!-- A paused (or cut-off) upload: continues without a new review, also after a restart -->
+                  <Button Content="{Binding ResumeUploadText}" Command="{Binding ResumeUploadCommand}" Classes="accent"
+                          IsVisible="{Binding HasPausedUpload}"
+                          ToolTip.Tip="Continues the paused upload: the photos approved in its review. Photos being sent continue where they stopped." />
+                  <Button x:Name="OrganizeUploadButton" Content="{Binding UploadButtonText}" Command="{Binding ReviewUploadCommand}"
+                          Classes.accent="{Binding !HasPausedUpload}" IsVisible="{Binding !IsUploadRunning}"
+                          ToolTip.Tip="Shows what will be moved and uploaded first; nothing moves and nothing is sent before Run there." />
+                  <TextBlock Classes="muted" Text="{Binding UploadNote}" TextWrapping="Wrap" VerticalAlignment="Center"
+                             IsVisible="{Binding UploadNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
+                <DockPanel IsVisible="{Binding IsUploadRunning}" Margin="0,4,0,0">
+                  <Button DockPanel.Dock="Right" Content="Pause" Command="{Binding CancelUploadCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
+                          IsVisible="{Binding IsUploading}"
+                          ToolTip.Tip="Pauses the upload. Resume upload continues it, also after closing PhotoSift or turning off the computer; nothing is lost." />
+                  <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelUploadCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
+                          IsVisible="{Binding IsPreparingUpload}" ToolTip.Tip="Stops preparing. Nothing was sent." />
+                  <StackPanel Spacing="2">
+                    <ProgressBar Minimum="0" Maximum="{Binding UploadProgressMaximum}" Value="{Binding UploadProgressValue}"
+                                 IsIndeterminate="{Binding IsPreparingUpload}" />
+                    <TextBlock Classes="muted" Text="{Binding UploadProgressText}" TextWrapping="Wrap" />
+                    <TextBlock Classes="muted" FontSize="12" Text="{Binding UploadCurrentFile}" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                 </DockPanel>
                 <views:Tip Key="sort.photos"
@@ -535,12 +535,12 @@
                 <TextBlock Text="{Binding TrashUploadedQuestion}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
               </DockPanel>
             </Border>
-            <!-- The review before uploading from Organize: Upload here is the only way anything is sent -->
+            <!-- The review before running the queue: Run here is the only way anything is moved or sent -->
             <Border x:Name="UploadReview" Background="#224285F4" CornerRadius="4" Padding="8" IsVisible="{Binding IsReviewingUpload}">
               <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Top">
                   <Button Content="Cancel" Command="{Binding CancelUploadCommand}" />
-                  <Button x:Name="StartUploadButton" Content="Upload" Command="{Binding StartUploadCommand}" Classes="accent" />
+                  <Button x:Name="StartUploadButton" Content="Run" Command="{Binding StartUploadCommand}" Classes="accent" />
                 </StackPanel>
                 <StackPanel Spacing="4">
                   <TextBlock Text="{Binding ReviewTitle}" TextWrapping="Wrap" FontWeight="SemiBold" />
@@ -593,6 +593,7 @@
                 <!-- What the Google Drive marks mean (shown once the Drive folder is read) -->
                 <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding HasDriveStatus}">
                   <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="↑ Waiting to upload" /></Border>
+                  <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="→ Waiting to move" /></Border>
                   <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4">
                     <Path Classes="folderIcon" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" VerticalAlignment="Center" />
                     <TextBlock Classes="muted" FontSize="12" Text="In Google Drive" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -602,7 +603,7 @@
                     <TextBlock Classes="muted" FontSize="12" Text="Planned (created on upload)" VerticalAlignment="Center" />
                   </StackPanel>
                   <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
-                             Text="Photos dropped on a Drive folder wait in the Outbox. Nothing is sent until you click Upload." />
+                             Text="Photos dropped on a folder wait in the Outbox. Nothing is moved or sent until you run the queue." />
                 </WrapPanel>
                 <!-- Favorites: shortcuts to drop photos on, or Ctrl+1 … 9 (built-in drag and drop as in the tree) -->
                 <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8" IsVisible="{Binding LibraryFolder, Converter={x:Static ObjectConverters.IsNotNull}}">
@@ -719,7 +720,7 @@
                     <Button Content="Empty Outbox…" Command="{Binding EmptyOutboxCommand}" IsVisible="{Binding CanEmptyOutboxShown}"
                             ToolTip.Tip="Starts over: takes every photo out of the Outbox and forgets planned Drive folders. No file is changed. You are asked first." />
                     <Button Content="Back to Inbox" Command="{Binding BackToInboxCommand}" IsVisible="{Binding Inbox, Converter={x:Static ObjectConverters.IsNotNull}}"
-                            ToolTip.Tip="Placed photos: takes them out of the Outbox. Photos in a folder on this computer: moves them back to the Inbox folder." />
+                            ToolTip.Tip="Queued photos: takes them out of the Outbox. Other photos in a folder on this computer: moves them back to the Inbox folder." />
                     <Button Content="Select all" Command="{Binding SelectAllCommand}" />
                     <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
                     <Button Content="Move to trash" Command="{Binding DeletePhotosCommand}" Margin="8,0,0,0"

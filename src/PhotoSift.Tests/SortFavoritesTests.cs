@@ -94,11 +94,16 @@ public sealed class SortFavoritesTests : IDisposable
 
         await vm.MoveToFavoriteAsync(1);
 
+        Assert.Equal(["IMG_2.jpg"], vm.Photos.Select(p => p.FileName)); // sorted: they left the folder
+        Assert.Equal("Queued 2 photo(s) for \"Photos/Kids\". Nothing is moved until you run the queue.", vm.StatusText);
+        Assert.False(File.Exists(_temp.PathOf("Photos/Kids/IMG_1.jpg")));
+
+        await vm.RunQueueAsync();
+
         Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_1.jpg")));
         Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_3.jpg")));
-        Assert.Equal(["IMG_2.jpg"], vm.Photos.Select(p => p.FileName));
         Assert.Equal(2, vm.Favorites[0].Folder!.PhotoCount);
-        Assert.Equal("Moved 2 photo(s) to \"Photos/Kids\".", vm.StatusText);
+        Assert.Equal("Moved 2 photo(s) into their folders.", vm.StatusText);
 
         await vm.UndoCommand.ExecuteAsync(null);
         Assert.True(File.Exists(_temp.PathOf("Photos/Inbox/IMG_1.jpg")));
@@ -116,10 +121,12 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.Equal(["IMG_2.jpg"], vm.Photos.Where(p => p.IsSelected).Select(p => p.FileName));
         await vm.MoveToFavoriteAsync(1);
 
-        Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_1.jpg")));
-        Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_2.jpg")));
         Assert.Equal(["IMG_3.jpg"], vm.Photos.Select(p => p.FileName));
         Assert.True(vm.Photos[0].IsSelected);
+
+        await vm.RunQueueAsync();
+        Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_1.jpg")));
+        Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_2.jpg")));
     }
 
     [Fact]
@@ -151,6 +158,7 @@ public sealed class SortFavoritesTests : IDisposable
         var favorite = vm.Favorites[0];
         Assert.True(vm.CanDropOn(favorite.Folder));
         await vm.DropAsync(favorite.Folder!, vm.StartDrag(vm.Photos[1]));
+        await vm.RunQueueAsync();
 
         Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_2.jpg")));
     }
@@ -250,7 +258,7 @@ public sealed class SortFavoritesTests : IDisposable
     {
         var vm = await OpenAsync();
         AddFavorite(vm, "Photos/Inbox");
-        vm.SelectedFolder = vm.Folders[0];
+        vm.SelectedFolder = vm.Folders.First(f => !f.IsSpecial);
         Assert.False(vm.Favorites[0].IsCurrent);
 
         vm.OpenFavorite(vm.Favorites[0]);

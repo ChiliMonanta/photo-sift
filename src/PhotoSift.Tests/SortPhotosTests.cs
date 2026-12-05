@@ -282,11 +282,17 @@ public sealed class SortViewModelTests : IDisposable
 
         await vm.MoveCommand.ExecuteAsync(null);
 
+        Assert.Equal(["IMG_2.jpg"], vm.Photos.Select(p => p.FileName)); // queued: they left the folder
+        Assert.Equal("→ 2", rome.DriveBadge);
+        Assert.False(File.Exists(_temp.PathOf("Photos/Trips/Rome/IMG_1.jpg"))); // not moved before the queue runs
+
+        await vm.RunQueueAsync();
+
         Assert.True(File.Exists(_temp.PathOf("Photos/Trips/Rome/IMG_1.jpg")));
         Assert.True(File.Exists(_temp.PathOf("Photos/Trips/Rome/VID_1.mp4")));
         Assert.Equal(["IMG_2.jpg"], vm.Photos.Select(p => p.FileName));
-        Assert.Equal(2, rome.PhotoCount);
-        Assert.Equal("Moved 2 photo(s) to \"Photos/Trips/Rome\".", vm.StatusText);
+        Assert.Equal(2, Folder(vm, "Photos/Trips/Rome").PhotoCount);
+        Assert.Equal("Moved 2 photo(s) into their folders.", vm.StatusText);
 
         await vm.UndoCommand.ExecuteAsync(null);
 
@@ -300,7 +306,7 @@ public sealed class SortViewModelTests : IDisposable
     public async Task Invalid_or_existing_folder_names_are_explained()
     {
         var vm = await OpenAsync();
-        vm.SelectedFolder = vm.Folders[0];
+        vm.SelectedFolder = vm.Folders.First(f => !f.IsSpecial);
         vm.NewFolderCommand.Execute(null);
         var row = vm.EditingFolder!;
 
@@ -355,10 +361,12 @@ public sealed class SortViewModelTests : IDisposable
         await vm.DropAsync(trips, dragged);
 
         Assert.False(trips.IsDropTarget);
+        Assert.Equal(["VID_1.mp4"], vm.Photos.Select(p => p.FileName));
+        Assert.True(vm.UndoCommand.CanExecute(null)); // undoes the queuing
+
+        await vm.RunQueueAsync();
         Assert.True(File.Exists(_temp.PathOf("Photos/Trips/IMG_1.jpg")));
         Assert.True(File.Exists(_temp.PathOf("Photos/Trips/IMG_2.jpg")));
-        Assert.Equal(["VID_1.mp4"], vm.Photos.Select(p => p.FileName));
-        Assert.True(vm.UndoCommand.CanExecute(null));
     }
 
     [Fact]
@@ -382,7 +390,7 @@ public sealed class SortViewModelTests : IDisposable
     public async Task The_selected_folder_can_be_renamed_but_not_the_photo_folder()
     {
         var vm = await OpenAsync();
-        vm.SelectedFolder = vm.Folders[0];
+        vm.SelectedFolder = vm.Folders.First(f => !f.IsSpecial);
         Assert.False(vm.RenameFolderCommand.CanExecute(null));
 
         vm.SelectedFolder = Folder(vm, "Photos/Trips");
@@ -445,7 +453,7 @@ public sealed class SortViewModelTests : IDisposable
     public async Task The_photo_folder_itself_cannot_be_deleted()
     {
         var vm = await OpenAsync();
-        vm.SelectedFolder = vm.Folders[0];
+        vm.SelectedFolder = vm.Folders.First(f => !f.IsSpecial);
 
         Assert.False(vm.DeleteFolderCommand.CanExecute(null));
     }
