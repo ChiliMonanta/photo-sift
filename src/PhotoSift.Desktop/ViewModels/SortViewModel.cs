@@ -356,6 +356,7 @@ public sealed partial class SortViewModel : ObservableObject
         FolderToDelete = null;
         PhotosTask = LoadPhotosAsync(value);
         OnPropertyChanged(nameof(HasUploaded));
+        OnPropertyChanged(nameof(CanEmptyOutboxShown));
         DeletePhotosCommand.NotifyCanExecuteChanged();
         RememberView();
     }

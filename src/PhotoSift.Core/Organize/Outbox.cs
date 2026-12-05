@@ -162,6 +162,17 @@ public sealed class Outbox
         }
     }
 
+    /// <summary>Starts over: every photo is taken out and the planned folders are forgotten. Files and Drive are not touched.</summary>
+    public void Clear()
+    {
+        lock (_lock)
+        {
+            _items.Clear();
+            _plannedFolders.Clear();
+            Save();
+        }
+    }
+
     public void AddPlannedFolder(string driveFolder)
     {
         lock (_lock)

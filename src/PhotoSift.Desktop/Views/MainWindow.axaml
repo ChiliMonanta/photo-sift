@@ -508,6 +508,16 @@
                 <TextBlock Text="{Binding DeleteConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
               </DockPanel>
             </Border>
+            <!-- Emptying the Outbox: asked first; no file is touched -->
+            <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingEmptyOutbox}">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                  <Button Content="Cancel" Command="{Binding CancelEmptyOutboxCommand}" />
+                  <Button Content="Empty Outbox" Command="{Binding ConfirmEmptyOutboxCommand}" Classes="accent" />
+                </StackPanel>
+                <TextBlock Text="{Binding EmptyOutboxQuestion}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
             <!-- Moving the uploaded photos to the trash: asked first -->
             <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingTrashUploaded}">
               <DockPanel>
@@ -699,6 +709,8 @@
                             ToolTip.Tip="Moves the uploaded photos on this computer to the trash, each checked against Google Drive first. You are asked first." />
                     <Button Content="Clear uploaded" Command="{Binding ClearUploadedCommand}" IsVisible="{Binding HasUploaded}"
                             ToolTip.Tip="Takes the uploaded photos out of the Outbox. They stay on this computer." />
+                    <Button Content="Empty Outbox…" Command="{Binding EmptyOutboxCommand}" IsVisible="{Binding CanEmptyOutboxShown}"
+                            ToolTip.Tip="Starts over: takes every photo out of the Outbox and forgets planned Drive folders. No file is changed. You are asked first." />
                     <Button Content="Back to Inbox" Command="{Binding BackToInboxCommand}" IsVisible="{Binding Inbox, Converter={x:Static ObjectConverters.IsNotNull}}"
                             ToolTip.Tip="Placed photos: takes them out of the Outbox. Photos in a folder on this computer: moves them back to the Inbox folder." />
                     <Button Content="Select all" Command="{Binding SelectAllCommand}" />

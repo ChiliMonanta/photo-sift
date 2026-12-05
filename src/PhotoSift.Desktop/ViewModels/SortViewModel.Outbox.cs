@@ -50,6 +50,8 @@ public sealed partial class SortViewModel
         SelectAlreadyInDriveCommand.NotifyCanExecuteChanged();
         MoveUploadedToTrashCommand.NotifyCanExecuteChanged();
         ClearUploadedCommand.NotifyCanExecuteChanged();
+        EmptyOutboxCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanEmptyOutboxShown));
         UndoCommand.NotifyCanExecuteChanged();
     }
 
@@ -767,6 +769,66 @@ public sealed partial class SortViewModel
     }
 
     private bool CanHandleUploaded() => !IsBusy && _outbox?.Uploaded.Any() == true;
+
+    // ---- Starting over ---------------------------------------------------------------------
+
+    /// <summary>Asking before emptying the Outbox; see <see cref="EmptyOutboxQuestion"/>.</summary>
+    [ObservableProperty]
+    public partial bool IsConfirmingEmptyOutbox { get; private set; }
+
+    [ObservableProperty]
+    public partial string EmptyOutboxQuestion { get; private set; } = string.Empty;
+
+    /// <summary>The Outbox is shown and has something to empty.</summary>
+    public bool CanEmptyOutboxShown => SelectedFolder is { IsOutbox: true } && HasOutboxContents;
+
+    private bool HasOutboxContents => _outbox is { } outbox && (outbox.Items.Count > 0 || outbox.PlannedFolders.Count > 0);
+
+    /// <summary>Asks before emptying the Outbox, saying what is forgotten and that no file is touched.</summary>
+    [RelayCommand(CanExecute = nameof(CanEmptyOutbox))]
+    private void EmptyOutbox()
+    {
+        var waiting = _outbox?.Waiting.Count ?? 0;
+        var uploaded = _outbox?.Uploaded.Count ?? 0;
+        var planned = _outbox?.PlannedFolders.Count ?? 0;
+        EmptyOutboxQuestion = $"Empty the Outbox and start over? {waiting:N0} photo(s) waiting and {uploaded:N0} uploaded are taken out, " +
+                              $"and {planned:N0} planned Google Drive folder(s) are forgotten. Nothing on this computer or in Google Drive " +
+                              "is changed: the photos are in the Inbox again (or just in their folder).";
+        IsConfirmingEmptyOutbox = true;
+    }
+
+    private bool CanEmptyOutbox() => !IsBusy && !IsReviewingUpload && HasOutboxContents;
+
+    [RelayCommand]
+    private void CancelEmptyOutbox()
+    {
+        IsConfirmingEmptyOutbox = false;
+        StatusText = "The Outbox was not changed.";
+    }
+
+    [RelayCommand]
+    private async Task ConfirmEmptyOutboxAsync()
+    {
+        IsConfirmingEmptyOutbox = false;
+        if (_outbox is not { } outbox)
+        {
+            return;
+        }
+
+        var count = outbox.Items.Count;
+        outbox.Clear();
+        _lastPlacement = null;
+        OutboxChanged();
+        if (Inbox is { } inbox && LibraryFolder is { } library)
+        {
+            inbox.PhotoCount = UnplacedInboxFiles(inbox.Path, library).Count;
+        }
+
+        StatusText = $"Emptied the Outbox: {count:N0} photo(s) taken out. Nothing on this computer or in Google Drive was changed.";
+        PhotosTask = LoadPhotosAsync(SelectedFolder);
+        await PhotosTask;
+        await UpdateDriveStatusAsync(); // the Inbox's photos are looked for in Drive again
+    }
 }
 
 /// <summary>An Inbox photo looked for in Google Drive: the Drive folder with the same contents, or null when it is new.</summary>
