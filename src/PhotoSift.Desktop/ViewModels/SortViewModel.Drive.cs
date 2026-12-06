@@ -7,6 +7,7 @@ using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Organize;
 using PhotoSift.Core.Scanning;
+using PhotoSift.Core.Storage;
 using PhotoSift.Core.Upload;
 
 namespace PhotoSift.Desktop.ViewModels;
@@ -178,7 +179,7 @@ public sealed partial class SortViewModel
             return;
         }
 
-        OpenOutbox(library, pairing.FolderId); // uploads are for this Drive folder
+        OpenOutbox(library);
         var token = run.Token;
         IsComparing = true;
 
@@ -231,7 +232,7 @@ public sealed partial class SortViewModel
             _inboxMatch = match;
             MergeDrivePhotos();
             var photos = current.Folders.Values.Sum(f => f.Files.Count);
-            DriveStatusText = $"{photos:N0} photos and videos in Google Drive · {_outbox?.Waiting.Count() ?? 0:N0} waiting in the Outbox.";
+            DriveStatusText = $"{photos:N0} photos and videos in Google Drive · {Uploads.Count:N0} waiting in the Outbox.";
             foreach (var problem in match?.Problems.Where(p => !Problems.Contains(p)) ?? [])
             {
                 AddProblem(problem);
@@ -280,10 +281,9 @@ public sealed partial class SortViewModel
             }
         }
 
-        if (DriveFolder is null && _outbox is { } outbox)
+        if (DriveFolder is null)
         {
-            outbox.DriveRootId = null; // no Drive folder: nothing to upload to (moves still run)
-            UpdateOutboxRow();
+            UpdateOutboxRow(); // no Drive folder: nothing to upload to (moves still run)
         }
 
         MergeDrivePhotos();
@@ -316,7 +316,7 @@ public sealed partial class SortViewModel
         }
 
         // Planned folders Drive has now (created by an upload) are planned no more.
-        outbox.RemovePlannedFolders(outbox.PlannedFolders.Where(listing.Folders.ContainsKey));
+        outbox.RemovePlannedFolders(DriveStorageRoot!, PlannedDriveFolders.Where(listing.Folders.ContainsKey));
 
         var old = DriveRoot;
         if (old is not null)
@@ -338,7 +338,7 @@ public sealed partial class SortViewModel
         var rootName = $"{(pairing.DisplayPath.Split('/').LastOrDefault() is { Length: > 0 } last ? last : pairing.DisplayPath)} (Google Drive)";
         var root = new SortFolderViewModel(DrivePathOf(string.Empty), rootName, null, 0) { IsDrive = true, DriveRelative = string.Empty };
         var byPath = new Dictionary<string, SortFolderViewModel>(StringComparer.OrdinalIgnoreCase) { [string.Empty] = root };
-        var all = listing.Folders.Keys.Where(k => k.Length > 0).Concat(outbox.PlannedFolders).Distinct(StringComparer.OrdinalIgnoreCase)
+        var all = listing.Folders.Keys.Where(k => k.Length > 0).Concat(PlannedDriveFolders).Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(p => p.Count(c => c == '/')).ThenBy(p => p, StringComparer.CurrentCultureIgnoreCase).ToList();
         foreach (var relative in all)
         {
@@ -403,7 +403,7 @@ public sealed partial class SortViewModel
             return;
         }
 
-        var waiting = (_outbox?.Waiting ?? []).GroupBy(i => i.DriveFolder, StringComparer.OrdinalIgnoreCase)
+        var waiting = Uploads.GroupBy(i => i.RelativeFolder, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
         foreach (var folder in Walk(root))
         {
@@ -447,7 +447,7 @@ public sealed partial class SortViewModel
         {
             var here = PathUtil.Normalize(folder.Path);
             _folderPhotos.RemoveAll(p => p.Placement is { Status: OutboxStatus.Waiting } queued &&
-                                         !(queued.MoveTo is { } to && PathUtil.Comparer.Equals(to, here)));
+                                         !(IsMove(queued) && PathUtil.Comparer.Equals(Outbox.LocalFolderOf(queued), here)));
 
         }
 
@@ -455,7 +455,7 @@ public sealed partial class SortViewModel
         if (folder is { IsSpecial: false, IsDrive: false } && _outbox is { } outbox)
         {
             var shown = _folderPhotos.Select(p => p.Path).ToHashSet(PathUtil.Comparer);
-            foreach (var queued in outbox.Moves.Where(i => PathUtil.Comparer.Equals(i.MoveTo!, PathUtil.Normalize(folder.Path)) && !shown.Contains(i.LocalPath)))
+            foreach (var queued in Moves.Where(i => PathUtil.Comparer.Equals(Outbox.LocalFolderOf(i), PathUtil.Normalize(folder.Path)) && !shown.Contains(i.LocalPath)))
             {
                 _folderPhotos.Add(PlacedPhoto(queued));
             }
@@ -484,7 +484,7 @@ public sealed partial class SortViewModel
             photos.Add(NewPhoto(location, item.Size ?? 0, item.ModifiedUtc, DriveFileOf(location, item)));
         }
 
-        foreach (var placed in (_outbox?.Waiting ?? []).Where(i => string.Equals(i.DriveFolder, folder.DriveRelative, StringComparison.OrdinalIgnoreCase)))
+        foreach (var placed in Uploads.Where(i => string.Equals(i.RelativeFolder, folder.DriveRelative, StringComparison.OrdinalIgnoreCase)))
         {
             photos.Add(PlacedPhoto(placed));
         }
@@ -505,9 +505,9 @@ public sealed partial class SortViewModel
 
     /// <summary>Where a queued photo goes: "Photos/2024/Summer" on this computer, or "2024 / Summer" in Google Drive.</summary>
     private string DestinationOf(OutboxItem placed) =>
-        placed.MoveTo is { } folder ? LocalFolderName(folder)
-        : placed.DriveRoot != DriveFolder?.FolderId ? $"{DriveFolderName(placed.DriveFolder)} (another Drive folder)"
-        : DriveFolderName(placed.DriveFolder);
+        IsMove(placed) ? LocalFolderName(Outbox.LocalFolderOf(placed))
+        : placed.RootId != DriveFolder?.FolderId ? $"{DriveFolderName(placed.RelativeFolder)} (another Drive folder)"
+        : DriveFolderName(placed.RelativeFolder);
 
     private static ScannedFile DriveFileOf(string location, DriveItem item) =>
         new(location, item.Size ?? 0, item.ModifiedUtc, item.Md5Checksum ?? item.Id)

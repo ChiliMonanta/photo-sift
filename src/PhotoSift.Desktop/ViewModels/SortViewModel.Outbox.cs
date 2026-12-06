@@ -5,6 +5,7 @@ using PhotoSift.Core;
 using PhotoSift.Core.Import;
 using PhotoSift.Core.Organize;
 using PhotoSift.Core.Sorting;
+using PhotoSift.Core.Storage;
 using PhotoSift.Core.Upload;
 
 namespace PhotoSift.Desktop.ViewModels;
@@ -62,8 +63,8 @@ public sealed partial class SortViewModel
 
     partial void OnIsComparingChanged(bool value) => NotifyOutboxCommands();
 
-    /// <summary>The Outbox of the photo folder, for the Drive folder in the tree now (uploads are for it).</summary>
-    private void OpenOutbox(string library, string? driveRootId)
+    /// <summary>The Outbox of the photo folder.</summary>
+    private void OpenOutbox(string library)
     {
         if (_outbox is null || !PathUtil.Comparer.Equals(_outboxLibrary ?? string.Empty, library))
         {
@@ -72,9 +73,37 @@ public sealed partial class SortViewModel
             _lastPlacement = null;
         }
 
-        _outbox.DriveRootId = driveRootId;
         UpdateOutboxRow();
     }
+
+    // ---- The Outbox's roots (the photo folder on this computer, and the Drive folder in the tree) ------------
+
+    /// <summary>The photo folder as a storage root: photos dropped on its folders are moved there.</summary>
+    private StorageRoot? LocalRoot => LibraryFolder is { } library ? LocalStorageTarget.RootFor(library) : null;
+
+    /// <summary>The Drive folder in the tree as a storage root: photos dropped on its folders are uploaded there.</summary>
+    private StorageRoot? DriveStorageRoot =>
+        DriveFolder is { } pairing ? GoogleDriveStorageTarget.RootFor(pairing.AccountId, pairing.FolderId, pairing.DisplayPath) : null;
+
+    /// <summary>Photos waiting to be moved on this computer (into the photo folder, or a folder saved by an older version).</summary>
+    private IReadOnlyList<OutboxItem> Moves => _outbox?.ItemsForTarget(LocalStorageTarget.TargetId) ?? [];
+
+    /// <summary>Photos waiting to be uploaded to the Drive folder in the tree.</summary>
+    private IReadOnlyList<OutboxItem> Uploads => DriveStorageRoot is { } root ? _outbox?.WaitingFor(root) ?? [] : [];
+
+    /// <summary>Photos uploaded to the Drive folder in the tree (✓ Uploaded).</summary>
+    private IReadOnlyList<OutboxItem> UploadedItems => DriveStorageRoot is { } root ? _outbox?.DoneFor(root) ?? [] : [];
+
+    /// <summary>Photos queued for another Drive folder than the one in the tree: they wait.</summary>
+    private IReadOnlyList<OutboxItem> OtherDrive => _outbox?.OtherRoots(GoogleDriveStorageTarget.TargetId, DriveStorageRoot) ?? [];
+
+    /// <summary>Photos of a paused or cut-off upload to the Drive folder in the tree.</summary>
+    private IReadOnlyList<OutboxItem> Paused => DriveStorageRoot is { } root ? _outbox?.PausedFor(root) ?? [] : [];
+
+    /// <summary>Folders planned in the Drive folder in the tree.</summary>
+    private IReadOnlyCollection<string> PlannedDriveFolders => DriveStorageRoot is { } root ? _outbox?.PlannedFolders(root) ?? [] : [];
+
+    private static bool IsMove(OutboxItem item) => item.TargetId == LocalStorageTarget.TargetId;
 
     /// <summary>Adds or updates the Outbox row, and the Run queue button's text.</summary>
     private void UpdateOutboxRow()
@@ -86,7 +115,7 @@ public sealed partial class SortViewModel
             return;
         }
 
-        var count = outbox.Moves.Count + outbox.Waiting.Count;
+        var count = Moves.Count + Uploads.Count;
         if (OutboxFolder is null || !Folders.Contains(OutboxFolder))
         {
             OutboxFolder = new SortFolderViewModel(OutboxPath, "Outbox", null, count) { IsOutbox = true };
@@ -112,8 +141,8 @@ public sealed partial class SortViewModel
     private void UpdateUploadButton()
     {
         OnPropertyChanged(nameof(HasUploaded));
-        var moves = _outbox?.Moves ?? [];
-        var waiting = _outbox?.Waiting ?? [];
+        var moves = Moves;
+        var waiting = Uploads;
         var parts = new List<string>();
         if (moves.Count > 0)
         {
@@ -126,7 +155,7 @@ public sealed partial class SortViewModel
         }
 
         UploadButtonText = parts.Count == 0 ? "The queue is empty" : $"Run queue: {string.Join(", ", parts)}…";
-        var paused = _outbox?.Paused ?? [];
+        var paused = Paused;
         HasPausedUpload = paused.Count > 0;
         ResumeUploadText = $"Resume upload ({paused.Count:N0} photo(s), {Formatting.FileSize(SizeOf(paused))})";
         UploadNote = waiting.Count > 0 && _drive is { } drive && !drive.Session.CanUpload
@@ -152,7 +181,7 @@ public sealed partial class SortViewModel
     /// <summary>Each folder on this computer: how many photos wait to be moved into it ("→ 3").</summary>
     private void UpdateLocalQueueCounts()
     {
-        var moves = (_outbox?.Moves ?? []).GroupBy(i => i.MoveTo!, PathUtil.Comparer).ToDictionary(g => g.Key, g => g.Count(), PathUtil.Comparer);
+        var moves = Moves.GroupBy(Outbox.LocalFolderOf, PathUtil.Comparer).ToDictionary(g => g.Key, g => g.Count(), PathUtil.Comparer);
         foreach (var folder in AllFolders.Where(f => !f.IsDrive))
         {
             folder.WaitingCount = moves.GetValueOrDefault(PathUtil.Normalize(folder.Path));
@@ -161,7 +190,7 @@ public sealed partial class SortViewModel
 
     /// <summary>The Outbox's photos: the moves, the uploads waiting, the uploaded ones, and ones for another Drive folder.</summary>
     private List<SortPhotoViewModel> OutboxPhotos() =>
-        (_outbox?.Moves ?? []).Concat(_outbox?.Waiting ?? []).Concat(_outbox?.Uploaded ?? []).Concat(_outbox?.OtherDrive ?? [])
+        Moves.Concat(Uploads).Concat(UploadedItems).Concat(OtherDrive)
         .Select(PlacedPhoto).ToList();
 
     /// <summary>The Inbox's photos and videos that are not in the Outbox (sorted already).</summary>
@@ -193,11 +222,11 @@ public sealed partial class SortViewModel
         _lastMove = null;
         if (target.IsDrive)
         {
-            outbox.Place(queued.Select(p => p.Path), target.DriveRelative);
+            outbox.Place(queued.Select(p => p.Path), DriveStorageRoot!, target.DriveRelative);
         }
         else
         {
-            outbox.PlaceMove(queued.Select(p => p.Path), target.Path);
+            outbox.Place(queued.Select(p => p.Path), LocalRoot!, DriveMirror.RelativePathOf(LibraryFolder!, target.Path));
         }
 
         // Sorted once: the photos leave the folder shown (they show in the folder they go to, and in the Outbox).
@@ -248,15 +277,15 @@ public sealed partial class SortViewModel
             var driveFolder = relative == "." ? top : $"{top}/{relative}";
             if (_listing?.Folders.ContainsKey(driveFolder) != true)
             {
-                outbox.AddPlannedFolder(driveFolder);
+                outbox.AddPlannedFolder(DriveStorageRoot!, driveFolder);
             }
 
-            outbox.Place(group.Select(f => f.FullName), driveFolder);
+            outbox.Place(group.Select(f => f.FullName), DriveStorageRoot!, driveFolder);
         }
 
         if (files.Count == 0 && _listing?.Folders.ContainsKey(top) != true)
         {
-            outbox.AddPlannedFolder(top);
+            outbox.AddPlannedFolder(DriveStorageRoot!, top);
         }
 
         OutboxChanged();
@@ -441,7 +470,7 @@ public sealed partial class SortViewModel
         }
 
         var missing = new List<string>();
-        var waiting = CanSendUploads ? outbox.Waiting : [];
+        var waiting = CanSendUploads ? Uploads : [];
         if (waiting.Count == 0 || _drive is not { Uploader: { } uploader } drive || drive.Session.Api is not { } api || DriveFolder is not { } pairing)
         {
             _uploadPlan = null;
@@ -501,7 +530,7 @@ public sealed partial class SortViewModel
                 continue;
             }
 
-            files.Add(new ImportItem(file.FullName, item.DriveFolder.Length == 0 ? file.Name : $"{item.DriveFolder}/{file.Name}",
+            files.Add(new ImportItem(file.FullName, item.RelativeFolder.Length == 0 ? file.Name : $"{item.RelativeFolder}/{file.Name}",
                 file.Length, file.LastWriteTimeUtc));
         }
 
@@ -510,14 +539,14 @@ public sealed partial class SortViewModel
 
     private bool CanReviewUpload() =>
         !IsBusy && !IsComparing && !IsReviewingUpload && _outbox is { } outbox &&
-        (outbox.Moves.Count > 0 || outbox.Waiting.Count > 0 && CanSendUploads);
+        (Moves.Count > 0 || Uploads.Count > 0 && CanSendUploads);
 
     /// <summary>The review: the moves per folder on this computer, then the uploads per Drive folder (without Drive: moves only).</summary>
     private void ShowReview(UploadPlan? plan, List<string> missing)
     {
-        var moves = _outbox?.Moves ?? [];
+        var moves = Moves;
         ReviewFolders.Clear();
-        foreach (var folder in moves.GroupBy(i => i.MoveTo!, PathUtil.Comparer).OrderBy(g => LocalFolderName(g.Key), StringComparer.CurrentCultureIgnoreCase))
+        foreach (var folder in moves.GroupBy(Outbox.LocalFolderOf, PathUtil.Comparer).OrderBy(g => LocalFolderName(g.Key), StringComparer.CurrentCultureIgnoreCase))
         {
             ReviewFolders.Add($"Move to {LocalFolderName(folder.Key)} (this computer) · {folder.Count():N0} photo(s)");
         }
@@ -525,9 +554,9 @@ public sealed partial class SortViewModel
         ReviewNotes.Clear();
         if (plan is null)
         {
-            if (_outbox?.Waiting.Count > 0)
+            if (Uploads.Count > 0)
             {
-                ReviewNotes.Add($"{_outbox.Waiting.Count:N0} photo(s) for Google Drive are not uploaded now: {(UploadNote.Length > 0 ? UploadNote : "Google Drive is not available.")}");
+                ReviewNotes.Add($"{Uploads.Count:N0} photo(s) for Google Drive are not uploaded now: {(UploadNote.Length > 0 ? UploadNote : "Google Drive is not available.")}");
             }
 
             ReviewNotes.Add("On this computer: the photos are moved into their folders. Nothing is deleted.");
@@ -617,7 +646,7 @@ public sealed partial class SortViewModel
     /// <summary>Moves the queued photos into their folders on this computer; failed ones stay queued. Returns what was done, for the status.</summary>
     private async Task<string> RunMovesAsync()
     {
-        if (_outbox is not { } outbox || outbox.Moves.Count == 0)
+        if (_outbox is not { } outbox || Moves.Count == 0)
         {
             return string.Empty;
         }
@@ -625,7 +654,7 @@ public sealed partial class SortViewModel
         IsBusy = true;
         var moved = new List<MovedFile>();
         var problems = new List<MoveProblem>();
-        foreach (var group in outbox.Moves.GroupBy(i => i.MoveTo!, PathUtil.Comparer))
+        foreach (var group in Moves.GroupBy(Outbox.LocalFolderOf, PathUtil.Comparer))
         {
             if (!Directory.Exists(group.Key))
             {
@@ -693,7 +722,7 @@ public sealed partial class SortViewModel
             // Uploaded, and identical waiting photos with them: their contents are in Drive now.
             var uploaded = report.Outcomes.Where(o => o.Status == UploadOutcomeStatus.Uploaded).Select(o => o.Item).ToList();
             var md5s = uploaded.Select(i => i.Md5).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            outbox.MarkUploaded(uploaded.Concat(plan.Identical.Where(i => md5s.Contains(i.Md5))).Select(i => (i.File.Key, i.Md5)));
+            outbox.MarkDone(uploaded.Concat(plan.Identical.Where(i => md5s.Contains(i.Md5))).Select(i => (i.File.Key, ContentHash.Md5(i.Md5))));
             if (!report.WasCanceled && report.StopReason is null)
             {
                 outbox.ClearApproved(); // ran to its end: nothing to resume
@@ -727,7 +756,7 @@ public sealed partial class SortViewModel
         await PhotosTask;
     }
 
-    private bool CanStartUpload() => IsReviewingUpload && (_uploadPlan is { ToUpload.Count: > 0 } || _outbox?.Moves.Count > 0);
+    private bool CanStartUpload() => IsReviewingUpload && (_uploadPlan is { ToUpload.Count: > 0 } || Moves.Count > 0);
 
     // ---- Pausing and resuming --------------------------------------------------------------
 
@@ -753,7 +782,7 @@ public sealed partial class SortViewModel
         }
 
         var missing = new List<string>();
-        var files = UploadFiles(outbox.Paused, missing);
+        var files = UploadFiles(Paused, missing);
         foreach (var path in missing)
         {
             AddProblem($"{path}: no longer on this computer, so it is not uploaded.");
@@ -811,10 +840,10 @@ public sealed partial class SortViewModel
         }
 
         var there = new List<(string, string)>();
-        foreach (var item in outbox.Waiting.ToList())
+        foreach (var item in Uploads)
         {
             var file = new FileInfo(item.LocalPath);
-            if (!file.Exists || listing.Folders.GetValueOrDefault(item.DriveFolder) is not { } folder)
+            if (!file.Exists || listing.Folders.GetValueOrDefault(item.RelativeFolder) is not { } folder)
             {
                 continue;
             }
@@ -836,7 +865,7 @@ public sealed partial class SortViewModel
 
         if (there.Count > 0)
         {
-            outbox.MarkUploaded(there);
+            outbox.MarkDone(there.Select(t => (t.Item1, ContentHash.Md5(t.Item2))));
         }
     }
 
@@ -885,13 +914,13 @@ public sealed partial class SortViewModel
     public partial string TrashUploadedQuestion { get; private set; } = string.Empty;
 
     /// <summary>The Outbox is shown and has uploaded photos.</summary>
-    public bool HasUploaded => SelectedFolder is { IsOutbox: true } && _outbox?.Uploaded.Any() == true;
+    public bool HasUploaded => SelectedFolder is { IsOutbox: true } && UploadedItems.Count > 0;
 
     /// <summary>Asks before moving the uploaded photos on this computer to the trash.</summary>
     [RelayCommand(CanExecute = nameof(CanHandleUploaded))]
     private void MoveUploadedToTrash()
     {
-        var uploaded = _outbox?.Uploaded.ToList() ?? [];
+        var uploaded = UploadedItems;
         var bytes = uploaded.Sum(i => new FileInfo(i.LocalPath) is { Exists: true } f ? f.Length : 0);
         TrashUploadedQuestion = $"Move the {uploaded.Count:N0} uploaded photo(s) ({Formatting.FileSize(bytes)}) on this computer to the trash? " +
                                 "Each is checked first: it must be unchanged since the upload and in Google Drive. Others are kept.";
@@ -921,7 +950,7 @@ public sealed partial class SortViewModel
         try
         {
             var verified = new List<ShownFile>();
-            foreach (var item in outbox.Uploaded.ToList())
+            foreach (var item in UploadedItems)
             {
                 var file = new FileInfo(item.LocalPath);
                 if (!file.Exists)
@@ -941,7 +970,7 @@ public sealed partial class SortViewModel
                     continue;
                 }
 
-                if (!string.Equals(md5, item.Md5, StringComparison.OrdinalIgnoreCase) || _listing?.FolderOf(md5) is null)
+                if (item.Hash is not { } confirmed || !confirmed.Equals(ContentHash.Md5(md5)) || _listing?.FolderOf(md5) is null)
                 {
                     AddProblem($"{file.FullName}: it changed since the upload, or Google Drive no longer has it, so it is kept.");
                     continue;
@@ -988,7 +1017,7 @@ public sealed partial class SortViewModel
             return;
         }
 
-        var uploaded = outbox.Uploaded.Select(i => i.LocalPath).ToList();
+        var uploaded = UploadedItems.Select(i => i.LocalPath).ToList();
         outbox.Remove(uploaded);
         OutboxChanged();
         if (Inbox is { } inbox && LibraryFolder is { } library)
@@ -1001,7 +1030,7 @@ public sealed partial class SortViewModel
         await PhotosTask;
     }
 
-    private bool CanHandleUploaded() => !IsBusy && _outbox?.Uploaded.Any() == true;
+    private bool CanHandleUploaded() => !IsBusy && UploadedItems.Count > 0;
 
     // ---- Starting over ---------------------------------------------------------------------
 
@@ -1015,15 +1044,15 @@ public sealed partial class SortViewModel
     /// <summary>The Outbox is shown and has something to empty.</summary>
     public bool CanEmptyOutboxShown => SelectedFolder is { IsOutbox: true } && HasOutboxContents;
 
-    private bool HasOutboxContents => _outbox is { } outbox && (outbox.Items.Count > 0 || outbox.PlannedFolders.Count > 0);
+    private bool HasOutboxContents => _outbox is { } outbox && (outbox.Items.Count > 0 || outbox.PlannedFolderCount > 0);
 
     /// <summary>Asks before emptying the Outbox, saying what is forgotten and that no file is touched.</summary>
     [RelayCommand(CanExecute = nameof(CanEmptyOutbox))]
     private void EmptyOutbox()
     {
-        var waiting = _outbox?.Waiting.Count ?? 0;
-        var uploaded = _outbox?.Uploaded.Count ?? 0;
-        var planned = _outbox?.PlannedFolders.Count ?? 0;
+        var waiting = Uploads.Count + Moves.Count;
+        var uploaded = UploadedItems.Count;
+        var planned = _outbox?.PlannedFolderCount ?? 0;
         EmptyOutboxQuestion = $"Empty the Outbox and start over? {waiting:N0} photo(s) waiting and {uploaded:N0} uploaded are taken out, " +
                               $"and {planned:N0} planned Google Drive folder(s) are forgotten. Nothing on this computer or in Google Drive " +
                               "is changed: the photos are in the Inbox again (or just in their folder).";

@@ -7,6 +7,7 @@ using PhotoSift.Core.Import;
 using PhotoSift.Core.Organize;
 using PhotoSift.Core.Scanning;
 using PhotoSift.Core.Sorting;
+using PhotoSift.Core.Storage;
 using PhotoSift.Desktop.Services;
 
 namespace PhotoSift.Desktop.ViewModels;
@@ -236,7 +237,7 @@ public sealed partial class SortViewModel : ObservableObject
 
                 var relative = driveParent.DriveRelative.Length == 0 ? name : $"{driveParent.DriveRelative}/{name}";
                 EndEdit(folder);
-                _outbox?.AddPlannedFolder(relative);
+                _outbox?.AddPlannedFolder(DriveStorageRoot!, relative);
                 driveParent.IsExpanded = true;
                 OutboxChanged();
                 StatusText = $"Planned \"{name}\" in Google Drive: it is created there when photos placed in it are uploaded.";
@@ -369,7 +370,7 @@ public sealed partial class SortViewModel : ObservableObject
         var folder = SelectedFolder!;
         if (folder.IsPlanned)
         {
-            _outbox?.RemovePlannedFolders([folder.DriveRelative]);
+            _outbox?.RemovePlannedFolders(DriveStorageRoot!, [folder.DriveRelative]);
             SelectedFolder = folder.Parent;
             OutboxChanged();
             StatusText = $"\"{folder.Name}\" is no longer planned in Google Drive.";
@@ -416,7 +417,7 @@ public sealed partial class SortViewModel : ObservableObject
             _lastMove = null;
             // Photos in it, and photos queued to move into it, are no longer queued.
             _outbox?.Remove(_outbox.Items.Where(i => PathUtil.IsInFolder(i.LocalPath, folder.Path) ||
-                                                     i.MoveTo is { } to && (PathUtil.Comparer.Equals(to, PathUtil.Normalize(folder.Path)) || PathUtil.IsInFolder(to, folder.Path)))
+                                                     IsMove(i) && Outbox.LocalFolderOf(i) is var to && (PathUtil.Comparer.Equals(to, PathUtil.Normalize(folder.Path)) || PathUtil.IsInFolder(to, folder.Path)))
                 .Select(i => i.LocalPath).ToList());
             ForgetFavoritesIn(folder.Path);
             StatusText = $"Moved \"{folder.DisplayPath}\" to the trash.";
@@ -993,7 +994,7 @@ public sealed partial class SortViewModel : ObservableObject
         try
         {
             var problems = new List<string>();
-            OpenOutbox(library, LoadPairing()?.FolderId); // queued Inbox photos are not counted in the Inbox
+            OpenOutbox(library); // queued Inbox photos are not counted in the Inbox
 
             var (inboxPath, inboxNote) = ResolveInbox(library);
             var root = await Task.Run(() => ReadFolder(library, Path.GetFileName(Path.TrimEndingDirectorySeparator(library)) is { Length: > 0 } n ? n : library,
@@ -1426,8 +1427,8 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
         : Destination is { } destination
             ? $"{Path}{Environment.NewLine}" + (Placement switch
             {
-                { Status: OutboxStatus.Uploaded } => $"Uploaded to {destination} in Google Drive",
-                { IsMove: true } => $"Moved to {destination} when the queue runs",
+                { Status: OutboxStatus.Done } => $"Uploaded to {destination} in Google Drive",
+                { TargetId: LocalStorageTarget.TargetId } => $"Moved to {destination} when the queue runs",
                 _ => $"Uploaded to {destination} in Google Drive when the queue runs",
             })
             : Path;
@@ -1437,9 +1438,9 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     /// <summary>A small mark: a placed photo's state, or in the Inbox whether Drive has it already.</summary>
     public string StatusMark => Placement switch
     {
-        { Status: OutboxStatus.Uploaded } => "✓ Uploaded",
+        { Status: OutboxStatus.Done } => "✓ Uploaded",
         not null when IsMissing => "⚠ Missing",
-        { IsMove: true } => "→ Waiting to move",
+        { TargetId: LocalStorageTarget.TargetId } => "→ Waiting to move",
         not null => "↑ Not uploaded",
         _ => InboxMatch switch
         {
@@ -1451,9 +1452,9 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     public string StatusToolTip => Placement switch
     {
-        { Status: OutboxStatus.Uploaded } => "Uploaded to Google Drive; Drive confirmed its contents",
+        { Status: OutboxStatus.Done } => "Uploaded to Google Drive; Drive confirmed its contents",
         not null when IsMissing => "No longer on this computer, so it cannot be uploaded. Take it out with Back to Inbox.",
-        { IsMove: true } => "Queued: moved into its folder when you run the queue. Back to Inbox takes it out.",
+        { TargetId: LocalStorageTarget.TargetId } => "Queued: moved into its folder when you run the queue. Back to Inbox takes it out.",
         not null => "Queued for a Google Drive folder; not uploaded yet. Nothing is sent until you run the queue.",
         _ => InboxMatch switch
         {
