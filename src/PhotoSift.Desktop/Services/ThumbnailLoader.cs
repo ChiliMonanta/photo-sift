@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Avalonia.Media.Imaging;
+using PhotoSift.Core.Metadata;
 using PhotoSift.Core.Scanning;
 using PhotoSift.Core.Sources;
 
@@ -67,11 +68,7 @@ public sealed class ThumbnailLoader(
             await _gate.WaitAsync().ConfigureAwait(false);
             try
             {
-                var bitmap = await Task.Run(() =>
-                {
-                    using var stream = File.OpenRead(path);
-                    return Bitmap.DecodeToWidth(stream, width, BitmapInterpolationMode.MediumQuality);
-                }).ConfigureAwait(false);
+                var bitmap = await Task.Run(() => DecodeTurned(path, width)).ConfigureAwait(false);
                 return new ThumbnailResult(bitmap, null);
             }
             catch (Exception ex)
@@ -105,6 +102,30 @@ public sealed class ThumbnailLoader(
         }
 
         return new ThumbnailResult(null, lastProblem ?? (decodable.Count == 0 ? "Preview is not available for this format." : null));
+    }
+
+    /// <summary>
+    /// Decodes a local photo <paramref name="size"/> pixels wide as shown, turned the way its EXIF orientation says
+    /// (a photo stored sideways is decoded to that height, then turned).
+    /// </summary>
+    public static Bitmap DecodeTurned(string path, int size)
+    {
+        using var stream = File.OpenRead(path);
+        int orientation;
+        try
+        {
+            orientation = MediaMetadataReader.ReadOrientation(stream);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
+        {
+            orientation = 1; // Unreadable metadata: show the photo as stored.
+        }
+
+        stream.Position = 0;
+        var decoded = ExifOrientation.SwapsSides(orientation)
+            ? Bitmap.DecodeToHeight(stream, size, BitmapInterpolationMode.MediumQuality)
+            : Bitmap.DecodeToWidth(stream, size, BitmapInterpolationMode.MediumQuality);
+        return ExifOrientation.Apply(decoded, orientation);
     }
 
     /// <summary>Returns null when no copy comes from a source that provides previews.</summary>
