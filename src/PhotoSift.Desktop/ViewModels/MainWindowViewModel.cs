@@ -455,13 +455,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ProgressValue = result.FilesScanned;
 
         var copies = result.Groups.Sum(g => g.Files.Count);
-        StatusText = $"{(result.WasCanceled ? "Scan canceled" : "Scan finished")}: {result.FilesScanned:N0} images hashed, " +
+        StatusText = $"{(result.WasCanceled ? "Scan canceled" : "Scan finished")}: {ScannedText(result)}, " +
                      $"{result.Groups.Count:N0} duplicate groups ({copies:N0} files), {result.Errors.Count:N0} errors.";
 
         if (MasterFolders.Count > 0)
         {
             ApplyMasterFolders();
         }
+    }
+
+    /// <summary>How many images were compared from where: read and hashed on this computer, or by Drive's checksum.</summary>
+    private static string ScannedText(ScanResult result)
+    {
+        var local = result.FilesBySource.GetValueOrDefault(LocalFileSource.SourceId);
+        var drive = result.FilesBySource.GetValueOrDefault(GoogleDriveFileSource.SourceId);
+        return drive == 0
+            ? $"{local:N0} images read and hashed"
+            : $"{local:N0} images read and hashed on this computer and {drive:N0} in Google Drive (by Drive's MD5 checksum)";
     }
 
     // ---- Marking and deletion ------------------------------------------------

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Sources;
 
@@ -24,8 +23,8 @@ public sealed class DuplicateScanner
     }
 
     /// <summary>Scans the local file system only.</summary>
-    public DuplicateScanner(IFileHasher hasher, IHashCache cache, int? workerCount = null)
-        : this(new FileSources(new LocalFileSource(hasher, cache)), workerCount)
+    public DuplicateScanner(IFileHasher hasher, int? workerCount = null)
+        : this(new FileSources(new LocalFileSource(hasher)), workerCount)
     {
     }
 
@@ -93,7 +92,10 @@ public sealed class DuplicateScanner
             state.Errors.OrderBy(e => e.Path, PathUtil.Comparer).ToList(),
             state.Notices.OrderBy(n => n.Path, PathUtil.Comparer).ToList(),
             state.Files.Count,
-            wasCanceled);
+            wasCanceled)
+        {
+            FilesBySource = state.Files.GroupBy(f => f.SourceId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal),
+        };
     }
 
     private async Task ProduceAsync(

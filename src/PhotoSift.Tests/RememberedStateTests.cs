@@ -1,6 +1,5 @@
 using Avalonia;
 using PhotoSift.Core;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Deletion;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
@@ -26,7 +25,7 @@ public sealed class RememberedStateTests : IDisposable
     {
         var hasher = new Md5FileHasher();
         return new MainWindowViewModel(
-            new DuplicateScanner(hasher, NullHashCache.Instance),
+            new DuplicateScanner(hasher),
             new SafeDeleter(hasher, new FakeTrashService()),
             new NoFolderPicker(),
             new ThumbnailLoader(),

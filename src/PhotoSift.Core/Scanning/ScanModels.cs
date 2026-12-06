@@ -51,7 +51,12 @@ public sealed class DuplicateGroup
 public sealed record ScanError(string Path, string Reason);
 
 /// <summary>Informational message about an item that was deliberately skipped (does not make the scan incomplete).</summary>
-public sealed record ScanNotice(string Path, string Message);
+public sealed record ScanNotice(string Path, string Message)
+{
+    /// <summary>The note for a scanned folder with videos, which are not compared.</summary>
+    public static string VideosSkipped(int count) =>
+        $"{count:N0} video(s) in this folder and its subfolders were not compared: Find duplicates compares photos only.";
+}
 
 public sealed record ScanProgress(int FilesDiscovered, int FilesProcessed, bool EnumerationComplete);
 
@@ -93,6 +98,9 @@ public sealed class ScanResult
     public IReadOnlyList<ScanNotice> Notices { get; }
 
     public int FilesScanned { get; }
+
+    /// <summary>The files compared from each source (by <see cref="Sources.IFileSource.Id"/>), also the ones in no group.</summary>
+    public IReadOnlyDictionary<string, int> FilesBySource { get; init; } = new Dictionary<string, int>();
 
     public bool WasCanceled { get; }
 

@@ -42,7 +42,7 @@ public partial class App : Application
             driveViewModel.Initialize();
 
             var sources = new FileSources(
-                new LocalFileSource(new Md5FileHasher(), cache, TrashServiceFactory.Create()),
+                new LocalFileSource(new Md5FileHasher(), TrashServiceFactory.Create()), // reads every file on every scan
                 new GoogleDriveFileSource(drive));
 
             var folderPicker = new FolderPicker(window);

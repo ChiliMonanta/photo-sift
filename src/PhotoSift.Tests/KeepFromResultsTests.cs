@@ -1,5 +1,4 @@
 using PhotoSift.Core;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Deletion;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
@@ -31,7 +30,7 @@ public sealed class KeepFromResultsTests : IDisposable
 
         var hasher = new Md5FileHasher();
         _vm = new MainWindowViewModel(
-            new DuplicateScanner(hasher, NullHashCache.Instance),
+            new DuplicateScanner(hasher),
             new SafeDeleter(hasher, new FakeTrashService()),
             new NoPicker(),
             new ThumbnailLoader());
