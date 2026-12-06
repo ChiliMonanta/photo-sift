@@ -450,33 +450,11 @@
             <DockPanel>
               <views:TipToggle DockPanel.Dock="Right" Key="sort.photos" VerticalAlignment="Top" />
               <StackPanel Spacing="4" Margin="0,0,12,0">
-                <!-- The Google Drive folder: name, Change…, path (the Inbox and the photo folders are added with + Add in the tree) -->
-                <Grid ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto">
-                  <Grid.Styles>
-                    <Style Selector="Grid > TextBlock.heading">
-                      <Setter Property="VerticalAlignment" Value="Center" />
-                      <Setter Property="Margin" Value="0,0,12,0" />
-                    </Style>
-                    <Style Selector="Grid > Button">
-                      <Setter Property="Margin" Value="0,2,12,2" />
-                      <Setter Property="VerticalAlignment" Value="Center" />
-                    </Style>
-                    <Style Selector="Grid > TextBlock.path">
-                      <Setter Property="VerticalAlignment" Value="Center" />
-                      <Setter Property="TextWrapping" Value="Wrap" />
-                    </Style>
-                  </Grid.Styles>
-                  <!-- The Google Drive folder shown in the tree (Windows, where Drive is available) -->
-                  <TextBlock Grid.Row="0" Classes="heading" Text="Google Drive folder" IsVisible="{Binding IsDriveAvailable}" />
-                  <Button Grid.Row="0" Grid.Column="1" Content="Change…" Command="{Binding ChangeDriveFolderCommand}" IsVisible="{Binding IsDriveAvailable}"
-                          ToolTip.Tip="Choose the Google Drive folder to sort photos into. Nothing in Google Drive is changed until you upload." />
-                  <TextBlock Grid.Row="0" Grid.Column="2" Classes="path" Text="{Binding DriveFolderText}" IsVisible="{Binding IsDriveAvailable}" />
-                  <!-- Reading Drive: progress and the result, under its path -->
-                  <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsDriveAvailable}">
-                    <ProgressBar IsIndeterminate="True" Width="60" MinWidth="0" IsVisible="{Binding IsComparing}" VerticalAlignment="Center" />
-                    <TextBlock Classes="muted" Text="{Binding DriveStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Grid>
+                <!-- Reading the Google Drive folder (added with + Add in the tree): progress and the result -->
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding DriveStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                  <ProgressBar IsIndeterminate="True" Width="60" MinWidth="0" IsVisible="{Binding IsComparing}" VerticalAlignment="Center" />
+                  <TextBlock Classes="muted" Text="{Binding DriveStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </StackPanel>
             <!-- Running the queue (the Outbox): a review first, then the moves, then the uploads with Pause -->
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasOutbox}">
                   <!-- A paused (or cut-off) upload: continues without a new review, also after a restart -->
@@ -590,13 +568,15 @@
                     <Button Classes="treeTool" Content="⟳" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh: read the folders and photos again" />
                     <!-- + Add: what Organize shows (each optional) -->
                     <Button x:Name="OrganizeAddButton" Content="+ Add" Margin="6,0,0,0" Padding="8,2" VerticalAlignment="Center"
-                            ToolTip.Tip="Add an Inbox (the photos to sort) or a photo folder on this computer (to sort photos into)">
+                            ToolTip.Tip="Add an Inbox (the photos to sort), a photo folder on this computer or a Google Drive folder (to sort photos into)">
                       <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
                           <MenuItem Header="Inbox…" Command="{Binding AddInboxCommand}" IsVisible="{Binding !HasInboxFolder}"
                                     ToolTip.Tip="The folder with the photos to sort, shown as one list of all its photos (also in its subfolders)" />
                           <MenuItem Header="Photo folder…" Command="{Binding AddPhotoFolderCommand}"
                                     ToolTip.Tip="A folder on this computer, shown with its subfolders, to sort photos into" />
+                          <MenuItem Header="{Binding AddDriveFolderText}" Command="{Binding ChangeDriveFolderCommand}" IsVisible="{Binding CanAddDriveFolderShown}"
+                                    ToolTip.Tip="A folder in Google Drive, shown with its subfolders: photos dropped there are uploaded when you run the queue. Nothing in Google Drive is changed until then." />
                         </MenuFlyout>
                       </Button.Flyout>
                     </Button>
@@ -668,13 +648,13 @@
                       <MenuItem Header="Remove from favorites" Command="{Binding RemoveSelectedFavoriteCommand}" IsVisible="{Binding IsSelectedFolderFavorite}" />
                       <Separator />
                       <MenuItem Header="Refresh" Command="{Binding RefreshCommand}" />
-                      <!-- The Inbox and the photo folders (also the ⋯ on their row) -->
+                      <!-- The Inbox, the photo folders and the Drive folder (also the ⋯ on their row) -->
                       <Separator IsVisible="{Binding IsSelectedFolderSource}" />
                       <MenuItem Header="Change folder…" Command="{Binding ChangeSourceCommand}" CommandParameter="{Binding SelectedFolder}"
                                 IsVisible="{Binding IsSelectedFolderSource}" />
                       <MenuItem Header="Remove from Organize" Command="{Binding RemoveSourceCommand}" CommandParameter="{Binding SelectedFolder}"
                                 IsVisible="{Binding IsSelectedFolderSource}"
-                                ToolTip.Tip="Takes it out of Organize. No file or folder is changed; add it again with + Add." />
+                                ToolTip.Tip="Takes it out of Organize. No file or folder is changed, on this computer or in Google Drive; add it again with + Add." />
                     </ContextMenu>
                   </TreeView.ContextMenu>
                   <TreeView.Styles>
@@ -692,7 +672,7 @@
                         <Button DockPanel.Dock="Right" Classes="folderStar" Classes.favorite="{Binding IsFavorite}"
                                 Classes.current="{Binding IsCurrent}" Content="{Binding Star}" ToolTip.Tip="{Binding StarToolTip}"
                                 IsVisible="{Binding ShowStar}" Focusable="False" Margin="6,0,16,0" />
-                        <!-- The Inbox and the photo folders: ⋯ opens Change folder… and Remove from Organize (handled in code) -->
+                        <!-- The Inbox, the photo folders and the Drive folder: ⋯ opens Change folder… and Remove from Organize (handled in code) -->
                         <Button DockPanel.Dock="Right" Classes="folderStar folderMore" Content="⋯" ToolTip.Tip="Change folder… or Remove from Organize"
                                 IsVisible="{Binding IsSource}" Focusable="False" Margin="6,0,0,0" />
                         <!-- A Drive folder: "↑ 3" photos waiting to be uploaded to it -->
