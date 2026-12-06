@@ -327,7 +327,7 @@ public sealed partial class DriveBrowserViewModel(IDriveApi api, DriveAccount ac
         var location = DriveLocations.Folder(account.PermissionId, PathNodes[^1].Id);
         addFolder?.Invoke(location, $"Google Drive: {CurrentPath}", asMaster);
         StatusText = asMaster
-            ? $"Added \"{CurrentPath}\" to the master folders."
+            ? $"Added \"{CurrentPath}\" to the folders to scan as a master folder (★)."
             : $"Added \"{CurrentPath}\" to the folders to scan.";
     }
 

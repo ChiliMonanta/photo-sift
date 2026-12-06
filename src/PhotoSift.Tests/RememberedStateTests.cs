@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Avalonia;
 using PhotoSift.Core;
 using PhotoSift.Core.Deletion;
@@ -60,14 +61,28 @@ public sealed class RememberedStateTests : IDisposable
         vm.Folders.Add(pictures);
         vm.Folders.Add(archive);
         vm.MasterFolders.Add(archive);
-        vm.SelectedFolder = pictures;
-        vm.RemoveFolderCommand.Execute(null);
-        vm.ClearMasterFoldersCommand.Execute(null);
+        vm.RemoveFolderCommand.Execute(vm.FolderRows.Single(r => r.Location == pictures));
+        vm.ToggleMasterCommand.Execute(vm.FolderRows.Single(r => r.Location == archive));
 
         var again = NewWindow();
 
         Assert.Equal([archive], again.Folders);
         Assert.Empty(again.MasterFolders);
+    }
+
+    [Fact]
+    public void A_master_folder_saved_outside_the_folders_to_scan_is_added_to_them()
+    {
+        var pictures = _temp.PathOf("Pictures");
+        var archive = _temp.PathOf("Archive");
+        _settings.Values["duplicates.folders"] = JsonSerializer.Serialize(new[] { new { Location = pictures } });
+        _settings.Values["duplicates.masterFolders"] = JsonSerializer.Serialize(new[] { new { Location = archive } });
+
+        var vm = NewWindow();
+
+        Assert.Equal([pictures, archive], vm.Folders);
+        Assert.Equal([false, true], vm.FolderRows.Select(r => r.IsMaster));
+        Assert.Equal([pictures, archive], NewWindow().Folders); // saved
     }
 
     [Fact]

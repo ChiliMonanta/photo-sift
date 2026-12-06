@@ -42,6 +42,8 @@ public sealed partial class MainWindowViewModel
             ? index
             : HasImport ? 0 : 1;
 
+        // Master folders saved before they were always scanned too are now in the folders to scan: save that.
+        SaveFolders(FoldersSetting, Folders);
         Folders.CollectionChanged += (_, _) => SaveFolders(FoldersSetting, Folders);
         MasterFolders.CollectionChanged += (_, _) => SaveFolders(MasterFoldersSetting, MasterFolders);
     }

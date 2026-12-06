@@ -39,11 +39,18 @@ public sealed class MasterFoldersViewModelTests : IDisposable
         Assert.True(_vm.CurrentScan?.IsComplete);
     }
 
+    // ★ on a folder: a folder not in the list yet is added to it first.
     private Task AddMastersAsync(params string[] relativeFolders)
     {
-        _picker.Next = relativeFolders.Select(_temp.PathOf).ToList();
-        return _vm.AddMasterFoldersCommand.ExecuteAsync(null);
+        foreach (var folder in relativeFolders)
+        {
+            _vm.SetMaster(_temp.PathOf(folder), true);
+        }
+
+        return Task.CompletedTask;
     }
+
+    private ScanFolderRow Row(string relativeFolder) => _vm.FolderRows.Single(r => r.Location == _temp.PathOf(relativeFolder));
 
     private FileEntryViewModel Entry(string path) =>
         _vm.Groups.SelectMany(g => g.Files).Single(f => f.Path == path);
@@ -67,29 +74,33 @@ public sealed class MasterFoldersViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task A_master_folder_outside_the_folders_to_scan_is_scanned_too()
+    public async Task A_master_folder_is_in_the_list_of_folders_to_scan_and_is_scanned()
     {
         _vm.Folders.Clear();
         _vm.Folders.Add(_temp.PathOf("Downloads"));
         await AddMastersAsync("Pictures");
 
+        Assert.Equal([_temp.PathOf("Downloads"), _temp.PathOf("Pictures")], _vm.Folders);
+        Assert.Equal([false, true], _vm.FolderRows.Select(r => r.IsMaster));
         await ScanAsync();
 
         Assert.Equal([_inDownloads, _inPictures], _vm.Groups.Single().Files.Select(f => f.Path).Order());
         Assert.True(Entry(_inDownloads).IsMarked);
         Assert.False(Entry(_inPictures).IsMarked);
-        Assert.DoesNotContain(_inArchive, _vm.Groups.SelectMany(g => g.Files).Select(f => f.Path));
-        Assert.Contains("were scanned too", _vm.StatusText);
     }
 
     [Fact]
-    public async Task A_master_folder_inside_a_folder_to_scan_is_not_mentioned()
+    public async Task A_folder_removed_from_the_list_is_no_longer_a_master_folder()
     {
-        await AddMastersAsync("Pictures");
-
         await ScanAsync();
+        await AddMastersAsync("Pictures");
+        Assert.True(Entry(_inArchive).IsMarked);
 
-        Assert.DoesNotContain("scanned too", _vm.StatusText);
+        _vm.RemoveFolderCommand.Execute(Row("Pictures"));
+
+        Assert.Empty(_vm.MasterFolders);
+        Assert.Equal([_temp.Root], _vm.Folders);
+        Assert.False(Entry(_inArchive).IsMarked);
     }
 
     [Fact]
@@ -127,17 +138,17 @@ public sealed class MasterFoldersViewModelTests : IDisposable
         await ScanAsync();
         await AddMastersAsync("Pictures", "Archive");
 
-        _vm.SelectedMasterFolder = _vm.MasterFolders.Single(f => f == _temp.PathOf("Archive"));
-        _vm.RemoveMasterFolderCommand.Execute(null);
+        _vm.ToggleMasterCommand.Execute(Row("Archive"));
 
         Assert.Equal([_temp.PathOf("Pictures")], _vm.MasterFolders);
+        Assert.Contains(_temp.PathOf("Archive"), _vm.Folders); // still scanned
         Assert.False(Entry(_inPictures).IsMarked);
         Assert.True(Entry(_inArchive).IsMarked);
         Assert.True(Entry(_inDownloads).IsMarked);
     }
 
     [Fact]
-    public async Task Clearing_master_folders_removes_rule_marks_but_keeps_manual_marks()
+    public async Task Unstarring_the_last_master_folder_removes_rule_marks_but_keeps_manual_marks()
     {
         _temp.WriteImage("Phone/b.jpg", seed: 2);
         var manual = _temp.WriteImage("Downloads/b.jpg", seed: 2);
@@ -147,7 +158,7 @@ public sealed class MasterFoldersViewModelTests : IDisposable
         await AddMastersAsync("Pictures");
         Assert.Equal(3, _vm.MarkedCount);
 
-        _vm.ClearMasterFoldersCommand.Execute(null);
+        _vm.ToggleMasterCommand.Execute(Row("Pictures"));
 
         Assert.Empty(_vm.MasterFolders);
         Assert.False(Entry(_inArchive).IsMarked);
@@ -190,8 +201,7 @@ public sealed class MasterFoldersViewModelTests : IDisposable
              "Phone backup/DCIM/mountain.png", "Phone backup/DCIM/sunset (1).jpg"],
             MarkedRelativePaths());
 
-        _vm.SelectedMasterFolder = _temp.PathOf("samples/Downloads");
-        _vm.RemoveMasterFolderCommand.Execute(null);
+        _vm.ToggleMasterCommand.Execute(Row("samples/Downloads"));
         Assert.Equal(4, _vm.MarkedCount);
     }
 
