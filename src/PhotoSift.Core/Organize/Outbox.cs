@@ -1,69 +1,72 @@
 using System.Text.Json;
+using PhotoSift.Core.Storage;
 
 namespace PhotoSift.Core.Organize;
 
 /// <summary>Where a photo in the Outbox stands.</summary>
 public enum OutboxStatus
 {
-    /// <summary>Queued: not moved or uploaded yet.</summary>
+    /// <summary>Queued: not moved or copied yet.</summary>
     Waiting,
 
-    /// <summary>Uploaded, and Drive confirmed its contents (MD5).</summary>
-    Uploaded,
+    /// <summary>Copied to its target, which confirmed the contents (in Google Drive: ✓ Uploaded). Moved photos leave the Outbox instead.</summary>
+    Done,
 }
 
-/// <summary>A photo on this computer in the Outbox: to be moved to a folder on this computer, or uploaded to a Drive folder.</summary>
+/// <summary>A photo on this computer in the Outbox: to be put in a folder of a storage target (moved there, or copied there).</summary>
 /// <param name="LocalPath">The photo on this computer.</param>
-/// <param name="DriveFolder">For an upload: the Drive folder, below the Drive folder in the tree ("2024/Summer"; "" for that folder itself).</param>
-/// <param name="Md5">Once uploaded: its contents as Drive confirmed them.</param>
+/// <param name="TargetId">The storage target: "local" (a folder on this computer), "gdrive" (Google Drive).</param>
+/// <param name="RootId">The target's root: on this computer the photo folder's path, in Drive the chosen folder's id.</param>
+/// <param name="RelativeFolder">The folder below the root, with '/' between names; "" is the root itself.</param>
+/// <param name="Hash">Once copied: the contents as the target confirmed them.</param>
 /// <param name="Approved">
-/// Waiting, and approved for uploading in a review: an upload of it started and was paused or cut off (e.g. the
-/// computer was turned off). It is resumed without a new review.
+/// Waiting, and approved for copying in a review: a copy of it started and was paused or cut off (e.g. the computer was
+/// turned off). It is resumed without a new review.
 /// </param>
-/// <param name="MoveTo">For a move on this computer: the folder it goes to; null for an upload.</param>
-/// <param name="DriveRoot">For an upload: the id of the Drive folder in the tree when it was placed.</param>
 public sealed record OutboxItem(
     string LocalPath,
-    string DriveFolder,
+    string TargetId,
+    string RootId,
+    string RelativeFolder,
     OutboxStatus Status = OutboxStatus.Waiting,
-    string? Md5 = null,
-    bool Approved = false,
-    string? MoveTo = null,
-    string? DriveRoot = null)
+    ContentHash? Hash = null,
+    bool Approved = false)
 {
-    public bool IsMove => MoveTo is not null;
+    /// <summary>Whether it goes to this root of this target.</summary>
+    public bool IsFor(StorageRoot root) => TargetId == root.TargetId && RootId == root.RootId;
 }
 
 /// <summary>
-/// The Outbox in Organize: photos sorted into folders but not moved or uploaded yet. Photos dropped on a folder on this
-/// computer wait to be moved there; photos dropped on a Google Drive folder wait to be uploaded there. Nothing moves
-/// and nothing is sent until the user runs the queue. Also Drive folders created in Organize that are not in Drive
-/// yet (planned). Remembered per photo folder, so sorting can go on another day.
+/// The Outbox in Organize: photos sorted into folders but not moved or copied yet. Each waits for a folder in one storage
+/// target's root (docs/storage-adapters.md §6.2): a folder on this computer (moved there) or a Google Drive folder
+/// (uploaded there). Nothing moves and nothing is sent until the user runs the queue. Also folders created in Organize
+/// that a target creates only when photos go there (planned). Remembered per photo folder, so sorting can go on another day.
+/// Outboxes saved by earlier versions (moves and Drive uploads kept apart) are read and saved in this form.
 /// </summary>
 public sealed class Outbox
 {
     private const string SettingPrefix = "organize.outbox:";
 
-    // Planned folders are kept with the Drive folder they belong to: "<id>\u001f<path>".
-    private const char RootSeparator = '\u001f';
+    // Planned folders are kept with their target and root: "<target>\u001f<root>\u001f<path>".
+    private const char Separator = '\u001f';
 
     private readonly ISettingsStore? _settings;
     private readonly string _key;
+    private readonly string _library;
     private readonly Dictionary<string, OutboxItem> _items = new(PathUtil.Comparer);
     private readonly HashSet<string> _plannedFolders = new(StringComparer.OrdinalIgnoreCase);
 
     // The Outbox is read while photos are listed in the background, and changed on the UI thread.
     private readonly Lock _lock = new();
 
+    /// <param name="library">The photo folder: the Outbox belongs to it (and older moves into it are read against it).</param>
     public Outbox(ISettingsStore? settings, string library)
     {
         _settings = settings;
-        _key = SettingPrefix + PathUtil.Normalize(library);
+        _library = PathUtil.Normalize(library);
+        _key = SettingPrefix + _library;
         Load();
     }
-
-    /// <summary>The id of the Google Drive folder in the tree now (null without one): uploads are for it.</summary>
-    public string? DriveRootId { get; set; }
 
     /// <summary>Every photo in the Outbox, in the order they were queued.</summary>
     public IReadOnlyList<OutboxItem> Items
@@ -77,32 +80,46 @@ public sealed class Outbox
         }
     }
 
-    /// <summary>Photos waiting to be moved to a folder on this computer.</summary>
-    public IReadOnlyList<OutboxItem> Moves => Items.Where(i => i.IsMove).ToList();
+    /// <summary>The photos for one root of a target.</summary>
+    public IReadOnlyList<OutboxItem> ItemsFor(StorageRoot root) => Items.Where(i => i.IsFor(root)).ToList();
 
-    /// <summary>Photos waiting to be uploaded to the Drive folder in the tree now.</summary>
-    public IReadOnlyList<OutboxItem> Waiting =>
-        Items.Where(i => i is { IsMove: false, Status: OutboxStatus.Waiting } && i.DriveRoot == DriveRootId).ToList();
+    /// <summary>The photos waiting to go to one root of a target.</summary>
+    public IReadOnlyList<OutboxItem> WaitingFor(StorageRoot root) => ItemsFor(root).Where(i => i.Status == OutboxStatus.Waiting).ToList();
 
-    /// <summary>Photos uploaded to the Drive folder in the tree now.</summary>
-    public IReadOnlyList<OutboxItem> Uploaded =>
-        Items.Where(i => i is { IsMove: false, Status: OutboxStatus.Uploaded } && i.DriveRoot == DriveRootId).ToList();
+    /// <summary>The photos copied to one root of a target (Drive: ✓ Uploaded).</summary>
+    public IReadOnlyList<OutboxItem> DoneFor(StorageRoot root) => ItemsFor(root).Where(i => i.Status == OutboxStatus.Done).ToList();
 
-    /// <summary>Photos placed in another Drive folder than the one in the tree now: not uploaded until it is chosen again.</summary>
-    public IReadOnlyList<OutboxItem> OtherDrive => Items.Where(i => !i.IsMove && i.DriveRoot != DriveRootId).ToList();
+    /// <summary>Waiting photos of a copy that was paused or cut off: resumed without a new review.</summary>
+    public IReadOnlyList<OutboxItem> PausedFor(StorageRoot root) => WaitingFor(root).Where(i => i.Approved).ToList();
 
-    /// <summary>Waiting photos of an upload that was paused or cut off: resumed without a new review.</summary>
-    public IReadOnlyList<OutboxItem> Paused => Waiting.Where(i => i.Approved).ToList();
+    /// <summary>The photos for a target, whatever its root.</summary>
+    public IReadOnlyList<OutboxItem> ItemsForTarget(string targetId) => Items.Where(i => i.TargetId == targetId).ToList();
 
-    /// <summary>Drive folders created in Organize that are not in Drive yet ("2025/Ski trip"); created on upload.</summary>
-    public IReadOnlyCollection<string> PlannedFolders
+    /// <summary>
+    /// The photos for a target's other roots than <paramref name="current"/> (e.g. another Drive folder than the one in
+    /// the tree now, or every root when there is none): they stay queued and are not run.
+    /// </summary>
+    public IReadOnlyList<OutboxItem> OtherRoots(string targetId, StorageRoot? current) =>
+        ItemsForTarget(targetId).Where(i => current is null || !i.IsFor(current)).ToList();
+
+    /// <summary>Folders below a root created in Organize that the target creates only when photos go there ("2025/Ski trip").</summary>
+    public IReadOnlyCollection<string> PlannedFolders(StorageRoot root)
+    {
+        lock (_lock)
+        {
+            var prefix = PlannedPrefix(root);
+            return _plannedFolders.Where(p => p.StartsWith(prefix, StringComparison.Ordinal)).Select(p => p[prefix.Length..]).ToList();
+        }
+    }
+
+    /// <summary>All planned folders, of every target and root.</summary>
+    public int PlannedFolderCount
     {
         get
         {
             lock (_lock)
             {
-                var prefix = (DriveRootId ?? string.Empty) + RootSeparator;
-                return _plannedFolders.Where(p => p.StartsWith(prefix, StringComparison.Ordinal)).Select(p => p[prefix.Length..]).ToList();
+                return _plannedFolders.Count;
             }
         }
     }
@@ -117,22 +134,15 @@ public sealed class Outbox
 
     public bool Contains(string localPath) => Find(localPath) is not null;
 
-    /// <summary>Queues photos for uploading to a Drive folder. A photo is sorted once: this replaces where it went before.</summary>
-    public void Place(IEnumerable<string> localPaths, string driveFolder) =>
-        Put(localPaths, path => new OutboxItem(path, driveFolder, DriveRoot: DriveRootId));
-
-    /// <summary>Queues photos for moving to a folder on this computer. A photo is sorted once: this replaces where it went before.</summary>
-    public void PlaceMove(IEnumerable<string> localPaths, string folder) =>
-        Put(localPaths, path => new OutboxItem(path, string.Empty, MoveTo: PathUtil.Normalize(folder)));
-
-    private void Put(IEnumerable<string> localPaths, Func<string, OutboxItem> item)
+    /// <summary>Queues photos for a folder below a root. A photo is sorted once: this replaces where it went before.</summary>
+    public void Place(IEnumerable<string> localPaths, StorageRoot root, string relativeFolder)
     {
         lock (_lock)
         {
             foreach (var path in localPaths.Select(PathUtil.Normalize))
             {
                 _items.Remove(path); // queued again: it goes to the end, as newly queued
-                _items[path] = item(path);
+                _items[path] = new OutboxItem(path, root.TargetId, root.RootId, relativeFolder);
             }
 
             Save();
@@ -199,7 +209,10 @@ public sealed class Outbox
         }
     }
 
-    /// <summary>A folder renamed or moved on this computer by PhotoSift: its photos and the moves into it follow.</summary>
+    /// <summary>
+    /// A folder renamed or moved on this computer by PhotoSift: its photos follow, and so do photos waiting to be moved
+    /// into it (or a folder in it).
+    /// </summary>
     public void FolderMoved(string from, string to)
     {
         from = PathUtil.Normalize(from);
@@ -212,7 +225,12 @@ public sealed class Outbox
             var changed = false;
             foreach (var item in _items.Values.ToList())
             {
-                var moved = item with { LocalPath = Follow(item.LocalPath), MoveTo = item.MoveTo is { } target ? Follow(target) : null };
+                var moved = item with { LocalPath = Follow(item.LocalPath) };
+                if (moved.TargetId == LocalStorageTarget.TargetId)
+                {
+                    moved = WithLocalFolder(moved, Follow(LocalFolderOf(moved)));
+                }
+
                 if (moved != item)
                 {
                     _items.Remove(item.LocalPath);
@@ -228,17 +246,38 @@ public sealed class Outbox
         }
     }
 
-    /// <summary>Uploaded, with the contents Drive confirmed.</summary>
-    public void MarkUploaded(IEnumerable<(string LocalPath, string Md5)> uploaded)
+    /// <summary>For a photo waiting to be moved on this computer: the full path of the folder it goes to.</summary>
+    public static string LocalFolderOf(OutboxItem item) =>
+        PathUtil.Normalize(item.RelativeFolder.Length == 0
+            ? item.RootId
+            : Path.Combine([item.RootId, .. item.RelativeFolder.Split('/', StringSplitOptions.RemoveEmptyEntries)]));
+
+    /// <summary>The same item going to <paramref name="folder"/>: below its root when it is in it, otherwise as a root of its own.</summary>
+    private static OutboxItem WithLocalFolder(OutboxItem item, string folder)
+    {
+        var root = PathUtil.Normalize(item.RootId);
+        folder = PathUtil.Normalize(folder);
+        if (PathUtil.Comparer.Equals(folder, root))
+        {
+            return item with { RelativeFolder = string.Empty };
+        }
+
+        return PathUtil.IsInFolder(folder, root)
+            ? item with { RelativeFolder = Path.GetRelativePath(root, folder).Replace(Path.DirectorySeparatorChar, '/') }
+            : item with { RootId = folder, RelativeFolder = string.Empty };
+    }
+
+    /// <summary>Copied, with the contents the target confirmed.</summary>
+    public void MarkDone(IEnumerable<(string LocalPath, ContentHash Hash)> copied)
     {
         lock (_lock)
         {
-            foreach (var (localPath, md5) in uploaded)
+            foreach (var (localPath, hash) in copied)
             {
                 var path = PathUtil.Normalize(localPath);
-                if (_items.TryGetValue(path, out var item) && !item.IsMove)
+                if (_items.TryGetValue(path, out var item))
                 {
-                    _items[path] = item with { Status = OutboxStatus.Uploaded, Md5 = md5, Approved = false };
+                    _items[path] = item with { Status = OutboxStatus.Done, Hash = hash, Approved = false };
                 }
             }
 
@@ -246,14 +285,14 @@ public sealed class Outbox
         }
     }
 
-    /// <summary>Photos approved in a review, as their upload starts (so it can be resumed after a pause or a restart).</summary>
+    /// <summary>Photos approved in a review, as their copy starts (so it can be resumed after a pause or a restart).</summary>
     public void MarkApproved(IEnumerable<string> localPaths)
     {
         lock (_lock)
         {
             foreach (var path in localPaths.Select(PathUtil.Normalize))
             {
-                if (_items.TryGetValue(path, out var item) && item is { IsMove: false, Status: OutboxStatus.Waiting })
+                if (_items.TryGetValue(path, out var item) && item.Status == OutboxStatus.Waiting)
                 {
                     _items[path] = item with { Approved = true };
                 }
@@ -263,7 +302,7 @@ public sealed class Outbox
         }
     }
 
-    /// <summary>An upload ran to its end: photos left waiting (failed or skipped) go through a review again next time.</summary>
+    /// <summary>A copy ran to its end: photos left waiting (failed or skipped) go through a review again next time.</summary>
     public void ClearApproved()
     {
         lock (_lock)
@@ -277,7 +316,7 @@ public sealed class Outbox
         }
     }
 
-    /// <summary>Starts over: every photo is taken out and the planned folders are forgotten. Files and Drive are not touched.</summary>
+    /// <summary>Starts over: every photo is taken out and the planned folders are forgotten. Files and targets are not touched.</summary>
     public void Clear()
     {
         lock (_lock)
@@ -288,26 +327,26 @@ public sealed class Outbox
         }
     }
 
-    public void AddPlannedFolder(string driveFolder)
+    public void AddPlannedFolder(StorageRoot root, string relativeFolder)
     {
         lock (_lock)
         {
-            if (driveFolder.Length > 0 && _plannedFolders.Add($"{DriveRootId}{RootSeparator}{driveFolder}"))
+            if (relativeFolder.Length > 0 && _plannedFolders.Add(PlannedPrefix(root) + relativeFolder))
             {
                 Save();
             }
         }
     }
 
-    /// <summary>Forgets planned folders of the Drive folder in the tree (e.g. Drive has them now, or an empty one was deleted).</summary>
-    public void RemovePlannedFolders(IEnumerable<string> driveFolders)
+    /// <summary>Forgets planned folders of a root (e.g. the target has them now, or an empty one was deleted).</summary>
+    public void RemovePlannedFolders(StorageRoot root, IEnumerable<string> relativeFolders)
     {
         lock (_lock)
         {
             var changed = false;
-            foreach (var folder in driveFolders.ToList())
+            foreach (var folder in relativeFolders.ToList())
             {
-                changed |= _plannedFolders.Remove($"{DriveRootId}{RootSeparator}{folder}");
+                changed |= _plannedFolders.Remove(PlannedPrefix(root) + folder);
             }
 
             if (changed)
@@ -316,6 +355,8 @@ public sealed class Outbox
             }
         }
     }
+
+    private static string PlannedPrefix(StorageRoot root) => $"{root.TargetId}{Separator}{root.RootId}{Separator}";
 
     private void Load()
     {
@@ -333,14 +374,17 @@ public sealed class Outbox
 
             foreach (var item in stored.Items ?? [])
             {
-                if (item.LocalPath is { Length: > 0 } && item.DriveFolder is not null)
+                if (item.LocalPath is { Length: > 0 } && FromStored(item) is { } loaded)
                 {
-                    var path = PathUtil.Normalize(item.LocalPath);
-                    _items[path] = item with { LocalPath = path };
+                    _items[loaded.LocalPath] = loaded;
                 }
             }
 
-            _plannedFolders.UnionWith(stored.PlannedFolders ?? []);
+            foreach (var planned in stored.PlannedFolders ?? [])
+            {
+                // Before targets, planned folders were Drive's only: "<folder id>\u001f<path>".
+                _plannedFolders.Add(planned.Count(c => c == Separator) == 1 ? $"{GoogleDriveStorageTarget.TargetId}{Separator}{planned}" : planned);
+            }
         }
         catch (JsonException)
         {
@@ -348,8 +392,49 @@ public sealed class Outbox
         }
     }
 
-    private void Save() =>
-        _settings?.SetSetting(_key, JsonSerializer.Serialize(new Stored(_items.Values.ToList(), _plannedFolders.Order(StringComparer.OrdinalIgnoreCase).ToList())));
+    /// <summary>A saved item as an Outbox item: in this form, or as saved before targets (moves and Drive uploads apart).</summary>
+    private OutboxItem? FromStored(StoredItem stored)
+    {
+        var path = PathUtil.Normalize(stored.LocalPath!);
+        var status = stored.Status ?? OutboxStatus.Waiting;
+        var approved = stored.Approved ?? false;
+        if (stored.TargetId is { Length: > 0 } targetId && stored.RootId is { } rootId)
+        {
+            return new OutboxItem(path, targetId, rootId, stored.RelativeFolder ?? string.Empty, status, stored.Hash, approved);
+        }
 
-    private sealed record Stored(List<OutboxItem>? Items, List<string>? PlannedFolders);
+        if (stored.MoveTo is { Length: > 0 } moveTo)
+        {
+            // A move on this computer: below the photo folder when it is in it, otherwise to that folder itself.
+            var local = new OutboxItem(path, LocalStorageTarget.TargetId, _library, string.Empty, status, null, approved);
+            return WithLocalFolder(local, moveTo);
+        }
+
+        return new OutboxItem(path, GoogleDriveStorageTarget.TargetId, stored.DriveRoot ?? string.Empty, stored.DriveFolder ?? string.Empty,
+            status, stored.Md5 is { Length: > 0 } md5 ? ContentHash.Md5(md5) : null, approved);
+    }
+
+    private void Save() =>
+        _settings?.SetSetting(_key, JsonSerializer.Serialize(new Stored(
+            _items.Values.Select(i => new StoredItem(i.LocalPath, i.TargetId, i.RootId, i.RelativeFolder, i.Status, i.Hash, i.Approved)).ToList(),
+            _plannedFolders.Order(StringComparer.OrdinalIgnoreCase).ToList()), SaveOptions));
+
+    // The fields of the form before targets are only read, never written.
+    private static readonly JsonSerializerOptions SaveOptions = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+
+    private sealed record Stored(List<StoredItem>? Items, List<string>? PlannedFolders);
+
+    /// <summary>An item as saved: this form, plus the fields of the form before targets (only read).</summary>
+    private sealed record StoredItem(
+        string? LocalPath,
+        string? TargetId,
+        string? RootId,
+        string? RelativeFolder,
+        OutboxStatus? Status,
+        ContentHash? Hash,
+        bool? Approved,
+        string? DriveFolder = null,
+        string? Md5 = null,
+        string? MoveTo = null,
+        string? DriveRoot = null);
 }
