@@ -61,6 +61,11 @@
     <Style Selector="Button.folderStar.favorite:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Foreground" Value="#E3A008" />
     </Style>
+    <!-- The folders to scan in Find duplicates: compact rows (a little roomier than Organize's tree) -->
+    <Style Selector="ListBox#ScanFolderList ListBoxItem">
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
     <!-- ★/☆ (master folder or not) and ✕ on each folder to scan in Find duplicates -->
     <Style Selector="Button.scanFolder">
       <Setter Property="Background" Value="Transparent" />
