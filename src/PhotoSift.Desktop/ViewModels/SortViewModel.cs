@@ -58,15 +58,15 @@ public sealed partial class SortViewModel : ObservableObject
         _settings = settings;
         _openLink = openLink;
         _launcher = launcher;
-        LibraryFolder = settings?.GetSetting(LibrarySetting);
+        LoadSources();
         ShowInfo = settings?.GetSetting(InfoSetting) != "off";
         LoadFavorites();
     }
 
-    /// <summary>The folder tree; one root, the library folder.</summary>
+    /// <summary>The folder tree: the Inbox, the Outbox, each photo folder, and the Drive folder.</summary>
     public ObservableCollection<SortFolderViewModel> Folders { get; } = [];
 
-    /// <summary>Every folder in the library, for the "Move to" list.</summary>
+    /// <summary>Every folder in the photo folders (and the Drive folder), for the "Move to" list.</summary>
     public ObservableCollection<SortFolderViewModel> AllFolders { get; } = [];
 
     public ObservableCollection<SortPhotoViewModel> Photos { get; } = [];
@@ -76,14 +76,13 @@ public sealed partial class SortViewModel : ObservableObject
     public bool HasProblems => Problems.Count > 0;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
-    public partial string? LibraryFolder { get; private set; }
-
-    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(NewFolderCommand), nameof(MoveCommand), nameof(RenameFolderCommand),
         nameof(DeleteFolderCommand), nameof(AddFavoriteCommand), nameof(RemoveSelectedFavoriteCommand))]
-    [NotifyPropertyChangedFor(nameof(IsSelectedFolderFavorite))]
+    [NotifyPropertyChangedFor(nameof(IsSelectedFolderFavorite), nameof(IsSelectedFolderSource))]
     public partial SortFolderViewModel? SelectedFolder { get; set; }
+
+    /// <summary>The selected row is the Inbox or a photo folder (it can be changed or removed from Organize).</summary>
+    public bool IsSelectedFolderSource => SelectedFolder is { IsSource: true };
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(MoveCommand))]
@@ -105,7 +104,7 @@ public sealed partial class SortViewModel : ObservableObject
     public partial string DeleteConfirmationText { get; private set; } = string.Empty;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ChangeLibraryCommand), nameof(RefreshCommand), nameof(NewFolderCommand),
+    [NotifyCanExecuteChangedFor(nameof(AddPhotoFolderCommand), nameof(AddInboxCommand), nameof(ChangeSourceCommand), nameof(RemoveSourceCommand), nameof(RefreshCommand), nameof(NewFolderCommand),
         nameof(MoveCommand), nameof(UndoCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
         nameof(RenameFolderCommand), nameof(DeleteFolderCommand), nameof(ConfirmDeleteCommand), nameof(DeletePhotosCommand))]
     public partial bool IsBusy { get; private set; }
@@ -131,7 +130,7 @@ public sealed partial class SortViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string StatusText { get; private set; } =
-        "Choose your photo folder. Create folders, select photos, and move them into the folders.";
+        "Add an Inbox, a photo folder or a Google Drive folder with + Add to start.";
 
     [ObservableProperty]
     public partial string SelectionText { get; private set; } = string.Empty;
@@ -146,24 +145,11 @@ public sealed partial class SortViewModel : ObservableObject
 
     // ---- Library and folders ------------------------------------------------------------
 
-    [RelayCommand(CanExecute = nameof(IsIdle))]
-    private async Task ChangeLibraryAsync()
-    {
-        var result = await _folderPicker.PickFoldersAsync("Choose your photo folder", allowMultiple: false);
-        if (result.LocalPaths.FirstOrDefault() is { } folder)
-        {
-            LibraryFolder = folder;
-            _settings?.SetSetting(LibrarySetting, folder);
-            LoadFavorites();
-            await LoadTreeAsync(selectPath: folder);
-        }
-    }
-
     /// <summary>Reads the folders again, e.g. after changes outside PhotoSift.</summary>
     [RelayCommand(CanExecute = nameof(CanRefresh))]
     private Task RefreshAsync() => LoadTreeAsync(SelectedFolder?.Path, readDrive: true);
 
-    private bool CanRefresh() => !IsBusy && LibraryFolder is not null;
+    private bool CanRefresh() => !IsBusy && !IsEmpty;
 
     /// <summary>Loads the remembered library at startup.</summary>
     // ---- New folder and rename, typed in the tree ----------------------------------------
@@ -977,11 +963,6 @@ public sealed partial class SortViewModel : ObservableObject
     private async Task LoadTreeAsync(string? selectPath, bool keepStatus = false, (string From, string To)? renamed = null,
         bool readDrive = false)
     {
-        if (LibraryFolder is not { } library)
-        {
-            return;
-        }
-
         CancelEdit();
 
         // Folders that are open now stay open after reading the tree again.
@@ -1013,14 +994,28 @@ public sealed partial class SortViewModel : ObservableObject
         try
         {
             var problems = new List<string>();
-            OpenOutbox(library); // queued Inbox photos are not counted in the Inbox
+            OpenOutbox(); // queued Inbox photos are not counted in the Inbox
 
-            var (inboxPath, inboxNote) = ResolveInbox(library);
-            var root = await Task.Run(() => ReadFolder(library, Path.GetFileName(Path.TrimEndingDirectorySeparator(library)) is { Length: > 0 } n ? n : library,
-                null, problems, exclude: inboxPath));
+            var (inboxPath, inboxNote) = ResolveInbox();
+            var roots = new List<SortFolderViewModel>();
+            foreach (var photoFolder in PhotoFolders.ToList())
+            {
+                var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(photoFolder)) is { Length: > 0 } n ? n : photoFolder;
+                try
+                {
+                    roots.Add(await Task.Run(() => ReadFolder(photoFolder, name, null, problems, exclude: inboxPath)));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A photo folder that is gone (e.g. an unplugged drive) stays in Organize, empty, with why.
+                    problems.Add($"The photo folder {photoFolder} could not be read: {ex.Message}");
+                    roots.Add(new SortFolderViewModel(photoFolder, name, null, 0));
+                }
+            }
+
             var inbox = inboxPath is null
                 ? null
-                : new SortFolderViewModel(inboxPath, "Inbox", null, await Task.Run(() => UnplacedInboxFiles(inboxPath, library, problems).Count))
+                : new SortFolderViewModel(inboxPath, "Inbox", null, await Task.Run(() => UnplacedInboxFiles(inboxPath, problems).Count))
                 {
                     IsInbox = true,
                 };
@@ -1031,11 +1026,15 @@ public sealed partial class SortViewModel : ObservableObject
                 Folders.Add(inbox);
             }
 
-            Folders.Add(root);
+            foreach (var root in roots)
+            {
+                Folders.Add(root);
+                root.IsExpanded = true;
+            }
+
             Inbox = inbox;
             UpdateOutboxRow();
             InboxNote = inboxNote;
-            root.IsExpanded = true;
             RebuildAllFolders();
             foreach (var folder in AllFolders.Where(f => expanded.Contains(f.Path)))
             {
@@ -1053,12 +1052,18 @@ public sealed partial class SortViewModel : ObservableObject
                 : inbox is not null && PathUtil.Comparer.Equals(PathUtil.Normalize(selectPath), inbox.Path) ? inbox
                 : AllFolders.FirstOrDefault(f => PathUtil.Comparer.Equals(f.Path, selectPath));
             _wantedDriveFolder = IsDrivePath(selectPath) ? selectPath : null; // a Drive folder, selected once Drive is shown
-            SelectedFolder = selected ?? root;
-            ExpandTo(SelectedFolder);
+            SelectedFolder = selected ?? roots.FirstOrDefault() ?? inbox ?? OutboxFolder;
+            if (SelectedFolder is { } shown)
+            {
+                ExpandTo(shown);
+            }
+
             _ = UpdateDriveStatusAsync(readDrive);
             if (!keepStatus)
             {
-                StatusText = "Drag photos onto a folder, or select them, choose a folder under \"Move selected to\", and click Move.";
+                StatusText = IsEmpty
+                    ? "Add an Inbox, a photo folder or a Google Drive folder with + Add to start."
+                    : "Drag photos onto a folder, or select them, choose a folder under \"Move selected to\", and click Move.";
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1145,10 +1150,9 @@ public sealed partial class SortViewModel : ObservableObject
 
         try
         {
-            var library = LibraryFolder;
-            var files = await Task.Run(() => (folder.IsInbox && library is not null
+            var files = await Task.Run(() => (folder.IsInbox
                     // The Inbox: all its photos, also in subfolders, newest first (a phone import keeps the file dates).
-                    ? UnplacedInboxFiles(folder.Path, library).OrderByDescending(f => f.LastWriteTimeUtc)
+                    ? UnplacedInboxFiles(folder.Path).OrderByDescending(f => f.LastWriteTimeUtc)
                     : new DirectoryInfo(folder.Path).EnumerateFiles()
                         .Where(f => f.LinkTarget is null && !f.Attributes.HasFlag(FileAttributes.Hidden) && MediaFormats.IsSupported(f.Name))
                         .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -1349,6 +1353,9 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
 
     /// <summary>The Inbox or the Outbox: rows above the folders, not folders themselves.</summary>
     public bool IsSpecial => IsInbox || IsOutbox;
+
+    /// <summary>The Inbox or a photo folder (a root on this computer): it was added to Organize and can be changed or removed.</summary>
+    public bool IsSource => !IsNew && (IsInbox || (Parent is null && !IsOutbox && !IsDrive));
 
     /// <summary>A folder in the Google Drive folder (the Drive part of the tree), not on this computer.</summary>
     public bool IsDrive { get; init; }

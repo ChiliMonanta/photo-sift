@@ -220,7 +220,7 @@ public sealed class SortFavoritesTests : IDisposable
         var trash = new FakeTrashService();
         var vm = new SortViewModel(new PhotoSorter(trash: trash), _picker, new ThumbnailLoader(), _settings);
         _picker.Next = [_temp.PathOf("Photos")];
-        await vm.ChangeLibraryCommand.ExecuteAsync(null);
+        await vm.AddPhotoFolderCommand.ExecuteAsync(null);
         AddFavorite(vm, "Photos/2024/Summer");
         AddFavorite(vm, "Photos/Kids");
 
@@ -270,19 +270,18 @@ public sealed class SortFavoritesTests : IDisposable
     }
 
     [Fact]
-    public async Task Each_photo_folder_has_its_own_favorites()
+    public async Task Favorites_of_another_photo_folder_are_kept_with_it()
     {
         Directory.CreateDirectory(_temp.PathOf("Other/Album"));
         var vm = await OpenAsync();
         AddFavorite(vm, "Photos/Kids");
 
         _picker.Next = [_temp.PathOf("Other")];
-        await vm.ChangeLibraryCommand.ExecuteAsync(null);
-        Assert.Empty(vm.Favorites);
+        await vm.AddPhotoFolderCommand.ExecuteAsync(null);
+        AddFavorite(vm, "Other/Album");
 
-        _picker.Next = [_temp.PathOf("Photos")];
-        await vm.ChangeLibraryCommand.ExecuteAsync(null);
-        Assert.Equal(["Kids"], vm.Favorites.Select(f => f.Label));
+        Assert.Equal(["Kids", "Album"], vm.Favorites.Select(f => f.Label));
+        Assert.All(vm.Favorites, f => Assert.False(f.IsMissing));
     }
 
     [Fact]
@@ -318,7 +317,7 @@ public sealed class SortFavoritesTests : IDisposable
     {
         var vm = new SortViewModel(new PhotoSorter(), _picker, new ThumbnailLoader(), _settings);
         _picker.Next = [_temp.PathOf("Photos")];
-        await vm.ChangeLibraryCommand.ExecuteAsync(null);
+        await vm.AddPhotoFolderCommand.ExecuteAsync(null);
         return vm;
     }
 

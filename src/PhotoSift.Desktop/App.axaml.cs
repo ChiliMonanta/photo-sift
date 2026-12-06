@@ -56,7 +56,7 @@ public partial class App : Application
             var sorter = new PhotoSorter(cache, TrashServiceFactory.Create());
             SortViewModel? organize = null;
             var driveTarget = driveViewModel.IsAvailable && uploadJournal is not null
-                ? new GoogleDriveStorageTarget(drive, new DriveUploader(uploadJournal, hashCache: cache), () => organize?.LibraryFolder)
+                ? new GoogleDriveStorageTarget(drive, new DriveUploader(uploadJournal, hashCache: cache), () => organize?.Scope is { Length: > 0 } scope ? scope : null)
                 : null;
             var targets = new StorageTargets(driveTarget is null ? [new LocalStorageTarget(sorter)] : [new LocalStorageTarget(sorter), driveTarget]);
             var sort = new SortViewModel(

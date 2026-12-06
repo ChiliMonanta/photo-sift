@@ -128,13 +128,16 @@ public sealed partial class SortViewModel
     private SortFavoriteViewModel? FavoriteFor(string path) =>
         Favorites.FirstOrDefault(f => PathUtil.Comparer.Equals(f.Path, path));
 
-    private string? FavoritesSetting => LibraryFolder is { } library ? FavoritesSettingPrefix + library : null;
+    private string FavoritesSetting => FavoritesSettingPrefix + Scope;
 
-    /// <summary>Reads the remembered favorites of the photo folder (their folders are found when the tree is read).</summary>
+    /// <summary>
+    /// Reads the remembered favorites (their folders are found when the tree is read). Favorites in a photo folder
+    /// that was removed from Organize show as not found, and are back when it is added again.
+    /// </summary>
     private void LoadFavorites()
     {
         Favorites.Clear();
-        if (LibraryFolder is { } library && FavoritesSetting is { } key && _settings?.GetSetting(key) is { } json)
+        if (_settings?.GetSetting(FavoritesSetting) is { } json)
         {
             string[]? relative = null;
             try
@@ -146,10 +149,10 @@ public sealed partial class SortViewModel
                 // An unreadable setting: start without favorites rather than fail.
             }
 
-            // Drive folders are kept as they are ("drive:/2024/Summer"); folders on this computer relative to the photo folder.
-            foreach (var path in (relative ?? []).Select(r => IsDrivePath(r) ? r : Path.GetFullPath(Path.Combine(library, r))))
+            // Drive folders are kept as they are ("drive:/2024/Summer"); folders on this computer see ToSaved.
+            foreach (var path in (relative ?? []).Select(r => IsDrivePath(r) ? r : FromSaved(r)).OfType<string>())
             {
-                if ((IsDrivePath(path) || PathUtil.Comparer.Equals(path, library) || PathUtil.IsInFolder(path, library)) && FavoriteFor(path) is null)
+                if (FavoriteFor(path) is null)
                 {
                     Favorites.Add(new SortFavoriteViewModel(path));
                 }
@@ -229,9 +232,9 @@ public sealed partial class SortViewModel
             folder.IsFavorite = paths.Contains(folder.Path);
         }
 
-        if (save && LibraryFolder is { } library && FavoritesSetting is { } key && _settings is not null)
+        if (save && _settings is not null)
         {
-            _settings.SetSetting(key, JsonSerializer.Serialize(Favorites.Select(f => f.IsDrive ? f.Path : Path.GetRelativePath(library, f.Path)).ToArray()));
+            _settings.SetSetting(FavoritesSetting, JsonSerializer.Serialize(Favorites.Select(f => f.IsDrive ? f.Path : ToSaved(f.Path)).ToArray()));
         }
 
         OnPropertyChanged(nameof(HasFavorites));

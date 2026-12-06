@@ -59,11 +59,14 @@ public sealed class Outbox
     // The Outbox is read while photos are listed in the background, and changed on the UI thread.
     private readonly Lock _lock = new();
 
-    /// <param name="library">The photo folder: the Outbox belongs to it (and older moves into it are read against it).</param>
+    /// <param name="library">
+    /// What the Outbox is saved under: the photo folder of the version with one (older moves into it are read against
+    /// it), or "" (an Outbox started since).
+    /// </param>
     public Outbox(ISettingsStore? settings, string library)
     {
         _settings = settings;
-        _library = PathUtil.Normalize(library);
+        _library = library.Length == 0 ? string.Empty : PathUtil.Normalize(library);
         _key = SettingPrefix + _library;
         Load();
     }
