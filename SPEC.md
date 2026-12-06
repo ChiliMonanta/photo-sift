@@ -282,6 +282,8 @@ Sorting and uploading are one tab, **3 · Organize**, built on Sort photos (sect
 * **Pause and resume:** **Pause** stops a running upload. **Resume upload (N photos, size)** continues it without a new review, also after closing PhotoSift or turning off the computer (or when an upload was cut off without a pause): the photos approved in its review are remembered with the Outbox, and files that were partly sent continue where they stopped. Photos queued after the pause go through a review as usual. When an upload runs to its end, photos left waiting (failed, or skipped because Drive has them elsewhere) are no longer resumed; they go through the review again.
 * **Uploaded photos** stay in the Outbox marked **✓ Uploaded** until the user decides: **Move uploaded to trash…** asks first, then moves them on this computer to the OS trash, each hashed again right before and only when it is unchanged since the upload and Google Drive still has it (others are kept and listed under Problems; emptied Inbox folders go too); **Clear uploaded** takes them out of the Outbox and keeps them on this computer (in the Inbox again if they are there, marked ✓ In Drive). Nothing is ever deleted permanently.
 
+**Destinations are storage adapters:** a folder on this computer and Google Drive are the two targets Organize sorts into, behind one interface, so later services fit without changing Organize (design and plan: `docs/storage-adapters.md`). This changes no behavior described here.
+
 **Later:** similar folder names (e.g. asking whether "2025 / Ski trip" is the same as Drive's "2025 / Skiing" before creating it) are postponed.
 
 ---
@@ -289,7 +291,8 @@ Sorting and uploading are one tab, **3 · Organize**, built on Sort photos (sect
 ## 13. Future Features (Post-MVP)
 * Scheduled background scanning.
 * EXIF handling (the ability to copy metadata from a duplicate before deleting it).
-* Support for additional cloud services (OneDrive, Dropbox).
+* Support for additional cloud services (OneDrive, Dropbox, AWS S3), as Organize targets through storage adapters (`docs/storage-adapters.md` §9).
+* Copying to a folder on another drive (e.g. a NAS): today photos are only moved within the same drive (section 11). It would be a target that copies, verifies and keeps the original until the user moves it to the trash, like uploading (`docs/storage-adapters.md` §4.1).
 * **Capture time and place (groundwork for event-based organization and a timeline):** PhotoSift reads when and where a photo or video was taken with its own small reader (no external library), reading only the start of a file and a video's header:
   * **JPEG:** EXIF capture time (`DateTimeOriginal`, else when digitized or saved), its UTC offset when the camera wrote one, the GPS position, the camera (make and model), and the size from the frame header (turned by the EXIF orientation).
   * **HEIC/HEIF (iPhone and many Android phones; also AVIF):** the same EXIF data as JPEG (from the photo's `Exif` item, stored in the file or inside its `meta` box), and the primary image's size (`ispe`), turned by its rotation (`irot`); the EXIF orientation is not applied again.
