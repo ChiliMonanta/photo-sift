@@ -61,7 +61,7 @@ public sealed partial class SortViewModel
     /// <summary>The Drive folder shown in the tree, for the connected account; null when none.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DriveFolderText))]
-    public partial DrivePairing? DriveFolder { get; private set; }
+    public partial StorageRoot? DriveFolder { get; private set; }
 
     public string DriveFolderText => DriveFolder?.DisplayPath
                                      ?? (_drive?.Session.Account is null
@@ -110,7 +110,7 @@ public sealed partial class SortViewModel
 
     private bool CanChangeDriveFolder() => _drive?.Session.Account is not null && LibraryFolder is not null;
 
-    partial void OnDriveFolderChanged(DrivePairing? value) => NotifyOutboxCommands();
+    partial void OnDriveFolderChanged(StorageRoot? value) => NotifyOutboxCommands();
 
     /// <summary>Called when Google Drive is connected or disconnected: reads Drive again, or hides the Drive part.</summary>
     public Task OnDriveConnectionChangedAsync()
@@ -130,9 +130,10 @@ public sealed partial class SortViewModel
 
     private static string PairingKey(string account, string library) => $"{PairingSetting}:{account}:{PathUtil.Normalize(library)}";
 
-    private DrivePairing? LoadPairing()
+    /// <summary>The Drive folder chosen for the photo folder, as a root of the Drive target; null without one (or without the target).</summary>
+    private StorageRoot? LoadPairing()
     {
-        if (_drive?.Session.Account is not { } account || LibraryFolder is not { } library ||
+        if (_drive is not { Target: { } target } || _drive.Session.Account is not { } account || LibraryFolder is not { } library ||
             _settings?.GetSetting(PairingKey(account.PermissionId, library)) is not { } json)
         {
             return null;
@@ -141,7 +142,7 @@ public sealed partial class SortViewModel
         try
         {
             return JsonSerializer.Deserialize<RememberedPairing>(json) is { FolderId.Length: > 0 } p
-                ? new DrivePairing(account.PermissionId, p.FolderId, p.DisplayPath)
+                ? new StorageRoot(target.Id, account.PermissionId, p.FolderId, p.DisplayPath)
                 : null;
         }
         catch (JsonException)
@@ -175,7 +176,7 @@ public sealed partial class SortViewModel
         DriveFolder = LoadPairing();
         ChangeDriveFolderCommand.NotifyCanExecuteChanged();
         if (_drive is not { Target: { } target } drive || drive.Session.Account is not { } account ||
-            LibraryFolder is not { } library || DriveFolder is not { } pairing || DriveStorageRoot is not { } root)
+            LibraryFolder is not { } library || DriveFolder is not { } root)
         {
             ClearDriveStatus();
             DriveStatusText = string.Empty;
@@ -255,7 +256,7 @@ public sealed partial class SortViewModel
         {
             ClearDriveStatus();
             DriveStatusText = ex is StorageException { Kind: StorageErrorKind.NotFound }
-                ? $"{pairing.DisplayPath} is no longer in Google Drive. Click Change… to choose another folder."
+                ? $"{root.DisplayPath} is no longer in Google Drive. Click Change… to choose another folder."
                 : $"The Google Drive folder could not be read: {ex.Message}";
         }
         finally
@@ -522,7 +523,7 @@ public sealed partial class SortViewModel
     /// <summary>Where a queued photo goes: "Photos/2024/Summer" on this computer, or "2024 / Summer" in Google Drive.</summary>
     private string DestinationOf(OutboxItem placed) =>
         IsMove(placed) ? LocalFolderName(Outbox.LocalFolderOf(placed))
-        : placed.RootId != DriveFolder?.FolderId ? $"{DriveFolderName(placed.RelativeFolder)} (another Drive folder)"
+        : placed.RootId != DriveFolder?.RootId ? $"{DriveFolderName(placed.RelativeFolder)} (another Drive folder)"
         : DriveFolderName(placed.RelativeFolder);
 
     /// <summary>A file in the target as the thumbnail loader knows Drive's files (its preview comes from Drive).</summary>

@@ -7,15 +7,15 @@ using PhotoSift.Core.Import;
 namespace PhotoSift.Core.Upload;
 
 /// <summary>
-/// Uploads photos and videos from a local folder to a Google Drive folder, safely and resumably.
+/// Uploads photos and videos to their folders in a Google Drive folder (for Organize's Drive target), safely and resumably.
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
 /// <item>Add only: existing Drive files are never changed or deleted, and local files are only read.</item>
-/// <item>Files whose contents (MD5) are already anywhere in the Drive folder are skipped, as are
-/// files uploaded before. Identical local files are uploaded once.</item>
-/// <item>The files keep the local folder structure, in a folder named after the local folder.
-/// A different file with the same name gets a new name ("IMG_1 (2).jpg").</item>
+/// <item>Files whose contents (MD5) are already anywhere in the Drive folder are skipped. Identical local
+/// files are uploaded once.</item>
+/// <item>Each file goes to its folder below the Drive folder; folders it lacks are created. A different
+/// file with the same name gets a new name ("IMG_1 (2).jpg").</item>
 /// <item>Uploads use Google's resumable sessions: a file appears in Drive only after all its bytes
 /// arrived. The journal records each session, so an interrupted upload continues where it stopped.</item>
 /// <item>Each uploaded file is checked: Drive's MD5 must match the local file's. If not, the upload is
@@ -73,40 +73,6 @@ public sealed class DriveUploader(
     private readonly SemaphoreSlim _treeLock = new(1, 1);
 
     /// <summary>
-    /// Reads the Drive folder and the local folder, and works out what to upload. Sends nothing.
-    /// </summary>
-    /// <param name="status">Receives short texts about the current step.</param>
-    /// <param name="intoFolder">
-    /// True: the local folder's photos and subfolders go straight into the Drive folder (merged with what is
-    /// there). False: they go into a folder named after the local folder, inside the Drive folder.
-    /// </param>
-    public async Task<UploadPlan> PlanAsync(
-        IDriveApi api,
-        string localFolder,
-        DriveFolderTarget target,
-        IProgress<string>? status = null,
-        CancellationToken cancellationToken = default,
-        bool intoFolder = false)
-    {
-        var source = new FolderImportSource(localFolder);
-        var journalKey = string.Join("|", target.AccountId, target.FolderId, source.Folder);
-        var entries = journal.GetEntries(journalKey);
-
-        status?.Report("Reading the Google Drive folder…");
-        var tree = await ReadTreeAsync(api, target.FolderId, ignoreCase: false, status, cancellationToken).ConfigureAwait(false);
-
-        status?.Report("Reading the local folder…");
-        var files = new List<ImportItem>();
-        await foreach (var item in source.EnumerateAsync(null, cancellationToken).ConfigureAwait(false))
-        {
-            files.Add(item);
-        }
-
-        return await BuildPlanAsync(api, source.Folder, target, intoFolder ? string.Empty : source.DisplayName, journalKey, entries,
-            tree, files, trustJournal: true, status, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>
     /// Organize: works out uploading the given files of a library into the paired Drive folder, each at its path
     /// below the library (<see cref="ImportItem.RelativePath"/>). Folder names match Drive's ignoring case, as the
     /// library was compared. Files are planned by contents only: one whose contents are anywhere in the Drive folder
@@ -124,22 +90,17 @@ public sealed class DriveUploader(
         var journalKey = string.Join("|", target.AccountId, target.FolderId, folder);
         var entries = journal.GetEntries(journalKey);
         status?.Report("Reading the Google Drive folder…");
-        var tree = await ReadTreeAsync(api, target.FolderId, ignoreCase: true, status, cancellationToken).ConfigureAwait(false);
-        return await BuildPlanAsync(api, folder, target, string.Empty, journalKey, entries, tree, files, trustJournal: false,
-            status, cancellationToken).ConfigureAwait(false);
+        var tree = await ReadTreeAsync(api, target.FolderId, status, cancellationToken).ConfigureAwait(false);
+        return await BuildPlanAsync(api, target, journalKey, entries, tree, files, status, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <param name="trustJournal">Files the journal has as uploaded (and unchanged since) are skipped without reading them.</param>
     private async Task<UploadPlan> BuildPlanAsync(
         IDriveApi api,
-        string localFolder,
         DriveFolderTarget target,
-        string topFolderName,
         string journalKey,
         IReadOnlyDictionary<string, UploadJournalEntry> entries,
         DriveFolderTree tree,
         IReadOnlyList<ImportItem> files,
-        bool trustJournal,
         IProgress<string>? status,
         CancellationToken cancellationToken)
     {
@@ -147,23 +108,16 @@ public sealed class DriveUploader(
         var identical = new List<UploadItem>();
         var alreadyOnDriveItems = new List<UploadItem>();
         var problemFiles = new List<(ImportItem, string)>();
-        var problems = new List<string>();
         var planned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        int alreadyOnDrive = 0, uploadedBefore = 0, duplicates = 0, checkedFiles = 0;
+        var checkedFiles = 0;
         foreach (var file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
             status?.Report($"Checking the local files… {++checkedFiles:N0} of {files.Count:N0}");
             entries.TryGetValue(file.RelativePath, out var entry);
-            if (trustJournal && entry is { Status: UploadStatus.Done } && Unchanged(entry, file))
-            {
-                uploadedBefore++;
-                continue;
-            }
 
             if (file.Size == 0)
             {
-                problems.Add($"{file.RelativePath}: the file is empty, so it is not uploaded.");
                 problemFiles.Add((file, "The file is empty, so it is not uploaded."));
                 continue;
             }
@@ -175,21 +129,18 @@ public sealed class DriveUploader(
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                problems.Add($"{file.RelativePath}: could not be read: {ex.Message}");
                 problemFiles.Add((file, $"It could not be read: {ex.Message}"));
                 continue;
             }
 
             if (tree.Md5s.Contains(md5))
             {
-                alreadyOnDrive++;
                 alreadyOnDriveItems.Add(new UploadItem(file, md5));
                 continue;
             }
 
             if (!planned.Add(md5))
             {
-                duplicates++;
                 identical.Add(new UploadItem(file, md5));
                 continue;
             }
@@ -204,18 +155,12 @@ public sealed class DriveUploader(
         return new UploadPlan
         {
             Api = api,
-            LocalFolder = localFolder,
             Target = target,
-            TopFolderName = topFolderName,
             JournalKey = journalKey,
             ToUpload = toUpload,
-            AlreadyOnDrive = alreadyOnDrive,
-            UploadedBefore = uploadedBefore,
-            DuplicatesInFolder = duplicates,
             Identical = identical,
             AlreadyOnDriveItems = alreadyOnDriveItems,
             ProblemFiles = problemFiles,
-            Problems = problems,
             Tree = tree,
         };
     }
@@ -390,7 +335,7 @@ public sealed class DriveUploader(
         var api = plan.Api;
         var file = item.File;
         var segments = file.RelativePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        var folderSegments = new[] { plan.TopFolderName }.Where(s => s.Length > 0).Concat(segments[..^1]).ToArray();
+        var folderSegments = segments[..^1];
         var drivePath = string.Join("/", [plan.Target.DisplayPath, .. folderSegments, segments[^1]]);
 
         try
@@ -585,11 +530,10 @@ public sealed class DriveUploader(
         return node;
     }
 
-    /// <param name="ignoreCase">Folder names match ignoring case (Organize, which compared the library that way).</param>
     private static async Task<DriveFolderTree> ReadTreeAsync(
-        IDriveApi api, string folderId, bool ignoreCase, IProgress<string>? status, CancellationToken cancellationToken)
+        IDriveApi api, string folderId, IProgress<string>? status, CancellationToken cancellationToken)
     {
-        var tree = new DriveFolderTree(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var tree = new DriveFolderTree(StringComparer.OrdinalIgnoreCase); // folder names match ignoring case, as Organize compares
         var root = new DriveFolderNodeInfo(folderId);
         tree.Folders[string.Empty] = root;
         var pending = new Queue<(string Path, DriveFolderNodeInfo Node)>([(string.Empty, root)]);

@@ -84,8 +84,7 @@ public sealed partial class SortViewModel
     private StorageRoot? LocalRoot => LibraryFolder is { } library ? LocalStorageTarget.RootFor(library) : null;
 
     /// <summary>The Drive folder in the tree as a storage root: photos dropped on its folders are uploaded there.</summary>
-    private StorageRoot? DriveStorageRoot =>
-        DriveFolder is { } pairing && _drive?.Target is { } target ? new StorageRoot(target.Id, pairing.AccountId, pairing.FolderId, pairing.DisplayPath) : null;
+    private StorageRoot? DriveStorageRoot => DriveFolder;
 
     /// <summary>Photos waiting to be moved on this computer (into the photo folder, or a folder saved by an older version).</summary>
     private IReadOnlyList<OutboxItem> Moves => _outbox?.ItemsForTarget(_localTarget.Id) ?? [];

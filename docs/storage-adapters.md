@@ -1,6 +1,6 @@
 # Storage adapters (Organize targets) — implementation spec
 
-Status: stage 1 of the storage plan, being implemented in the order of §8. Done: step 1 (the `Core/Storage` types), step 2 (`LocalStorageTarget` and the contract tests), step 3 (`GoogleDriveStorageTarget`), step 4 (the Outbox model) and step 5 (Organize through the targets).
+Status: stage 1 of the storage plan is done (all six steps of §8). The types this plan names as today's code (`DriveListing`, `DriveMirror`, `DrivePairing`, `DriveUploader.PlanAsync`) are gone: Drive's folder reading is part of `GoogleDriveStorageTarget`, the Inbox marks use `StorageMirror`, and the Drive folder in Organize is a `StorageRoot`. `DriveUploader` remains as the Drive target's upload engine.
 Scope: the **local folder** adapter and the **Google Drive** adapter.
 Later adapters (OneDrive, AWS S3, Dropbox) must fit the same interface without changing it.
 
