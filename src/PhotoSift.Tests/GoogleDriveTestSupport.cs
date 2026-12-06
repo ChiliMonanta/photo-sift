@@ -56,9 +56,9 @@ public sealed class FakeDriveApi : IDriveApi
     }
 
     /// <summary>A file with real contents (its MD5 is computed), which can be downloaded.</summary>
-    public string AddFile(string name, string parentId, byte[] contents, DateTime? modifiedUtc = null)
+    public string AddFile(string name, string parentId, byte[] contents, DateTime? modifiedUtc = null, string mimeType = "image/jpeg")
     {
-        var id = AddFile(name, parentId, Convert.ToHexStringLower(MD5.HashData(contents)), contents.Length);
+        var id = AddFile(name, parentId, Convert.ToHexStringLower(MD5.HashData(contents)), contents.Length, mimeType);
         _contents[id] = contents;
         if (modifiedUtc is { } modified)
         {
