@@ -67,6 +67,32 @@ public sealed class MasterFoldersViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_master_folder_outside_the_folders_to_scan_is_scanned_too()
+    {
+        _vm.Folders.Clear();
+        _vm.Folders.Add(_temp.PathOf("Downloads"));
+        await AddMastersAsync("Pictures");
+
+        await ScanAsync();
+
+        Assert.Equal([_inDownloads, _inPictures], _vm.Groups.Single().Files.Select(f => f.Path).Order());
+        Assert.True(Entry(_inDownloads).IsMarked);
+        Assert.False(Entry(_inPictures).IsMarked);
+        Assert.DoesNotContain(_inArchive, _vm.Groups.SelectMany(g => g.Files).Select(f => f.Path));
+        Assert.Contains("were scanned too", _vm.StatusText);
+    }
+
+    [Fact]
+    public async Task A_master_folder_inside_a_folder_to_scan_is_not_mentioned()
+    {
+        await AddMastersAsync("Pictures");
+
+        await ScanAsync();
+
+        Assert.DoesNotContain("scanned too", _vm.StatusText);
+    }
+
+    [Fact]
     public async Task Copies_in_every_master_folder_are_kept()
     {
         await ScanAsync();
