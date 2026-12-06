@@ -414,8 +414,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            var result = await _scanner.ScanAsync(Folders.ToList(), progress, cancellationToken);
+            var mastersAlsoScanned = MastersOutsideFolders();
+            var result = await _scanner.ScanAsync([.. Folders, .. mastersAlsoScanned], progress, cancellationToken);
             ShowResult(result);
+            if (mastersAlsoScanned.Count > 0)
+            {
+                StatusText += $" The master folder(s) {string.Join(", ", mastersAlsoScanned.Select(LocationLabels.Get))} were scanned too.";
+            }
         }
         catch (Exception ex)
         {
@@ -430,6 +435,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     private bool CanScan() => Folders.Count > 0 && IsIdle();
+
+    /// <summary>
+    /// Master folders that are not a folder to scan or inside a local one. They are scanned too: a copy in a master
+    /// folder can only be kept, and the copies outside it marked, when the scan has found it.
+    /// </summary>
+    private List<string> MastersOutsideFolders() =>
+        MasterFolders
+            .Where(master => !Folders.Any(folder =>
+                PathUtil.Comparer.Equals(folder, master) ||
+                (PathUtil.IsLocal(master) && PathUtil.IsLocal(folder) && PathUtil.IsInFolder(master, folder))))
+            .ToList();
 
     private void ShowResult(ScanResult result)
     {
