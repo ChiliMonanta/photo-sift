@@ -158,6 +158,12 @@ public sealed partial class SortViewModel
             return;
         }
 
+        if (row is { Parent: null, IsDrive: true })
+        {
+            await ChangeDriveFolderAsync();
+            return;
+        }
+
         if (row is not { Parent: null, IsSpecial: false, IsDrive: false } || PhotoFolderOf(row.Path) is not { } old)
         {
             return;
@@ -180,15 +186,21 @@ public sealed partial class SortViewModel
         await LoadTreeAsync(selectPath: folder);
     }
 
-    private bool CanChangeSource(SortFolderViewModel? row) => !IsBusy && row is { IsNew: false } && (row.IsInbox || row is { Parent: null, IsSpecial: false, IsDrive: false });
+    private bool CanChangeSource(SortFolderViewModel? row) => !IsBusy && row is { IsSource: true };
 
     /// <summary>
-    /// Remove from Organize on a row: takes the Inbox or a photo folder out of Organize. No file or folder is changed;
-    /// photos queued to move into a removed photo folder stay in the Outbox.
+    /// Remove from Organize on a row: takes the Inbox, a photo folder or the Drive folder out of Organize. No file or
+    /// folder is changed (on this computer or in Drive); photos queued for a removed folder stay in the Outbox.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanChangeSource))]
     private async Task RemoveSourceAsync(SortFolderViewModel? row)
     {
+        if (row is { Parent: null, IsDrive: true })
+        {
+            await RemoveDriveFolderAsync();
+            return;
+        }
+
         if (row is { IsInbox: true })
         {
             _settings?.SetSetting(InboxRemovedSetting, "1");

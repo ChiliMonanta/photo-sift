@@ -540,6 +540,34 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [Fact]
+    public async Task The_Drive_folder_is_added_with_Add_and_can_be_removed_without_changing_Drive()
+    {
+        var vm = await OpenAsync(choose: false);
+        Assert.True(vm.CanAddDriveFolderShown);
+        Assert.DoesNotContain(vm.Folders, f => f.IsDrive);
+
+        await vm.ChangeDriveFolderCommand.ExecuteAsync(null); // + Add → Google Drive folder…
+        await vm.DriveTask;
+        Assert.False(vm.CanAddDriveFolderShown);
+        Assert.True(DriveRoot(vm).IsSource);
+        await PlaceFreshAsync(vm, "Summer");
+        var items = _api.Items.Count();
+
+        await vm.RemoveSourceCommand.ExecuteAsync(DriveRoot(vm));
+        await vm.DriveTask;
+
+        Assert.Null(vm.DriveFolder);
+        Assert.DoesNotContain(vm.Folders, f => f.IsDrive);
+        Assert.True(vm.CanAddDriveFolderShown);
+        Assert.Equal(items, _api.Items.Count()); // nothing in Drive changed
+        Assert.Contains("1 photo(s) queued to upload there stay in the Outbox", vm.StatusText);
+
+        await vm.ChangeDriveFolderCommand.ExecuteAsync(null); // added again: the queued photo is there again
+        await vm.DriveTask;
+        Assert.Equal("↑ 1", DriveFolder(vm, "Summer").DriveBadge);
+    }
+
+    [Fact]
     public async Task Upload_needs_permission_to_upload()
     {
         _session.AllowsChanges = false;

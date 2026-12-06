@@ -1354,8 +1354,8 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
     /// <summary>The Inbox or the Outbox: rows above the folders, not folders themselves.</summary>
     public bool IsSpecial => IsInbox || IsOutbox;
 
-    /// <summary>The Inbox or a photo folder (a root on this computer): it was added to Organize and can be changed or removed.</summary>
-    public bool IsSource => !IsNew && (IsInbox || (Parent is null && !IsOutbox && !IsDrive));
+    /// <summary>The Inbox, a photo folder or the Drive folder (a root): it was added to Organize and can be changed or removed.</summary>
+    public bool IsSource => !IsNew && (IsInbox || (Parent is null && !IsOutbox));
 
     /// <summary>A folder in the Google Drive folder (the Drive part of the tree), not on this computer.</summary>
     public bool IsDrive { get; init; }

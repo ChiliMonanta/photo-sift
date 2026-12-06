@@ -60,13 +60,18 @@ public sealed partial class SortViewModel
 
     /// <summary>The Drive folder shown in the tree, for the connected account; null when none.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DriveFolderText))]
+    [NotifyPropertyChangedFor(nameof(AddDriveFolderText), nameof(CanAddDriveFolderShown))]
     public partial StorageRoot? DriveFolder { get; private set; }
 
-    public string DriveFolderText => DriveFolder?.DisplayPath
-                                     ?? (_drive?.Session.Account is null
-                                         ? "Not connected. Connect Google Drive (top right) to sort photos into Drive folders."
-                                         : "Not chosen. Click Change… to choose the Google Drive folder to sort photos into.");
+    partial void OnHasDriveStatusChanged(bool value) => OnPropertyChanged(nameof(CanAddDriveFolderShown));
+
+    /// <summary>+ Add → the Drive folder: shown while there is no Drive folder in the tree (none chosen, or it could not be read).</summary>
+    public bool CanAddDriveFolderShown => IsDriveAvailable && (DriveFolder is null || DriveRoot is null);
+
+    /// <summary>The + Add item for the Drive folder; says to connect first when Google Drive is not connected.</summary>
+    public string AddDriveFolderText => _drive?.Session.Account is null
+        ? "Google Drive folder… (connect Google Drive first, top right)"
+        : DriveFolder is null ? "Google Drive folder…" : "Another Google Drive folder…";
 
     /// <summary>Reading Drive, the result, or why it failed.</summary>
     [ObservableProperty]
@@ -121,7 +126,7 @@ public sealed partial class SortViewModel
     public Task OnDriveConnectionChangedAsync()
     {
         _listing = null;
-        OnPropertyChanged(nameof(DriveFolderText));
+        OnPropertyChanged(nameof(AddDriveFolderText));
         ChangeDriveFolderCommand.NotifyCanExecuteChanged();
         return UpdateDriveStatusAsync(readDrive: true);
     }
@@ -140,7 +145,7 @@ public sealed partial class SortViewModel
     private StorageRoot? LoadPairing()
     {
         if (_drive is not { Target: { } target } || _drive.Session.Account is not { } account ||
-            _settings?.GetSetting(PairingKey(account.PermissionId)) is not { } json)
+            _settings?.GetSetting(PairingKey(account.PermissionId)) is not { Length: > 0 } json)
         {
             return null;
         }
@@ -256,7 +261,7 @@ public sealed partial class SortViewModel
         {
             ClearDriveStatus();
             DriveStatusText = ex is StorageException { Kind: StorageErrorKind.NotFound }
-                ? $"{root.DisplayPath} is no longer in Google Drive. Click Change… to choose another folder."
+                ? $"{root.DisplayPath} is no longer in Google Drive. Choose another folder with + Add → Another Google Drive folder…."
                 : $"The Google Drive folder could not be read: {ex.Message}";
         }
         finally
@@ -311,6 +316,25 @@ public sealed partial class SortViewModel
 
     /// <summary>The Drive folder's row in the tree, or null before it is read.</summary>
     private SortFolderViewModel? DriveRoot => Folders.FirstOrDefault(f => f.IsDrive);
+
+    /// <summary>
+    /// Remove from Organize on the Drive folder's row: Organize forgets it (for this Google account). Nothing in Google
+    /// Drive is changed; photos queued for it stay in the Outbox and are uploaded once it is chosen again.
+    /// </summary>
+    private async Task RemoveDriveFolderAsync()
+    {
+        if (_drive?.Session.Account is not { } account)
+        {
+            return;
+        }
+
+        var queued = Uploads.Count;
+        _settings?.SetSetting(PairingKey(account.PermissionId), string.Empty);
+        _listing = null;
+        await UpdateDriveStatusAsync(readDrive: true);
+        StatusText = "The Google Drive folder was removed from Organize. Nothing in Google Drive was changed; add it again with + Add." +
+                     (queued > 0 ? $" {queued:N0} photo(s) queued to upload there stay in the Outbox." : string.Empty);
+    }
 
     internal static bool IsDrivePath(string? path) => path?.StartsWith(DrivePathPrefix, StringComparison.Ordinal) == true;
 
