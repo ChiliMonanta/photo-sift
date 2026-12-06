@@ -49,6 +49,12 @@ public sealed class UploadPlan
     /// <summary>The files counted in <see cref="DuplicatesInFolder"/>: identical to a file in <see cref="ToUpload"/>, so not sent.</summary>
     public IReadOnlyList<UploadItem> Identical { get; init; } = [];
 
+    /// <summary>The files counted in <see cref="AlreadyOnDrive"/>, with their contents (MD5).</summary>
+    public IReadOnlyList<UploadItem> AlreadyOnDriveItems { get; init; } = [];
+
+    /// <summary>The files in <see cref="Problems"/>, each with its reason.</summary>
+    public IReadOnlyList<(ImportItem File, string Reason)> ProblemFiles { get; init; } = [];
+
     /// <summary>Files that cannot be uploaded (e.g. unreadable or empty), with the reason.</summary>
     public required IReadOnlyList<string> Problems { get; init; }
 

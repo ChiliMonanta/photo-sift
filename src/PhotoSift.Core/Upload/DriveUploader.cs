@@ -145,6 +145,8 @@ public sealed class DriveUploader(
     {
         var toUpload = new List<UploadItem>();
         var identical = new List<UploadItem>();
+        var alreadyOnDriveItems = new List<UploadItem>();
+        var problemFiles = new List<(ImportItem, string)>();
         var problems = new List<string>();
         var planned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int alreadyOnDrive = 0, uploadedBefore = 0, duplicates = 0, checkedFiles = 0;
@@ -162,6 +164,7 @@ public sealed class DriveUploader(
             if (file.Size == 0)
             {
                 problems.Add($"{file.RelativePath}: the file is empty, so it is not uploaded.");
+                problemFiles.Add((file, "The file is empty, so it is not uploaded."));
                 continue;
             }
 
@@ -173,12 +176,14 @@ public sealed class DriveUploader(
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 problems.Add($"{file.RelativePath}: could not be read: {ex.Message}");
+                problemFiles.Add((file, $"It could not be read: {ex.Message}"));
                 continue;
             }
 
             if (tree.Md5s.Contains(md5))
             {
                 alreadyOnDrive++;
+                alreadyOnDriveItems.Add(new UploadItem(file, md5));
                 continue;
             }
 
@@ -208,6 +213,8 @@ public sealed class DriveUploader(
             UploadedBefore = uploadedBefore,
             DuplicatesInFolder = duplicates,
             Identical = identical,
+            AlreadyOnDriveItems = alreadyOnDriveItems,
+            ProblemFiles = problemFiles,
             Problems = problems,
             Tree = tree,
         };

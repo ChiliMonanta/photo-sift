@@ -216,7 +216,7 @@ public sealed class LocalStorageTarget(PhotoSorter sorter) : IStorageTarget
 
     /// <summary>Not used: photos are moved, so the original is not kept to check against.</summary>
     public Task<string?> VerifyStillThereAsync(StorageRoot root, string relativeFolder, ContentHash hash, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("Photos moved on this computer are not checked against a copy: there is no copy.");
+        Task.FromException<string?>(new NotSupportedException("Photos moved on this computer are not checked against a copy: there is no copy."));
 
     /// <summary>A run as a move, so <see cref="PhotoSorter.Undo"/> can put the photos back (Undo last move).</summary>
     public static MoveReport ToMoveReport(TransferReport report) =>
