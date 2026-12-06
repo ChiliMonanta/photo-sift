@@ -277,6 +277,8 @@ public sealed partial class SortViewModel
     /// <summary>Hides everything about Drive (not connected, no Drive folder chosen, or it could not be read).</summary>
     private void ClearDriveStatus()
     {
+        // Nothing about Drive shown (e.g. at start, before a Drive folder is chosen): the photos need no new marks.
+        var shown = HasDriveStatus || _inboxMatch is not null || DriveRoot is not null;
         _inboxMatch = null;
         HasDriveStatus = false;
         if (DriveRoot is { } root)
@@ -295,7 +297,10 @@ public sealed partial class SortViewModel
             UpdateOutboxRow(); // no Drive folder: nothing to upload to (moves still run)
         }
 
-        MergeDrivePhotos();
+        if (shown)
+        {
+            MergeDrivePhotos();
+        }
     }
 
     // ---- The Drive part of the tree ----------------------------------------------------------
