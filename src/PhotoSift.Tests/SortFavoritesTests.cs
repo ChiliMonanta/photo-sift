@@ -199,10 +199,12 @@ public sealed class SortFavoritesTests : IDisposable
         AddFavorite(vm, "Photos/2024/Summer");
 
         vm.SelectedFolder = Folder(vm, "Photos/2024");
+        await vm.PhotosTask; // the photos load in the background; Windows cannot rename a folder being read
         vm.RenameFolderCommand.Execute(null);
         vm.EditingFolder!.EditName = "Year 2024";
         Assert.True(await vm.CommitEditAsync());
         Assert.Equal(Folder(vm, "Photos/Year 2024/Summer"), vm.Favorites[0].Folder);
+        await vm.PhotosTask;
 
         await vm.DropFolderAsync(Folder(vm, "Photos/Year 2024/Summer"), Folder(vm, "Photos/Kids"));
         Assert.Equal(Folder(vm, "Photos/Kids/Summer"), vm.Favorites[0].Folder);
