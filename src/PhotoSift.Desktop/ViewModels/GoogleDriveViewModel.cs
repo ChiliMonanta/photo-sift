@@ -35,7 +35,11 @@ public sealed partial class GoogleDriveViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ConnectCommand), nameof(DisconnectCommand), nameof(BrowseCommand))]
+    [NotifyPropertyChangedFor(nameof(AddFolderMenuText))]
     public partial bool IsConnected { get; private set; }
+
+    /// <summary>The item in Find duplicates' + Add menu that opens the Drive folder browser.</summary>
+    public string AddFolderMenuText => IsConnected ? "Google Drive folder…" : "Google Drive folder… (connect Google Drive first, top right)";
 
     /// <summary>Connected with permission to add files. Sign-ins from before uploading existed are read-only.</summary>
     [ObservableProperty]
