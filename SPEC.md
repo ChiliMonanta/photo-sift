@@ -14,7 +14,7 @@
 * **File formats:** Scan image files only: JPEG, PNG, WebP, HEIC/HEIF, and RAW formats (e.g., CR2, NEF, ARW). Non-image files are excluded.
 
 ### B. Duplicate Detection (Scanning)
-The app scans the selected local folders, including subfolders, and groups exact duplicates using MD5 hashes. Files with identical contents are considered duplicates regardless of filename or folder. A group can contain two or more copies; re-encoded or otherwise modified images are not considered exact duplicates.
+The app scans the selected local folders, including subfolders, and groups exact duplicates using MD5 hashes. **Every local file is read and hashed on every scan:** no hash is cached or reused from an earlier scan, import, or move, so a file whose contents changed while its size and date stayed the same is still compared correctly. A large folder therefore takes as long as reading all of it. Photos only: videos are not compared, and a note per scanned folder says how many videos were left out. After the scan, the status line says how many images were read and hashed on this computer and how many came from Google Drive. Files with identical contents are considered duplicates regardless of filename or folder. A group can contain two or more copies; re-encoded or otherwise modified images are not considered exact duplicates.
 
 ### C. Review and Management
 * **Duplicate group review:** Show every file in a group, including groups with more than two copies. Show filenames and paths so copies can be identified even when they are in different folders or have different names.
@@ -41,7 +41,7 @@ The app scans the selected local folders, including subfolders, and groups exact
 | :--- | :--- | :--- |
 | **Target framework** | **.NET 10 (net10.0)** | Cross-platform with high performance. |
 | **UI framework** | **Avalonia UI** + `CommunityToolkit.Mvvm` | A truly cross-platform GUI for Linux, macOS, and Windows. |
-| **Local database** | `Microsoft.Data.Sqlite` or **LiteDB** | Caches the file index and MD5 hashes between scans. |
+| **Local database** | `Microsoft.Data.Sqlite` or **LiteDB** | The upload journal, and a hash cache used by Import, Organize and uploading (never by Find duplicates). |
 | **OS trash** | Platform-specific calls | `SHFileOperation` with `FOF_ALLOWUNDO` and `FOF_WANTNUKEWARNING` (Windows), `gio trash` (Linux), `osascript` (macOS). `Microsoft.VisualBasic.FileIO` is not used because it silently deletes permanently when a file cannot be recycled. |
 
 ---
@@ -115,7 +115,7 @@ RUN dotnet new install Avalonia.Templates
 
 ### Asynchronous Scanning (`System.Threading.Channels`)
 1. **Producer:** Enumerates supported image files in the selected local folders and their subfolders.
-2. **Consumer (worker pool):** Computes hashes for local files in parallel and saves the results to SQLite.
+2. **Consumer (worker pool):** Reads and hashes every local file in parallel, on every scan (nothing is cached).
 
 ---
 
@@ -137,7 +137,7 @@ Anyone who downloads PhotoSift can connect **their own Google Drive** as an alte
 2. **Read-only Drive (first Drive release; implemented on Windows):**
    * **Scope:** only the user's own **My Drive**. Shared drives and files shared with the user are not scanned.
    * **Access:** OAuth 2.0. New sign-ins ask for the `drive` scope, because uploading (section 10) adds files to existing folders; scanning stays read-only. Sign-ins made with `drive.readonly` (before uploading existed) still scan; the user clicks **Allow uploads…** to connect again with the broader scope. Scanning never downloads photo contents from Drive, only metadata and small thumbnails. Sign-ins made with the old `drive.metadata.readonly` scope are not used; the user is asked to connect again, and the old access is revoked.
-   * **Scanning:** Drive folders are chosen in an in-app Drive folder browser and can be combined with local folders. Hashes come from Drive's `md5Checksum` metadata, so no files are downloaded; local and Drive copies with the same MD5 are grouped together. Files without a checksum and shortcuts are skipped and reported as notes; folders that cannot be read are errors that make the scan incomplete. Folders outside My Drive are errors. Drive folders can be master folders. Drive files have locations `gdrive://<permissionId>/file/<fileId>` and folders `gdrive://<permissionId>/folder/<folderId>`, where `permissionId` identifies the Google account; display paths look like `My Drive/Photos/IMG_1.jpg`.
+   * **Scanning:** Drive folders are chosen in an in-app Drive folder browser and can be combined with local folders. Hashes come from Drive's `md5Checksum` metadata, so no files are downloaded; local and Drive copies with the same MD5 are grouped together. Files without a checksum, videos and shortcuts are skipped and reported as notes; folders that cannot be read are errors that make the scan incomplete. Folders outside My Drive are errors. Drive folders can be master folders. Drive files have locations `gdrive://<permissionId>/file/<fileId>` and folders `gdrive://<permissionId>/folder/<folderId>`, where `permissionId` identifies the Google account; display paths look like `My Drive/Photos/IMG_1.jpg`.
    * **Deletion:** see stage 4. With a read-only sign-in (`drive.readonly`), Drive files cannot be moved to the trash; they can be kept copies when deleting local duplicates. Selecting such a Drive file for deletion is prevented, and any that reach deletion are skipped with the reason.
    * **Thumbnails:** a local copy the app can decode is used first, so Drive is not contacted. Otherwise the group shows the small thumbnail Drive generates (which also covers HEIC and RAW): the link comes with the scan's file listing (no extra requests), the image is requested at display size (about 192 px), at most two downloads run at once, and downloaded thumbnails are cached in memory by content hash for the session. An expired link is replaced once per file. The access token is only sent to Google hosts over HTTPS. If Google refuses thumbnails for several files in a row (e.g. because of the scope), no more are requested and placeholders are shown.
 3. **Upload (implemented on Windows):** from Organize's Outbox; see sections 10 and 12.
@@ -183,7 +183,7 @@ Copies photos and videos from a phone to the computer, in its own **"Import from
 * **Smart copying:**
   * A file is already copied when the destination has a file at its path (below the folder named after the phone), or at a numbered name of it, with the same size. Those files are skipped without reading them. A photo moved away from the destination (e.g. sorted) is new again and copied again if it is still on the phone.
   * A different file with the same name at the destination is kept, and the new copy gets a numbered name (`IMG_1 (2).jpg`). An identical file already there (same MD5, also under a numbered name) is not copied twice.
-  * Imported files are added to the hash cache, so a duplicate scan of them does not hash them again.
+  * Imported files are added to the hash cache (used by Organize and uploading; Find duplicates always reads every file).
 * **Safe and resumable:**
   * Each file is written to a `<name>.photosift-partial` file first, flushed to disk, and checked: the size must match the source, and the data on disk must have the same MD5 as the data read. Only then is it renamed to its real name. A broken or incomplete file therefore never gets a real name.
   * If an import is canceled, the app closes or crashes, the computer loses power, or the phone is disconnected, the next check finds the partial files left in the destination, tells the user, removes them, and copies those files again. Clicking **Start copy** again continues with the files that are left (the ones not in the destination yet).
@@ -237,7 +237,7 @@ Sorting photos into folders, in the **"Sort photos"** tab (after **Find duplicat
   * Files are only renamed (moved within the same drive), never copied and deleted, so a move cannot lose data. Moves to another drive are refused.
   * Nothing is overwritten: a file with a taken name gets a numbered name (`IMG_1 (2).jpg`).
   * Missing files, files already in the target folder, and files that cannot be moved are skipped and listed under Problems with the reason.
-  * Cached hashes follow the moved files, so the next duplicate scan does not hash them again.
+  * Cached hashes follow the moved files (for Organize and uploading; Find duplicates always reads every file).
 * **Drag and drop:** photos can be dragged from the grid onto a folder in the tree; the folder is highlighted while it can take them. Dragging a selected photo moves all selected photos; dragging an unselected photo selects and moves only it. Dropping on the folder the photos are in does nothing. A drop moves files exactly like **Move**, and can be undone. Drags stay inside PhotoSift (photos are not offered to other apps, and files dropped from other apps are not accepted).
 * **Undo last move:** moves the photos of the last move back where they were, unless another file has taken that place (then it is reported and nothing is replaced).
 * **Favorite folders:** a **★ Favorites** section above the folder tree holds shortcuts to the folders the user sorts into most, so they need not be found in a large tree.

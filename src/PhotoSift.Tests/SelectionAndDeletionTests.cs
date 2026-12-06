@@ -1,4 +1,3 @@
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Deletion;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Scanning;
@@ -78,7 +77,7 @@ public class MasterFolderSelectorTests
     }
 
     internal static Task<ScanResult> Scan(TempFolder temp) =>
-        new DuplicateScanner(new Md5FileHasher(), NullHashCache.Instance).ScanAsync([temp.Root]);
+        new DuplicateScanner(new Md5FileHasher()).ScanAsync([temp.Root]);
 }
 
 public class SafeDeleterTests
@@ -110,7 +109,7 @@ public class SafeDeleterTests
         temp.WriteImage("a.jpg", seed: 1);
         var dup = temp.WriteImage("b.jpg", seed: 1);
         var unreadable = temp.WriteImage("c.jpg", seed: 2);
-        var scan = await new DuplicateScanner(new FailingHasher(new Md5FileHasher(), unreadable), NullHashCache.Instance)
+        var scan = await new DuplicateScanner(new FailingHasher(new Md5FileHasher(), unreadable))
             .ScanAsync([temp.Root]);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => CreateDeleter().MoveToTrashAsync(scan, [dup]));

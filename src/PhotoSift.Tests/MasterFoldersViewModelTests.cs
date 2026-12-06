@@ -1,4 +1,3 @@
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Deletion;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Scanning;
@@ -25,7 +24,7 @@ public sealed class MasterFoldersViewModelTests : IDisposable
 
         var hasher = new Md5FileHasher();
         _vm = new MainWindowViewModel(
-            new DuplicateScanner(hasher, NullHashCache.Instance),
+            new DuplicateScanner(hasher),
             new SafeDeleter(hasher, new FakeTrashService()),
             _picker,
             new ThumbnailLoader());

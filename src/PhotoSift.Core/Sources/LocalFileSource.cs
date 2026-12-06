@@ -1,21 +1,19 @@
 using System.Runtime.CompilerServices;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Deletion;
 using PhotoSift.Core.Hashing;
+using PhotoSift.Core.Import;
 using PhotoSift.Core.Scanning;
 
 namespace PhotoSift.Core.Sources;
 
-/// <summary>Image files on the local file system. Locations are absolute paths.</summary>
-/// <param name="cache">Optional hash cache, used during scans only (never when verifying before deletion).</param>
+/// <summary>
+/// Image files on the local file system. Locations are absolute paths. Every file is read and hashed on every scan:
+/// no hash is cached or taken from an earlier scan.
+/// </summary>
 /// <param name="trash">Moves files to the OS trash; without it, files from this source cannot be deleted.</param>
-public sealed class LocalFileSource(IFileHasher hasher, IHashCache? cache = null, ITrashService? trash = null) : IFileSource
+public sealed class LocalFileSource(IFileHasher hasher, ITrashService? trash = null) : IFileSource
 {
     public const string SourceId = "local";
-
-    private const string CacheFailureKey = "local:cache-failure";
-
-    private readonly IHashCache _cache = cache ?? NullHashCache.Instance;
 
     public string Id => SourceId;
 
@@ -40,6 +38,7 @@ public sealed class LocalFileSource(IFileHasher hasher, IHashCache? cache = null
                 continue;
             }
 
+            var videos = 0;
             var pending = new Stack<string>();
             pending.Push(root);
 
@@ -78,26 +77,26 @@ public sealed class LocalFileSource(IFileHasher hasher, IHashCache? cache = null
                         case FileInfo file when ImageFormats.IsSupported(file.Name) && seenFiles.Add(file.FullName):
                             yield return new SourceFile(file.FullName, file.FullName, file.Length, file.LastWriteTimeUtc);
                             break;
+
+                        case FileInfo file when MediaFormats.IsVideo(file.Name):
+                            videos++;
+                            break;
                     }
                 }
+            }
+
+            if (videos > 0)
+            {
+                sink.AddNotice(new ScanNotice(root, ScanNotice.VideosSkipped(videos)));
             }
         }
 
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
-    public async Task<string> GetHashAsync(SourceFile file, IScanSink sink, CancellationToken cancellationToken)
-    {
-        var hash = TryGetCachedHash(file, sink);
-        if (hash is not null)
-        {
-            return hash;
-        }
-
-        hash = await hasher.ComputeHashAsync(file.Location, cancellationToken).ConfigureAwait(false);
-        TryCacheHash(file, hash, sink);
-        return hash;
-    }
+    /// <summary>Reads the whole file and hashes it, every time.</summary>
+    public Task<string> GetHashAsync(SourceFile file, IScanSink sink, CancellationToken cancellationToken) =>
+        hasher.ComputeHashAsync(file.Location, cancellationToken);
 
     public bool IsInFolder(ScannedFile file, string folder) => PathUtil.IsInFolder(file.Path, folder);
 
@@ -171,33 +170,4 @@ public sealed class LocalFileSource(IFileHasher hasher, IHashCache? cache = null
             return [];
         }
     }
-
-    private string? TryGetCachedHash(SourceFile file, IScanSink sink)
-    {
-        try
-        {
-            return _cache.TryGet(file.Location, file.Size, file.LastWriteUtc);
-        }
-        catch (Exception ex)
-        {
-            ReportCacheFailure(file, ex, sink);
-            return null;
-        }
-    }
-
-    private void TryCacheHash(SourceFile file, string hash, IScanSink sink)
-    {
-        try
-        {
-            _cache.Set(file.Location, file.Size, file.LastWriteUtc, hash);
-        }
-        catch (Exception ex)
-        {
-            ReportCacheFailure(file, ex, sink);
-        }
-    }
-
-    /// <summary>The cache is an optimization; failures are reported once per scan and do not affect results.</summary>
-    private static void ReportCacheFailure(SourceFile file, Exception ex, IScanSink sink) =>
-        sink.AddNoticeOnce(CacheFailureKey, new ScanNotice(file.DisplayPath, $"Hash cache unavailable; files are hashed without caching: {ex.Message}"));
 }

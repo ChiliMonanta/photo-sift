@@ -1,4 +1,3 @@
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Scanning;
 
@@ -6,8 +5,8 @@ namespace PhotoSift.Tests;
 
 public class DuplicateScannerTests
 {
-    private static DuplicateScanner CreateScanner(IFileHasher? hasher = null, IHashCache? cache = null) =>
-        new(hasher ?? new Md5FileHasher(), cache ?? NullHashCache.Instance, workerCount: 4);
+    private static DuplicateScanner CreateScanner(IFileHasher? hasher = null) =>
+        new(hasher ?? new Md5FileHasher(), workerCount: 4);
 
     [Fact]
     public async Task Groups_identical_files_regardless_of_name_or_folder()
@@ -162,27 +161,45 @@ public class DuplicateScannerTests
     }
 
     [Fact]
-    public async Task Cached_hashes_are_reused_for_unchanged_files()
+    public async Task Every_file_is_read_again_on_every_scan_even_with_the_same_size_and_date()
     {
         using var temp = new TempFolder();
-        temp.WriteImage("a.jpg", seed: 1);
-        temp.WriteImage("b.jpg", seed: 1);
-        var changed = temp.WriteImage("c.jpg", seed: 2);
-
-        using var cache = new SqliteHashCache(temp.PathOf("cache/hashes.db"));
+        var a = temp.WriteImage("a.jpg", seed: 1);
+        var b = temp.WriteImage("b.jpg", seed: 2);
         var hasher = new CountingHasher(new Md5FileHasher());
-        var scanner = CreateScanner(hasher, cache);
+        var scanner = CreateScanner(hasher);
 
-        await scanner.ScanAsync([temp.Root]);
-        Assert.Equal(3, hasher.Calls);
+        Assert.Empty((await scanner.ScanAsync([temp.Root])).Groups);
+        Assert.Equal(2, hasher.Calls);
 
-        File.Copy(temp.PathOf("a.jpg"), changed, overwrite: true);
-        File.SetLastWriteTimeUtc(changed, DateTime.UtcNow.AddMinutes(1));
+        // b gets a's contents, with b's size and date kept: only reading the file again can tell.
+        var length = new FileInfo(b).Length;
+        var modified = File.GetLastWriteTimeUtc(b);
+        Assert.Equal(length, new FileInfo(a).Length);
+        File.Copy(a, b, overwrite: true);
+        File.SetLastWriteTimeUtc(b, modified);
 
         var second = await scanner.ScanAsync([temp.Root]);
 
         Assert.Equal(4, hasher.Calls);
-        Assert.Equal(3, Assert.Single(second.Groups).Files.Count);
+        Assert.Equal([a, b], Assert.Single(second.Groups).Files.Select(f => f.Path).Order());
+    }
+
+    [Fact]
+    public async Task Videos_are_not_compared_and_a_note_says_how_many()
+    {
+        using var temp = new TempFolder();
+        temp.WriteImage("a.jpg", seed: 1);
+        temp.WriteBytes("trip/clip.mp4", [1, 2, 3]);
+        temp.WriteBytes("trip/copy.mp4", [1, 2, 3]);
+
+        var result = await CreateScanner().ScanAsync([temp.Root]);
+
+        Assert.Empty(result.Groups);
+        Assert.Equal(1, result.FilesBySource["local"]);
+        var note = Assert.Single(result.Notices);
+        Assert.Contains("2 video(s)", note.Message);
+        Assert.True(result.IsComplete);
     }
 
     private sealed class CancelAfterHasher(IFileHasher inner, CancellationTokenSource cts, int cancelAfter) : IFileHasher

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using PhotoSift.Core.Import;
 using PhotoSift.Core.Scanning;
 using PhotoSift.Core.Sources;
 
@@ -80,6 +81,7 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                 continue;
             }
 
+            var videos = 0;
             var pending = new Stack<(string Id, string DisplayPath, string[] Ancestors, string[] AncestorPaths)>();
             pending.Push((folderId, DisplayPathOf(chain!), chain!.Select(i => i.Id).ToArray(),
                 chain!.Select((_, i) => DisplayPathOf(chain!.Take(i + 1).ToList())).ToArray()));
@@ -114,6 +116,10 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                     {
                         sink.AddNotice(new ScanNotice(displayPath, "Skipped Google Drive shortcut."));
                     }
+                    else if (MediaFormats.IsVideo(child.Name))
+                    {
+                        videos++;
+                    }
                     else if (ImageFormats.IsSupported(child.Name))
                     {
                         if (string.IsNullOrEmpty(child.Md5Checksum))
@@ -146,6 +152,11 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                             KnownHash: child.Md5Checksum.ToLowerInvariant());
                     }
                 }
+            }
+
+            if (videos > 0)
+            {
+                sink.AddNotice(new ScanNotice(DisplayPathOf(chain!), ScanNotice.VideosSkipped(videos)));
             }
         }
     }
