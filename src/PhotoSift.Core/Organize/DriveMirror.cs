@@ -83,10 +83,7 @@ public sealed class DriveListing
     private Dictionary<string, string>? _folderByMd5;
 
     /// <summary>Photos and videos: by name, as on this computer, or by Drive's type when the name has no known extension.</summary>
-    public static bool IsMedia(DriveItem item) =>
-        MediaFormats.IsSupported(item.Name) ||
-        item.MimeType.StartsWith("image/", StringComparison.Ordinal) ||
-        item.MimeType.StartsWith("video/", StringComparison.Ordinal);
+    public static bool IsMedia(DriveItem item) => Storage.StorageMedia.IsMedia(item.Name, item.MimeType);
 }
 
 /// <summary>A folder in the paired Drive folder, with its photos and videos.</summary>
