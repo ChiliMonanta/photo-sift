@@ -22,47 +22,27 @@ public sealed class UploadPlan
 {
     public required IDriveApi Api { get; init; }
 
-    public required string LocalFolder { get; init; }
-
     public required DriveFolderTarget Target { get; init; }
-
-    /// <summary>
-    /// The folder created in the Drive folder for the uploads: the local folder's name; empty when the files
-    /// go straight into the Drive folder (<see cref="DriveUploader.PlanAsync"/> with <c>intoFolder</c>).
-    /// </summary>
-    public required string TopFolderName { get; init; }
 
     /// <summary>Keys the upload journal: the account, the Drive folder, and the local folder.</summary>
     public required string JournalKey { get; init; }
 
     public required IReadOnlyList<UploadItem> ToUpload { get; init; }
 
-    /// <summary>Files with the same contents (MD5) already somewhere in the Drive folder.</summary>
-    public required int AlreadyOnDrive { get; init; }
-
-    /// <summary>Files uploaded before and unchanged since; they are not read again.</summary>
-    public required int UploadedBefore { get; init; }
-
-    /// <summary>Files identical to another file in the same upload; only one copy is uploaded.</summary>
-    public required int DuplicatesInFolder { get; init; }
-
-    /// <summary>The files counted in <see cref="DuplicatesInFolder"/>: identical to a file in <see cref="ToUpload"/>, so not sent.</summary>
+    /// <summary>Files identical to a file in <see cref="ToUpload"/>: only one copy is uploaded.</summary>
     public IReadOnlyList<UploadItem> Identical { get; init; } = [];
 
-    /// <summary>The files counted in <see cref="AlreadyOnDrive"/>, with their contents (MD5).</summary>
+    /// <summary>Files whose contents (MD5) are already somewhere in the Drive folder: not sent.</summary>
     public IReadOnlyList<UploadItem> AlreadyOnDriveItems { get; init; } = [];
 
-    /// <summary>The files in <see cref="Problems"/>, each with its reason.</summary>
+    /// <summary>Files that cannot be uploaded (e.g. unreadable or empty), each with the reason.</summary>
     public IReadOnlyList<(ImportItem File, string Reason)> ProblemFiles { get; init; } = [];
-
-    /// <summary>Files that cannot be uploaded (e.g. unreadable or empty), with the reason.</summary>
-    public required IReadOnlyList<string> Problems { get; init; }
 
     public long BytesToUpload => ToUpload.Sum(i => i.File.Size);
 
     public int Resumed => ToUpload.Count(i => i.Resume is not null);
 
-    internal DriveFolderTree Tree { get; init; } = new(StringComparer.Ordinal);
+    internal DriveFolderTree Tree { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The Drive folders the upload creates, e.g. "2024/Summer" (below the Drive folder), parents first.</summary>
     public IReadOnlyList<string> FoldersToCreate()
@@ -71,8 +51,7 @@ public sealed class UploadPlan
         var seen = new HashSet<string>(Tree.Folders.Comparer);
         foreach (var item in ToUpload)
         {
-            var segments = new[] { TopFolderName }.Where(s => s.Length > 0)
-                .Concat(item.File.RelativePath.Split('/', StringSplitOptions.RemoveEmptyEntries)[..^1]).ToArray();
+            var segments = item.File.RelativePath.Split('/', StringSplitOptions.RemoveEmptyEntries)[..^1];
             for (var i = 1; i <= segments.Length; i++)
             {
                 var key = string.Join(DriveUploader.PathSeparator, segments[..i]);

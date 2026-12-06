@@ -1,6 +1,7 @@
 using System.Net;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
+using PhotoSift.Core.Import;
 using PhotoSift.Core.Upload;
 
 namespace PhotoSift.Tests;
@@ -37,13 +38,25 @@ public sealed class DriveUploadTests : IDisposable
         return Task.CompletedTask;
     }, chunkSize: chunkSize);
 
-    private Task<UploadPlan> PlanAsync(DriveUploader? uploader = null) =>
-        (uploader ?? Uploader()).PlanAsync(_drive, Local, Target);
+    /// <summary>
+    /// Plans uploading the photos in "Pixel 8", as Organize's Drive target does: each to its folder below the Drive
+    /// folder, in "Pixel 8" (or, <paramref name="intoFolder"/>, straight into the Drive folder).
+    /// </summary>
+    private async Task<UploadPlan> PlanAsync(DriveUploader? uploader = null, bool intoFolder = false, CancellationToken cancellationToken = default)
+    {
+        var files = new List<ImportItem>();
+        await foreach (var item in new FolderImportSource(Local).EnumerateAsync(null, cancellationToken))
+        {
+            files.Add(intoFolder ? item : item with { RelativePath = "Pixel 8/" + item.RelativePath });
+        }
+
+        return await (uploader ?? Uploader()).PlanFilesAsync(_drive, Local, Target, files, cancellationToken: cancellationToken);
+    }
 
     private async Task<UploadReport> UploadAsync(DriveUploader? uploader = null, CancellationToken cancellationToken = default)
     {
         uploader ??= Uploader();
-        var plan = await uploader.PlanAsync(_drive, Local, Target, cancellationToken: cancellationToken);
+        var plan = await PlanAsync(uploader, cancellationToken: cancellationToken);
         return await uploader.RunAsync(plan, cancellationToken: cancellationToken);
     }
 
@@ -72,21 +85,20 @@ public sealed class DriveUploadTests : IDisposable
     }
 
     [Fact]
-    public async Task Files_already_anywhere_in_the_Drive_folder_and_files_uploaded_before_are_skipped()
+    public async Task Files_already_anywhere_in_the_Drive_folder_are_skipped_also_once_uploaded()
     {
         var a = _temp.WriteImage("Pixel 8/a.jpg", seed: 1);
         _temp.WriteImage("Pixel 8/b.jpg", seed: 2);
         _drive.AddFile("renamed.jpg", _drive.AddFolder("2024", _photos), Md5Of(a));
 
         var first = await PlanAsync();
-        Assert.Equal(1, first.AlreadyOnDrive);
-        Assert.Equal(["b.jpg"], first.ToUpload.Select(i => i.File.RelativePath));
+        Assert.Single(first.AlreadyOnDriveItems);
+        Assert.Equal(["Pixel 8/b.jpg"], first.ToUpload.Select(i => i.File.RelativePath));
         await Uploader().RunAsync(first);
 
         var second = await PlanAsync();
         Assert.Empty(second.ToUpload);
-        Assert.Equal(1, second.UploadedBefore);
-        Assert.Equal(1, second.AlreadyOnDrive);
+        Assert.Equal(2, second.AlreadyOnDriveItems.Count);
     }
 
     [Fact]
@@ -98,7 +110,7 @@ public sealed class DriveUploadTests : IDisposable
         var plan = await PlanAsync();
 
         Assert.Single(plan.ToUpload);
-        Assert.Equal(1, plan.DuplicatesInFolder);
+        Assert.Single(plan.Identical);
     }
 
     [Fact]
@@ -153,7 +165,7 @@ public sealed class DriveUploadTests : IDisposable
         _drive.ChunkLatency = TimeSpan.FromMilliseconds(20);
         var uploader = new DriveUploader(_journal, parallelUploads: 1);
 
-        await uploader.RunAsync(await uploader.PlanAsync(_drive, Local, Target));
+        await uploader.RunAsync(await PlanAsync(uploader));
 
         Assert.Equal(1, _drive.MostChunksAtOnce);
     }
@@ -169,7 +181,7 @@ public sealed class DriveUploadTests : IDisposable
         using var cancel = new CancellationTokenSource();
         _drive.ChunkLatency = TimeSpan.FromMilliseconds(30);
         var uploader = Uploader();
-        var plan = await uploader.PlanAsync(_drive, Local, Target); // hashing first, so the cancel lands while sending (slow CI machines)
+        var plan = await PlanAsync(uploader); // hashing first, so the cancel lands while sending (slow CI machines)
         cancel.CancelAfter(TimeSpan.FromMilliseconds(100)); // a few chunks in: files are half sent
 
         var first = await uploader.RunAsync(plan, cancellationToken: cancel.Token);
@@ -199,7 +211,7 @@ public sealed class DriveUploadTests : IDisposable
         _drive.AddFile("IMG_0.jpg", summer, md5: "already-there");
 
         var uploader = Uploader();
-        var plan = await uploader.PlanAsync(_drive, Local, Target, intoFolder: true);
+        var plan = await PlanAsync(uploader, intoFolder: true);
         var report = await uploader.RunAsync(plan);
 
         Assert.Equal(2, report.UploadedCount);
@@ -219,8 +231,8 @@ public sealed class DriveUploadTests : IDisposable
         _drive.AddFile("IMG_2.jpg", _photos, md5: "another-photo");
 
         var uploader = Uploader();
-        var plan = await uploader.PlanAsync(_drive, Local, Target, intoFolder: true);
-        Assert.Equal(1, plan.AlreadyOnDrive);
+        var plan = await PlanAsync(uploader, intoFolder: true);
+        Assert.Single(plan.AlreadyOnDriveItems);
         await uploader.RunAsync(plan);
 
         Assert.Equal("My Drive/Photos/IMG_2 (2).jpg", _drive.PathOf(_drive.Find("IMG_2 (2).jpg")!.Id));
@@ -326,7 +338,7 @@ public sealed class DriveUploadTests : IDisposable
     {
         var path = _temp.WriteImage("Pixel 8/a.jpg", seed: 1);
         var uploader = Uploader();
-        var plan = await uploader.PlanAsync(_drive, Local, Target);
+        var plan = await PlanAsync(uploader);
         await File.AppendAllTextAsync(path, "changed");
 
         var report = await uploader.RunAsync(plan);

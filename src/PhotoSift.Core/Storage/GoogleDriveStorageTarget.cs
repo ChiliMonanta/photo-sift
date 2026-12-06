@@ -1,13 +1,12 @@
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Import;
-using PhotoSift.Core.Organize;
 using PhotoSift.Core.Upload;
 
 namespace PhotoSift.Core.Storage;
 
 /// <summary>
 /// A Google Drive folder as an Organize target (docs/storage-adapters.md §5): photos are uploaded (copied) into its
-/// folders and stay on this computer. It works through <see cref="DriveListing"/> and <see cref="DriveUploader"/>, so
+/// folders and stay on this computer. It reads Drive's folders itself and uploads with <see cref="DriveUploader"/>, so
 /// reading and uploading behave as they always have (SPEC §10): contents anywhere in the root are not sent again,
 /// identical photos are sent once, folders are created on upload, names never overwrite, uploads resume and are
 /// checked against Drive's MD5.
@@ -54,37 +53,74 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
 
     private IDriveApi Api => session.Api ?? throw new StorageException(StorageErrorKind.SignInRequired, "Google Drive is not connected.");
 
-    /// <summary>The root and all its subfolders, metadata only (names, sizes, Drive's MD5 and preview link).</summary>
+    /// <summary>
+    /// The root and all its subfolders, metadata only (names, sizes, Drive's MD5 and preview link). Folders are keyed
+    /// by their path below the root, ignoring case; Drive folders whose names differ only by case are read as one.
+    /// Shortcuts and files that are not photos or videos are left out.
+    /// </summary>
     public async Task<StorageListing> ReadAsync(
         StorageRoot root, IProgress<int>? filesRead, IList<string> problems, CancellationToken cancellationToken)
     {
-        DriveListing listing;
+        var readUtc = DateTime.UtcNow;
+        var folders = new Dictionary<string, (string Name, List<StorageEntry> Files)>(StringComparer.OrdinalIgnoreCase)
+        {
+            [string.Empty] = (string.Empty, []),
+        };
+        var pending = new Queue<(string Id, string Path)>([(root.RootId, string.Empty)]);
+        var visited = new HashSet<string>(StringComparer.Ordinal) { root.RootId };
+        int files = 0, withoutChecksum = 0;
         try
         {
-            listing = await DriveListing.ReadAsync(Api, root.RootId, filesRead, cancellationToken).ConfigureAwait(false);
+            while (pending.TryDequeue(out var current))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var folder = folders[current.Path];
+                foreach (var child in await Api.ListChildrenAsync(current.Id, foldersOnly: false, cancellationToken).ConfigureAwait(false))
+                {
+                    if (child.IsFolder)
+                    {
+                        if (!visited.Add(child.Id))
+                        {
+                            continue;
+                        }
+
+                        var path = current.Path.Length == 0 ? child.Name : $"{current.Path}/{child.Name}";
+                        if (!folders.ContainsKey(path))
+                        {
+                            folders[path] = (child.Name, []);
+                        }
+                        else
+                        {
+                            path = folders.Keys.First(k => string.Equals(k, path, StringComparison.OrdinalIgnoreCase)); // as first read
+                        }
+
+                        pending.Enqueue((child.Id, path));
+                    }
+                    else if (!child.IsShortcut && StorageMedia.IsMedia(child.Name, child.MimeType))
+                    {
+                        if (child.Md5Checksum is null)
+                        {
+                            withoutChecksum++;
+                        }
+
+                        folder.Files.Add(new StorageEntry(child.Id, current.Path, child.Name, child.Size ?? 0, child.ModifiedUtc,
+                            child.Md5Checksum is { } md5 ? ContentHash.Md5(md5) : null, child.ThumbnailLink));
+                        filesRead?.Report(++files);
+                    }
+                }
+            }
         }
         catch (Exception ex) when (Translate(ex) is { } error)
         {
             throw error;
         }
 
-        var withoutChecksum = 0;
-        var folders = listing.Folders.Values.Select(folder => new StorageFolder(folder.RelativePath, folder.Name, folder.Files.Select(file =>
-        {
-            if (file.Md5Checksum is null)
-            {
-                withoutChecksum++;
-            }
-
-            return new StorageEntry(file.Id, folder.RelativePath, file.Name, file.Size ?? 0, file.ModifiedUtc,
-                file.Md5Checksum is { } md5 ? ContentHash.Md5(md5) : null, file.ThumbnailLink);
-        }).ToList())).ToList();
         if (withoutChecksum > 0)
         {
             problems.Add($"{withoutChecksum:N0} file(s) in {root.DisplayPath} have no checksum in Google Drive, so they are never found by their contents.");
         }
 
-        var result = new StorageListing(root, listing.ReadUtc, folders);
+        var result = new StorageListing(root, readUtc, folders.Select(f => new StorageFolder(f.Key, f.Value.Name, f.Value.Files)).ToList());
         _lastListing = result;
         return result;
     }
