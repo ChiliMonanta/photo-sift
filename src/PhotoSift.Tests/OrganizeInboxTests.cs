@@ -238,7 +238,7 @@ public sealed class OrganizeInboxTests : IDisposable
         var vm = await OpenAsync();
 
         Assert.Null(vm.Inbox);
-        Assert.Contains("the Inbox folder is the photo folder itself", vm.InboxNote);
+        Assert.Contains("its folder is the photo folder", vm.InboxNote);
         Assert.Equal("Photos", vm.Folders.Single(f => !f.IsSpecial).Name);
     }
 

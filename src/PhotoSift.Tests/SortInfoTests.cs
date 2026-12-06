@@ -163,7 +163,7 @@ public sealed class SortInfoTests : IDisposable
             return Task.FromResult(_linkOpens);
         });
         _picker.Next = [_temp.PathOf("Photos")];
-        await vm.ChangeLibraryCommand.ExecuteAsync(null);
+        await vm.AddPhotoFolderCommand.ExecuteAsync(null);
         var inbox = vm.AllFolders.Single(f => f.DisplayPath == "Photos/Inbox");
         vm.SelectedFolder = inbox;
         for (var i = 0; i < 100 && vm.Photos.Count != inbox.PhotoCount; i++)

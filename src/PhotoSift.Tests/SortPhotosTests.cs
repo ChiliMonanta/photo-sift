@@ -233,7 +233,7 @@ public sealed class SortViewModelTests : IDisposable
     {
         var vm = new SortViewModel(new PhotoSorter(), _picker, new ThumbnailLoader(), _settings);
         _picker.Next = [_temp.PathOf("Photos")];
-        await vm.ChangeLibraryCommand.ExecuteAsync(null);
+        await vm.AddPhotoFolderCommand.ExecuteAsync(null);
         return vm;
     }
 
@@ -256,7 +256,7 @@ public sealed class SortViewModelTests : IDisposable
 
         Assert.Equal(["Photos", "Photos/Inbox", "Photos/Trips"], vm.AllFolders.Select(f => f.DisplayPath));
         Assert.Equal("Inbox (3)", Folder(vm, "Photos/Inbox").Label);
-        Assert.Equal(_temp.PathOf("Photos"), _settings.Values["sort.library"]);
+        Assert.Contains("Photos", _settings.Values["organize.photoFolders"]);
     }
 
     [Fact]
@@ -410,7 +410,7 @@ public sealed class SortViewModelTests : IDisposable
         var trash = new FakeTrashService();
         var vm = new SortViewModel(new PhotoSorter(trash: trash), _picker, new ThumbnailLoader(), _settings);
         _picker.Next = [_temp.PathOf("Photos")];
-        await vm.ChangeLibraryCommand.ExecuteAsync(null);
+        await vm.AddPhotoFolderCommand.ExecuteAsync(null);
         await SelectFolderAsync(vm, Folder(vm, "Photos/Inbox"));
 
         await vm.DeleteFolderCommand.ExecuteAsync(null);
@@ -436,7 +436,7 @@ public sealed class SortViewModelTests : IDisposable
         var trash = new FakeTrashService();
         var vm = new SortViewModel(new PhotoSorter(trash: trash), _picker, new ThumbnailLoader(), _settings);
         _picker.Next = [_temp.PathOf("Photos")];
-        await vm.ChangeLibraryCommand.ExecuteAsync(null);
+        await vm.AddPhotoFolderCommand.ExecuteAsync(null);
         vm.SelectedFolder = Folder(vm, "Photos/Trips");
 
         await vm.DeleteFolderCommand.ExecuteAsync(null);

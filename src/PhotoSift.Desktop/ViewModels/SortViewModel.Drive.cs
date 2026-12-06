@@ -86,11 +86,11 @@ public sealed partial class SortViewModel
 
     // ---- Choosing the Drive folder ---------------------------------------------------------
 
-    /// <summary>Chooses the Drive folder shown in the tree (remembered per photo folder and Google account).</summary>
+    /// <summary>Chooses the Drive folder shown in the tree (remembered per Google account).</summary>
     [RelayCommand(CanExecute = nameof(CanChangeDriveFolder))]
     private async Task ChangeDriveFolderAsync()
     {
-        if (_drive is null || LibraryFolder is not { } library)
+        if (_drive is null)
         {
             return;
         }
@@ -102,15 +102,20 @@ public sealed partial class SortViewModel
             return;
         }
 
-        _settings?.SetSetting(PairingKey(choice.AccountId, library),
+        _settings?.SetSetting(PairingKey(choice.AccountId),
             JsonSerializer.Serialize(new RememberedPairing(choice.FolderId, choice.DisplayPath)));
         _listing = null;
         await UpdateDriveStatusAsync(readDrive: true);
     }
 
-    private bool CanChangeDriveFolder() => _drive?.Session.Account is not null && LibraryFolder is not null;
+    private bool CanChangeDriveFolder() => _drive?.Session.Account is not null;
 
-    partial void OnDriveFolderChanged(StorageRoot? value) => NotifyOutboxCommands();
+    partial void OnDriveFolderChanged(StorageRoot? value)
+    {
+        NotifyOutboxCommands();
+        OnPropertyChanged(nameof(IsEmpty));
+        RefreshCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>Called when Google Drive is connected or disconnected: reads Drive again, or hides the Drive part.</summary>
     public Task OnDriveConnectionChangedAsync()
@@ -128,13 +133,14 @@ public sealed partial class SortViewModel
         await UpdateDriveStatusAsync(readDrive: _listing is null || DateTime.UtcNow - _listing.ReadUtc > DriveListingLifetime);
     }
 
-    private static string PairingKey(string account, string library) => $"{PairingSetting}:{account}:{PathUtil.Normalize(library)}";
+    /// <summary>Saved under the scope, as when it was chosen per photo folder (see SortViewModel.Sources).</summary>
+    private string PairingKey(string account) => $"{PairingSetting}:{account}:{(Scope.Length == 0 ? string.Empty : PathUtil.Normalize(Scope))}";
 
     /// <summary>The Drive folder chosen for the photo folder, as a root of the Drive target; null without one (or without the target).</summary>
     private StorageRoot? LoadPairing()
     {
-        if (_drive is not { Target: { } target } || _drive.Session.Account is not { } account || LibraryFolder is not { } library ||
-            _settings?.GetSetting(PairingKey(account.PermissionId, library)) is not { } json)
+        if (_drive is not { Target: { } target } || _drive.Session.Account is not { } account ||
+            _settings?.GetSetting(PairingKey(account.PermissionId)) is not { } json)
         {
             return null;
         }
@@ -175,15 +181,14 @@ public sealed partial class SortViewModel
     {
         DriveFolder = LoadPairing();
         ChangeDriveFolderCommand.NotifyCanExecuteChanged();
-        if (_drive is not { Target: { } target } drive || drive.Session.Account is not { } account ||
-            LibraryFolder is not { } library || DriveFolder is not { } root)
+        if (_drive is not { Target: { } target } drive || drive.Session.Account is not { } account || DriveFolder is not { } root)
         {
             ClearDriveStatus();
             DriveStatusText = string.Empty;
             return;
         }
 
-        OpenOutbox(library);
+        OpenOutbox();
         var token = run.Token;
         IsComparing = true;
 
@@ -231,14 +236,9 @@ public sealed partial class SortViewModel
             // Only a target that lists contents can say whether it has a photo, and only by the hash it compares.
             var match = inbox is null || !target.Capabilities.ListingIncludesHashes || target.Capabilities.HashKind != _contentHasher.Kind
                 ? null
-                : await Task.Run(() => StorageMirror.MatchAsync(UnplacedInboxFiles(inbox, library), current, _contentHasher, drive.Cache, hashed, token), token);
+                : await Task.Run(() => StorageMirror.MatchAsync(UnplacedInboxFiles(inbox), current, _contentHasher, drive.Cache, hashed, token), token);
             token.ThrowIfCancellationRequested();
             step = Step.Done;
-            if (!PathUtil.Comparer.Equals(library, LibraryFolder ?? string.Empty))
-            {
-                return; // another photo folder was chosen meanwhile
-            }
-
             _inboxMatch = match;
             MergeDrivePhotos();
             var photos = current.Folders.Values.Sum(f => f.Files.Count);
@@ -307,7 +307,7 @@ public sealed partial class SortViewModel
     // ---- The Drive part of the tree ----------------------------------------------------------
 
     /// <summary>The photo folder on this computer (the tree's root below the Inbox and the Outbox).</summary>
-    private SortFolderViewModel? Library => Folders.FirstOrDefault(f => !f.IsSpecial && !f.IsDrive);
+    private SortFolderViewModel? Library => Folders.FirstOrDefault(f => !f.IsSpecial && !f.IsDrive) ?? Inbox;
 
     /// <summary>The Drive folder's row in the tree, or null before it is read.</summary>
     private SortFolderViewModel? DriveRoot => Folders.FirstOrDefault(f => f.IsDrive);

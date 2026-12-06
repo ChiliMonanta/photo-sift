@@ -26,7 +26,7 @@ public sealed class SortSelectionTests : IDisposable
     {
         var picker = new Picker { Next = [_temp.PathOf("Photos")] };
         _vm = new SortViewModel(new PhotoSorter(trash: _trash), picker, new ThumbnailLoader(), new Settings());
-        await _vm.ChangeLibraryCommand.ExecuteAsync(null);
+        await _vm.AddPhotoFolderCommand.ExecuteAsync(null);
         _vm.SelectedFolder = _vm.AllFolders.Single(f => f.Name == "Inbox");
         for (var i = 0; i < 100 && _vm.Photos.Count < 8; i++)
         {
@@ -188,7 +188,7 @@ public sealed class SortSelectionTests : IDisposable
     {
         var picker = new Picker { Next = [_temp.PathOf("Photos")] };
         var vm = new SortViewModel(new PhotoSorter(), picker, new ThumbnailLoader(), new Settings());
-        await vm.ChangeLibraryCommand.ExecuteAsync(null);
+        await vm.AddPhotoFolderCommand.ExecuteAsync(null);
         vm.SelectedFolder = vm.AllFolders.Single(f => f.Name == "Inbox");
         for (var i = 0; i < 100 && vm.Photos.Count < 8; i++)
         {

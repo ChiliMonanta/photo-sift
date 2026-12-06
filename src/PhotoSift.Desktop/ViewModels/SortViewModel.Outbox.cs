@@ -23,7 +23,6 @@ public sealed partial class SortViewModel
     internal const string OutboxPath = "\u0001outbox";
 
     private Outbox? _outbox;
-    private string? _outboxLibrary;
     // The targets: the one that moves photos into the photo folder, and how local photos are hashed to compare.
     private readonly IStorageTarget _localTarget;
     private readonly IContentHasher _contentHasher;
@@ -65,23 +64,17 @@ public sealed partial class SortViewModel
 
     partial void OnIsComparingChanged(bool value) => NotifyOutboxCommands();
 
-    /// <summary>The Outbox of the photo folder.</summary>
-    private void OpenOutbox(string library)
+    /// <summary>The Outbox: one queue for every folder in Organize.</summary>
+    private void OpenOutbox()
     {
-        if (_outbox is null || !PathUtil.Comparer.Equals(_outboxLibrary ?? string.Empty, library))
-        {
-            _outbox = new Outbox(_settings, library);
-            _outboxLibrary = library;
-            _lastPlacement = null;
-        }
-
+        _outbox ??= new Outbox(_settings, Scope);
         UpdateOutboxRow();
     }
 
     // ---- The Outbox's roots (the photo folder on this computer, and the Drive folder in the tree) ------------
 
     /// <summary>The photo folder as a storage root: photos dropped on its folders are moved there.</summary>
-    private StorageRoot? LocalRoot => LibraryFolder is { } library ? LocalStorageTarget.RootFor(library) : null;
+
 
     /// <summary>The Drive folder in the tree as a storage root: photos dropped on its folders are uploaded there.</summary>
     private StorageRoot? DriveStorageRoot => DriveFolder;
@@ -195,8 +188,8 @@ public sealed partial class SortViewModel
         .Select(PlacedPhoto).ToList();
 
     /// <summary>The Inbox's photos and videos that are not in the Outbox (sorted already).</summary>
-    private List<FileInfo> UnplacedInboxFiles(string inbox, string library, List<string>? problems = null) =>
-        ListInboxFiles(inbox, library, problems).Where(f => _outbox?.Contains(f.FullName) != true).ToList();
+    private List<FileInfo> UnplacedInboxFiles(string inbox, List<string>? problems = null) =>
+        ListInboxFiles(inbox, PhotoFolders.ToList(), problems).Where(f => _outbox?.Contains(f.FullName) != true).ToList();
 
     /// <summary>A folder on this computer for people: its path in the tree, e.g. "Photos/2024/Summer".</summary>
     private string LocalFolderName(string path) =>
@@ -227,7 +220,8 @@ public sealed partial class SortViewModel
         }
         else
         {
-            outbox.Place(queued.Select(p => p.Path), LocalRoot!, StoragePaths.RelativeFolderOf(LibraryFolder!, target.Path));
+            var root = LocalRootFor(target.Path);
+            outbox.Place(queued.Select(p => p.Path), root, StoragePaths.RelativeFolderOf(root.RootId, target.Path));
         }
 
         // Sorted once: the photos leave the folder shown (they show in the folder they go to, and in the Outbox).
@@ -266,7 +260,7 @@ public sealed partial class SortViewModel
             return;
         }
 
-        var files = await Task.Run(() => ListInboxFiles(folder.Path, LibraryFolder ?? folder.Path, problems: null)
+        var files = await Task.Run(() => ListInboxFiles(folder.Path, PhotoFolders.ToList(), problems: null)
             .Where(f => !IsInside(f.FullName, Inbox?.Path, folder.Path))
             .ToList());
         var top = target.DriveRelative.Length == 0 ? folder.Name : $"{target.DriveRelative}/{folder.Name}";
@@ -300,12 +294,11 @@ public sealed partial class SortViewModel
     }
 
     /// <summary>
-    /// Whether a file is an Inbox photo: in the Inbox folder, and not in the photo folder (which can be inside it). Only
+    /// Whether a file is an Inbox photo: in the Inbox folder, and not in a photo folder (one can be inside it). Only
     /// Inbox folders that this empties go to the trash, never photo folder folders.
     /// </summary>
     private bool IsInInboxOnly(string file) =>
-        Inbox is { } inbox && PathUtil.IsInFolder(file, inbox.Path) &&
-        !(LibraryFolder is { } library && (PathUtil.IsInFolder(file, library) || PathUtil.Comparer.Equals(Path.GetDirectoryName(file) ?? string.Empty, PathUtil.Normalize(library))));
+        Inbox is { } inbox && PathUtil.IsInFolder(file, inbox.Path) && PhotoFolderOf(Path.GetDirectoryName(file) ?? file) is null;
 
     /// <summary>Whether a file is inside a folder that is not part of <paramref name="root"/> (the Inbox inside it).</summary>
     private static bool IsInside(string file, string? folder, string root) =>
@@ -322,9 +315,9 @@ public sealed partial class SortViewModel
 
         outbox.Restore(last);
         OutboxChanged();
-        if (Inbox is { } inbox && LibraryFolder is { } library)
+        if (Inbox is { } inbox)
         {
-            inbox.PhotoCount = UnplacedInboxFiles(inbox.Path, library).Count;
+            inbox.PhotoCount = UnplacedInboxFiles(inbox.Path).Count;
         }
 
         PhotosTask = LoadPhotosAsync(SelectedFolder);
@@ -346,9 +339,9 @@ public sealed partial class SortViewModel
             _lastMove = null;
             _outbox?.Remove(queued.Select(p => p.Path));
             OutboxChanged();
-            if (Inbox is { } inbox && LibraryFolder is { } library)
+            if (Inbox is { } inbox)
             {
-                inbox.PhotoCount = UnplacedInboxFiles(inbox.Path, library).Count;
+                inbox.PhotoCount = UnplacedInboxFiles(inbox.Path).Count;
             }
 
             PhotosTask = LoadPhotosAsync(SelectedFolder);
@@ -529,16 +522,12 @@ public sealed partial class SortViewModel
     // The plans of the open review, one per target and root.
     private readonly List<(IStorageTarget Target, TransferPlan Plan)> _reviewPlans = [];
 
-    /// <summary>The roots the queue runs to now: the photo folder (and folders saved by older versions) on this computer, and the Drive folder in the tree.</summary>
+    /// <summary>The roots the queue runs to now: the folders on this computer photos wait to move into (the photo folders, and folders saved by older versions), and the Drive folder in the tree.</summary>
     private IEnumerable<(IStorageTarget Target, StorageRoot Root)> QueueRoots()
     {
-        if (LocalRoot is { } local)
+        foreach (var rootId in Moves.Select(i => i.RootId).Distinct(PathUtil.Comparer))
         {
-            yield return (_localTarget, local);
-            foreach (var rootId in Moves.Select(i => i.RootId).Distinct(PathUtil.Comparer).Where(r => !PathUtil.Comparer.Equals(r, local.RootId)))
-            {
-                yield return (_localTarget, LocalStorageTarget.RootFor(rootId));
-            }
+            yield return (_localTarget, LocalStorageTarget.RootFor(rootId));
         }
 
         if (_drive?.Target is { } remote && DriveStorageRoot is { } driveRoot)
@@ -1015,9 +1004,9 @@ public sealed partial class SortViewModel
         var uploaded = UploadedItems.Select(i => i.LocalPath).ToList();
         outbox.Remove(uploaded);
         OutboxChanged();
-        if (Inbox is { } inbox && LibraryFolder is { } library)
+        if (Inbox is { } inbox)
         {
-            inbox.PhotoCount = UnplacedInboxFiles(inbox.Path, library).Count;
+            inbox.PhotoCount = UnplacedInboxFiles(inbox.Path).Count;
         }
 
         StatusText = $"Cleared {uploaded.Count:N0} uploaded photo(s) from the Outbox. They stay on this computer.";
@@ -1076,9 +1065,9 @@ public sealed partial class SortViewModel
         outbox.Clear();
         _lastPlacement = null;
         OutboxChanged();
-        if (Inbox is { } inbox && LibraryFolder is { } library)
+        if (Inbox is { } inbox)
         {
-            inbox.PhotoCount = UnplacedInboxFiles(inbox.Path, library).Count;
+            inbox.PhotoCount = UnplacedInboxFiles(inbox.Path).Count;
         }
 
         StatusText = $"Emptied the Outbox: {count:N0} photo(s) taken out. Nothing on this computer or in Google Drive was changed.";

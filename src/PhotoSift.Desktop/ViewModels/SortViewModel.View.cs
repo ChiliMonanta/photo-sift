@@ -4,8 +4,8 @@ using PhotoSift.Core;
 namespace PhotoSift.Desktop.ViewModels;
 
 /// <summary>
-/// Where the user was in the folder tree: the selected folder and the open folders are remembered per
-/// photo folder (as paths relative to it), so the tree opens the same way at the next start.
+/// Where the user was in the folder tree: the selected folder and the open folders are remembered (folders in the
+/// scope's folder relative to it, as before, others in full), so the tree opens the same way at the next start.
 /// </summary>
 public sealed partial class SortViewModel
 {
@@ -14,26 +14,21 @@ public sealed partial class SortViewModel
     // Open folders read from the settings at start-up; used once, by the first reading of the tree.
     private HashSet<string>? _restoredExpanded;
 
-    /// <summary>Reads the photo folder's tree, opening the folders and selecting the folder of the last run.</summary>
+    /// <summary>Reads the tree, opening the folders and selecting the folder of the last run.</summary>
     public Task InitializeAsync()
     {
-        if (LibraryFolder is not { } library)
-        {
-            return Task.CompletedTask;
-        }
-
         string? select = null;
-        if (_settings?.GetSetting(ViewSettingPrefix + library) is { Length: > 0 } json)
+        if (_settings?.GetSetting(ViewSettingPrefix + Scope) is { Length: > 0 } json)
         {
             try
             {
                 if (JsonSerializer.Deserialize<RememberedView>(json) is { } view)
                 {
                     select = view.Inbox ? InboxFolderPath
-                        : view.Selected is { } selected ? selected == OutboxPath || IsDrivePath(selected) ? selected : InLibrary(library, selected)
+                        : view.Selected is { } selected ? selected == OutboxPath || IsDrivePath(selected) ? selected : Restored(selected)
                         : null;
                     _restoredExpanded = (view.Expanded ?? [])
-                        .Select(relative => IsDrivePath(relative) ? relative : InLibrary(library, relative))
+                        .Select(relative => IsDrivePath(relative) ? relative : Restored(relative))
                         .OfType<string>()
                         .ToHashSet(PathUtil.Comparer);
                 }
@@ -44,7 +39,7 @@ public sealed partial class SortViewModel
             }
         }
 
-        return LoadTreeAsync(select ?? library);
+        return LoadTreeAsync(select ?? PhotoFolders.FirstOrDefault());
     }
 
     /// <summary>
@@ -53,19 +48,19 @@ public sealed partial class SortViewModel
     /// </summary>
     public void RememberView()
     {
-        if (_settings is null || LibraryFolder is not { } library || SelectedFolder is not { IsNew: false } selected ||
+        if (_settings is null || SelectedFolder is not { IsNew: false } selected ||
             AllFolders.Count == 0)
         {
             return;
         }
 
         var view = new RememberedView(
-            selected.IsInbox ? null : selected.IsOutbox || selected.IsDrive ? selected.Path : Path.GetRelativePath(library, selected.Path),
+            selected.IsInbox ? null : selected.IsOutbox || selected.IsDrive ? selected.Path : ToSaved(selected.Path),
             AllFolders.Where(f => f.IsExpanded && f.Parent is not null && !f.IsNew)
-                .Select(f => f.IsDrive ? f.Path : Path.GetRelativePath(library, f.Path))
+                .Select(f => f.IsDrive ? f.Path : ToSaved(f.Path))
                 .ToArray(),
             selected.IsInbox);
-        _settings.SetSetting(ViewSettingPrefix + library, JsonSerializer.Serialize(view));
+        _settings.SetSetting(ViewSettingPrefix + Scope, JsonSerializer.Serialize(view));
     }
 
     /// <summary>Folders opened at start-up: the remembered ones, the first time the tree is read.</summary>
@@ -78,24 +73,12 @@ public sealed partial class SortViewModel
         }
     }
 
-    /// <summary>The full path of a remembered relative path, or null when it would point outside the photo folder.</summary>
-    private static string? InLibrary(string library, string relative)
-    {
-        if (Path.IsPathRooted(relative))
-        {
-            return null;
-        }
+    /// <summary>The full path of a remembered folder, or null when it is not in a photo folder (any more).</summary>
+    private string? Restored(string saved) =>
+        FromSaved(saved) is { } full && PhotoFolderOf(full) is not null ? Path.GetFullPath(full) : null;
 
-        var full = Path.GetFullPath(Path.Combine(library, relative));
-        var root = Path.GetFullPath(library);
-        return PathUtil.Comparer.Equals(Path.TrimEndingDirectorySeparator(full), Path.TrimEndingDirectorySeparator(root)) ||
-               PathUtil.IsInFolder(full, root)
-            ? full
-            : null;
-    }
-
-    /// <param name="Selected">The selected folder, relative to the photo folder ("." for the photo folder itself).</param>
-    /// <param name="Expanded">The open folders below the photo folder, relative to it.</param>
-    /// <param name="Inbox">The Inbox was selected (it is not in the photo folder, so it has no relative path).</param>
+    /// <param name="Selected">The selected folder (see ToSaved; "." for the scope's folder itself).</param>
+    /// <param name="Expanded">The open folders below the photo folders (see ToSaved).</param>
+    /// <param name="Inbox">The Inbox was selected (it is not in a photo folder).</param>
     private sealed record RememberedView(string? Selected, string[]? Expanded, bool Inbox = false);
 }

@@ -6,9 +6,9 @@ using PhotoSift.Core.Import;
 namespace PhotoSift.Desktop.ViewModels;
 
 /// <summary>
-/// The Inbox in Organize: a folder the user chooses (at first the import destination), shown at the top of the tree
-/// with all photos and videos in it and its subfolders (where phone imports land), except the library's and the ones
-/// placed in Google Drive folders. Photos are sorted by moving them out of it or placing them in Drive folders;
+/// The Inbox in Organize (optional): a folder the user chooses (at first the import destination), shown at the top of
+/// the tree as one flat view of all photos and videos in it and its subfolders (where phone imports land), except the
+/// photo folders' and the queued ones. Photos are sorted by moving them out of it or placing them in Drive folders;
 /// folders inside it left empty go to the trash, never the Inbox folder itself or a folder holding the library.
 /// </summary>
 public sealed partial class SortViewModel
@@ -18,7 +18,8 @@ public sealed partial class SortViewModel
     private readonly Func<string?>? _inboxFolder;
 
     /// <summary>The Inbox folder: the one chosen in Organize, or else the import destination.</summary>
-    private string? InboxFolderPath => _settings?.GetSetting(InboxSetting) is { Length: > 0 } chosen ? chosen : _inboxFolder?.Invoke();
+    private string? InboxFolderPath => _settings?.GetSetting(InboxRemovedSetting) == "1" ? null
+        : _settings?.GetSetting(InboxSetting) is { Length: > 0 } chosen ? chosen : _inboxFolder?.Invoke();
 
     /// <summary>The Inbox folder, for the header.</summary>
     public string InboxFolderText => InboxFolderPath ?? "Not chosen. Click Change… to choose the folder with the photos to sort.";
@@ -34,7 +35,10 @@ public sealed partial class SortViewModel
         }
 
         _settings.SetSetting(InboxSetting, folder);
+        _settings.SetSetting(InboxRemovedSetting, string.Empty);
+        HasInboxFolder = true;
         OnPropertyChanged(nameof(InboxFolderText));
+        OnPropertyChanged(nameof(IsEmpty));
         await LoadTreeAsync(folder, keepStatus: true);
         await UpdateDriveStatusAsync();
     }
@@ -68,12 +72,12 @@ public sealed partial class SortViewModel
 
     private async Task RefreshInboxCoreAsync()
     {
-        if (IsBusy || LibraryFolder is not { } library)
+        if (IsBusy)
         {
             return;
         }
 
-        var (path, note) = ResolveInbox(library);
+        var (path, note) = ResolveInbox();
         if (!PathUtil.Comparer.Equals(path ?? string.Empty, Inbox?.Path ?? string.Empty) || note != InboxNote)
         {
             await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true);
@@ -85,7 +89,7 @@ public sealed partial class SortViewModel
             return;
         }
 
-        var count = await Task.Run(() => UnplacedInboxFiles(inbox.Path, library).Count);
+        var count = await Task.Run(() => UnplacedInboxFiles(inbox.Path).Count);
         if (count != inbox.PhotoCount && !IsBusy)
         {
             inbox.PhotoCount = count;
@@ -97,7 +101,7 @@ public sealed partial class SortViewModel
     }
 
     /// <summary>The Inbox folder to show, or null with why not (null when there is nothing to say).</summary>
-    private (string? Path, string? Note) ResolveInbox(string library)
+    private (string? Path, string? Note) ResolveInbox()
     {
         OnPropertyChanged(nameof(InboxFolderText));
         if (InboxFolderPath is not { Length: > 0 } folder)
@@ -106,23 +110,23 @@ public sealed partial class SortViewModel
         }
 
         var inbox = PathUtil.Normalize(folder);
-        if (PathUtil.Comparer.Equals(inbox, PathUtil.Normalize(library)))
+        if (PhotoFolders.FirstOrDefault(f => PathUtil.Comparer.Equals(inbox, PathUtil.Normalize(f))) is { } same)
         {
-            return (null, "The Inbox is not shown: the Inbox folder is the photo folder itself. " +
-                          "Click Change… next to the Inbox to choose another folder.");
+            return (null, $"The Inbox is not shown: its folder is the photo folder {same}. " +
+                          "Choose another folder for the Inbox with + Add → Inbox….");
         }
 
         return Directory.Exists(inbox) ? (inbox, null) : (null, null); // nothing imported yet
     }
 
     /// <summary>
-    /// The photos and videos in the Inbox and its subfolders, except the library's (when the library is inside
-    /// the Inbox). Hidden and system folders and files, and symbolic links, are skipped, as in the tree.
+    /// The photos and videos in the Inbox and its subfolders, except the photo folders' (those inside the Inbox).
+    /// Hidden and system folders and files, and symbolic links, are skipped, as in the tree.
     /// </summary>
-    internal static List<FileInfo> ListInboxFiles(string inbox, string library, List<string>? problems)
+    internal static List<FileInfo> ListInboxFiles(string inbox, IEnumerable<string> photoFolders, List<string>? problems)
     {
         var files = new List<FileInfo>();
-        var libraryPath = PathUtil.Normalize(library);
+        var excluded = photoFolders.Select(PathUtil.Normalize).ToHashSet(PathUtil.Comparer);
         var folders = new Stack<DirectoryInfo>();
         folders.Push(new DirectoryInfo(inbox));
         while (folders.Count > 0)
@@ -140,7 +144,7 @@ public sealed partial class SortViewModel
 
                     if (entry is DirectoryInfo subfolder)
                     {
-                        if (!PathUtil.Comparer.Equals(PathUtil.Normalize(subfolder.FullName), libraryPath))
+                        if (!excluded.Contains(PathUtil.Normalize(subfolder.FullName)))
                         {
                             folders.Push(subfolder);
                         }
@@ -163,7 +167,7 @@ public sealed partial class SortViewModel
     /// <summary>After photos left the Inbox (moved or to the trash), moves the Inbox folders this emptied to the trash.</summary>
     private async Task TrashEmptiedInboxFoldersAsync(SortFolderViewModel source, IEnumerable<string> removedFiles)
     {
-        if (!source.IsInbox || LibraryFolder is not { } library)
+        if (!source.IsInbox)
         {
             return;
         }
@@ -176,7 +180,7 @@ public sealed partial class SortViewModel
 
         try
         {
-            foreach (var problem in await _sorter.MoveEmptiedFoldersToTrashAsync(source.Path, folders, [library]))
+            foreach (var problem in await _sorter.MoveEmptiedFoldersToTrashAsync(source.Path, folders, [.. PhotoFolders]))
             {
                 AddProblem(problem);
             }

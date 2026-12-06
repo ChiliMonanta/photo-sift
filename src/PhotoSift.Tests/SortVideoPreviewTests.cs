@@ -28,7 +28,7 @@ public sealed class SortVideoPreviewTests : IDisposable
     {
         var picker = new Picker { Next = [_temp.PathOf("Photos")] };
         _vm = new SortViewModel(new PhotoSorter(), picker, new ThumbnailLoader(system: system), new Settings(), launcher: _launcher);
-        await _vm.ChangeLibraryCommand.ExecuteAsync(null);
+        await _vm.AddPhotoFolderCommand.ExecuteAsync(null);
         _vm.SelectedFolder = _vm.AllFolders.Single(f => f.Name == "Inbox");
         for (var i = 0; i < 100 && _vm.Photos.Count < 3; i++)
         {

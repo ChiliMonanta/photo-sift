@@ -267,10 +267,17 @@ public partial class MainWindow : Window
     /// <summary>The star next to a folder: adds it to or removes it from favorites, without selecting it.</summary>
     private void OnFolderStarClick(object? sender, RoutedEventArgs e)
     {
-        if (Sort is { } sort && e.Source is Button { DataContext: SortFolderViewModel folder } button && button.Classes.Contains("folderStar"))
+        if (Sort is { } sort && e.Source is Button { DataContext: SortFolderViewModel folder } button && button.Classes.Contains("folderMore"))
+        {
+            // ⋯ on the Inbox or a photo folder: its menu (the tree's, which acts on the selected folder)
+            e.Handled = true;
+            sort.SelectedFolder = folder;
+            SortFolderTree.ContextMenu?.Open(button);
+        }
+        else if (Sort is { } favorites && e.Source is Button { DataContext: SortFolderViewModel starred } star && star.Classes.Contains("folderStar"))
         {
             e.Handled = true;
-            sort.ToggleFavorite(folder);
+            favorites.ToggleFavorite(starred);
         }
     }
 
