@@ -319,26 +319,33 @@
       <TabItem Header="2 · Find duplicates">
         <DockPanel Margin="8">
 
-          <!-- Google Drive -->
-          <Panel DockPanel.Dock="Top" Margin="0,0,0,12" IsVisible="{Binding HasDrive}">
-            <views:DriveBar DataContext="{Binding Drive}" />
-          </Panel>
-
           <!-- Folder selection: one list; ★ marks the master folders -->
           <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,12">
             <DockPanel>
               <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,8">
                 <DockPanel>
                   <views:TipToggle DockPanel.Dock="Right" Key="duplicates.master" />
+                  <!-- + Add: a folder on this computer or in cloud storage (Google Drive for now), as in Organize -->
+                  <Button DockPanel.Dock="Right" x:Name="DuplicatesAddButton" Content="+ Add" Margin="0,0,8,0" Padding="8,2"
+                          VerticalAlignment="Center" ToolTip.Tip="Add a folder to scan: on this computer, or in Google Drive">
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="Folder on this computer…" Command="{Binding AddFoldersCommand}"
+                                  ToolTip.Tip="One or more folders on this computer, scanned with their subfolders" />
+                        <MenuItem Header="{Binding Drive.AddFolderMenuText, FallbackValue=''}" Command="{Binding Drive.BrowseCommand, FallbackValue={x:Null}}"
+                                  IsVisible="{Binding HasDrive}"
+                                  ToolTip.Tip="A folder in your My Drive, scanned with its subfolders by Google Drive's checksums (nothing is downloaded). Add it as a master folder (★) there or with ☆ in the list." />
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
                   <TextBlock Classes="heading" Text="Folders to scan" VerticalAlignment="Center" />
                 </DockPanel>
                 <views:Tip Key="duplicates.master"
                            Text="Every folder in the list is scanned. Click ☆ to make a folder a master folder (★): in groups with a copy in a master folder, all copies outside the master folders are marked for deletion. Groups without a master copy are not changed." />
               </StackPanel>
-              <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                <Button Content="Add folders…" Command="{Binding AddFoldersCommand}" />
+              <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0"
+                          IsVisible="{Binding HasMasterFolders}">
                 <Button Content="Apply master folders again" Command="{Binding ApplyMasterFoldersCommand}"
-                        IsVisible="{Binding HasMasterFolders}"
                         ToolTip.Tip="Marks the copies outside the master folders again, also ones you unmarked." />
               </StackPanel>
               <Panel>
@@ -359,7 +366,7 @@
                     </DataTemplate>
                   </ListBox.ItemTemplate>
                 </ListBox>
-                <TextBlock Text="No folders yet. Add folders on this computer, or Google Drive folders with Browse Google Drive…."
+                <TextBlock Text="No folders yet. Add folders on this computer or in Google Drive with + Add."
                            Classes="muted" Margin="12" TextWrapping="Wrap" IsHitTestVisible="False"
                            IsVisible="{Binding !FolderRows.Count}" />
               </Panel>
