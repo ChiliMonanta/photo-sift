@@ -40,11 +40,17 @@ public sealed partial class SortViewModel : ObservableObject
     /// <param name="launcher">Opens a photo or video in the app the operating system uses for it (double-click, Enter).</param>
     /// <param name="inboxFolder">The Inbox: the import destination, read each time the tree is read (it can change).</param>
     /// <param name="drive">Google Drive, to compare the library with its paired Drive folder; null where Drive is not available.</param>
+    /// <param name="targets">
+    /// The storage targets; the one that moves photos (a folder on this computer) is used for the photo folder. Without
+    /// one, a folder on this computer through <paramref name="sorter"/>.
+    /// </param>
     public SortViewModel(PhotoSorter sorter, IFolderPicker folderPicker, ThumbnailLoader thumbnails, ISettingsStore? settings = null,
         Func<Uri, Task<bool>>? openLink = null, IFileLauncher? launcher = null, Func<string?>? inboxFolder = null,
-        OrganizeDrive? drive = null)
+        OrganizeDrive? drive = null, StorageTargets? targets = null)
     {
         _drive = drive;
+        _localTarget = targets?.All.FirstOrDefault(t => t.Capabilities.Mode == TransferMode.Move) ?? new LocalStorageTarget(sorter);
+        _contentHasher = new Md5ContentHasher(drive?.Hasher);
         _inboxFolder = inboxFolder;
         _sorter = sorter;
         _folderPicker = folderPicker;
@@ -894,7 +900,7 @@ public sealed partial class SortViewModel : ObservableObject
         OnPropertyChanged(nameof(HasProblems));
         try
         {
-            var report = await Task.Run(() => _sorter.Move(selected.Select(p => p.Path).ToList(), target.Path));
+            var report = await MoveNowAsync(selected.Select(p => p.Path).ToList(), target.Path);
             _lastMove = report.Moved.Count > 0 ? report : null;
             _lastPlacement = null;
             _outbox?.Moved(report.Moved.Select(m => (m.From, m.To)));
@@ -914,6 +920,19 @@ public sealed partial class SortViewModel : ObservableObject
             IsBusy = false;
             UpdateSelection();
         }
+    }
+
+    /// <summary>
+    /// Moves photos into a folder on this computer now, through the target that moves photos (as when the queue runs),
+    /// as a move that Undo last move can put back.
+    /// </summary>
+    private async Task<MoveReport> MoveNowAsync(IReadOnlyList<string> files, string folder)
+    {
+        var root = LocalStorageTarget.RootFor(folder);
+        var plan = await _localTarget.PlanAsync(root, files.Select(f => new TransferRequest(f, string.Empty, Approved: false)).ToList(), null,
+            CancellationToken.None);
+        var done = LocalStorageTarget.ToMoveReport(await _localTarget.RunAsync(plan, null, CancellationToken.None));
+        return new MoveReport(done.Moved, [.. plan.Problems.Select(p => new MoveProblem(p.Request.LocalPath, p.Reason)), .. done.Problems]);
     }
 
     /// <summary>Moves the photos of the last move back to where they were.</summary>
@@ -1395,6 +1414,11 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     [NotifyPropertyChangedFor(nameof(StatusMark), nameof(HasStatus), nameof(StatusToolTip), nameof(IsPlaceholder), nameof(ToolTip))]
     public partial OutboxItem? Placement { get; set; }
 
+    /// <summary>Queued for a target that moves photos (a folder on this computer), rather than copies them.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusMark), nameof(StatusToolTip), nameof(ToolTip))]
+    public partial bool IsQueuedMove { get; set; }
+
     /// <summary>Queued: waiting to be moved or uploaded; shown as a placeholder in the folder it goes to.</summary>
     public bool IsPlaceholder => Placement is { Status: OutboxStatus.Waiting };
 
@@ -1428,7 +1452,7 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
             ? $"{Path}{Environment.NewLine}" + (Placement switch
             {
                 { Status: OutboxStatus.Done } => $"Uploaded to {destination} in Google Drive",
-                { TargetId: LocalStorageTarget.TargetId } => $"Moved to {destination} when the queue runs",
+                not null when IsQueuedMove => $"Moved to {destination} when the queue runs",
                 _ => $"Uploaded to {destination} in Google Drive when the queue runs",
             })
             : Path;
@@ -1440,7 +1464,7 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     {
         { Status: OutboxStatus.Done } => "✓ Uploaded",
         not null when IsMissing => "⚠ Missing",
-        { TargetId: LocalStorageTarget.TargetId } => "→ Waiting to move",
+        not null when IsQueuedMove => "→ Waiting to move",
         not null => "↑ Not uploaded",
         _ => InboxMatch switch
         {
@@ -1454,7 +1478,7 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     {
         { Status: OutboxStatus.Done } => "Uploaded to Google Drive; Drive confirmed its contents",
         not null when IsMissing => "No longer on this computer, so it cannot be uploaded. Take it out with Back to Inbox.",
-        { TargetId: LocalStorageTarget.TargetId } => "Queued: moved into its folder when you run the queue. Back to Inbox takes it out.",
+        not null when IsQueuedMove => "Queued: moved into its folder when you run the queue. Back to Inbox takes it out.",
         not null => "Queued for a Google Drive folder; not uploaded yet. Nothing is sent until you run the queue.",
         _ => InboxMatch switch
         {

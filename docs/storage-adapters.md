@@ -1,6 +1,6 @@
 # Storage adapters (Organize targets) — implementation spec
 
-Status: stage 1 of the storage plan, being implemented in the order of §8. Done: step 1 (the `Core/Storage` types), step 2 (`LocalStorageTarget` and the contract tests), step 3 (`GoogleDriveStorageTarget`) and step 4 (the Outbox model).
+Status: stage 1 of the storage plan, being implemented in the order of §8. Done: step 1 (the `Core/Storage` types), step 2 (`LocalStorageTarget` and the contract tests), step 3 (`GoogleDriveStorageTarget`), step 4 (the Outbox model) and step 5 (Organize through the targets).
 Scope: the **local folder** adapter and the **Google Drive** adapter.
 Later adapters (OneDrive, AWS S3, Dropbox) must fit the same interface without changing it.
 
