@@ -127,9 +127,6 @@
       <Setter Property="Foreground" Value="#202020" />
       <Setter Property="FontSize" Value="12" />
     </Style>
-    <Style Selector="Border.driveMark.inDrive">
-      <Setter Property="Background" Value="#E0D8F0DE" />
-    </Style>
     <!-- A photo placed in a Google Drive folder, not uploaded yet: a placeholder until Upload -->
     <Style Selector="Border.photoTile.placeholder">
       <Setter Property="BorderBrush" Value="#C0F0A020" />
@@ -474,7 +471,7 @@
               <StackPanel Spacing="4" Margin="0,0,12,0">
                 <!-- Reading the Google Drive folder (added with + Add in the tree): progress and the result -->
                 <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding DriveStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                  <ProgressBar IsIndeterminate="True" Width="60" MinWidth="0" IsVisible="{Binding IsComparing}" VerticalAlignment="Center" />
+                  <ProgressBar IsIndeterminate="True" Width="60" MinWidth="0" IsVisible="{Binding IsReadingDrive}" VerticalAlignment="Center" />
                   <TextBlock Classes="muted" Text="{Binding DriveStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                 </StackPanel>
             <!-- Running the queue (the Outbox): a review first, then the moves, then the uploads with Pause -->
@@ -739,8 +736,6 @@
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <ToggleButton Content="ⓘ Info" IsChecked="{Binding ShowInfo}" Margin="0,0,8,0"
                                   ToolTip.Tip="Show the size, date, place and camera of the selected photo under the photos" />
-                    <Button Content="{Binding SelectAlreadyInDriveText}" Command="{Binding SelectAlreadyInDriveCommand}" IsVisible="{Binding HasAlreadyInDrive}"
-                            ToolTip.Tip="Selects the Inbox photos whose contents are already in the Google Drive folder, e.g. to move them to the trash" />
                     <Button Content="Move uploaded to trash…" Command="{Binding MoveUploadedToTrashCommand}" IsVisible="{Binding HasUploaded}"
                             ToolTip.Tip="Moves the uploaded photos on this computer to the trash, each checked against Google Drive first. You are asked first." />
                     <Button Content="Clear uploaded" Command="{Binding ClearUploadedCommand}" IsVisible="{Binding HasUploaded}"
@@ -756,11 +751,7 @@
                   </StackPanel>
                   <StackPanel Spacing="2">
                     <TextBlock Classes="heading" Text="{Binding SelectedFolder.DisplayPath, FallbackValue=''}" TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                      <TextBlock Classes="muted" Text="{Binding SelectionText}" />
-                      <TextBlock Classes="muted" Text="{Binding DriveCountsText}"
-                                 IsVisible="{Binding DriveCountsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    </StackPanel>
+                    <TextBlock Classes="muted" Text="{Binding SelectionText}" />
                   </StackPanel>
                 </DockPanel>
                 <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
@@ -820,8 +811,8 @@
                               </Panel>
                             </DockPanel>
                             <!-- Clicking here adds or removes the photo, keeping the others (like Ctrl+click) -->
-                            <!-- Google Drive: ↑ Not uploaded (placed), ✓ Uploaded, or in the Inbox ✓ In Drive / New -->
-                            <Border Classes="driveMark" Classes.inDrive="{Binding IsAlreadyInDrive}" Classes.waiting="{Binding IsPlaceholder}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" IsVisible="{Binding HasStatus}"
+                            <!-- Queued photos: → Waiting to move, ↑ Not uploaded, ✓ Uploaded, ⚠ Missing -->
+                            <Border Classes="driveMark" Classes.waiting="{Binding IsPlaceholder}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" IsVisible="{Binding HasStatus}"
                                     ToolTip.Tip="{Binding StatusToolTip}">
                               <TextBlock Text="{Binding StatusMark}" />
                             </Border>

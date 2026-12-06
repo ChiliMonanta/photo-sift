@@ -26,8 +26,12 @@ public sealed record StorageEntry(
     string? ThumbnailLink = null);
 
 /// <summary>A folder in a target's listing, with its own photos and videos (not its subfolders').</summary>
-public sealed class StorageFolder(string relativePath, string name, IReadOnlyList<StorageEntry> files)
+/// <param name="id">The target's id of the folder (Drive: the folder id), to read its files later; null when not known.</param>
+public sealed class StorageFolder(string relativePath, string name, IReadOnlyList<StorageEntry> files, string? id = null)
 {
+    /// <summary>The target's id of the folder (Drive: the folder id); null when not known.</summary>
+    public string? Id { get; } = id;
+
     /// <summary>Below the root, with '/' between names; "" is the root itself.</summary>
     public string RelativePath { get; } = relativePath;
 
@@ -53,7 +57,7 @@ public sealed class StorageListing
         foreach (var folder in folders)
         {
             _folders[folder.RelativePath] = _folders.TryGetValue(folder.RelativePath, out var first)
-                ? new StorageFolder(first.RelativePath, first.Name, [.. first.Files, .. folder.Files])
+                ? new StorageFolder(first.RelativePath, first.Name, [.. first.Files, .. folder.Files], first.Id)
                 : folder;
         }
     }

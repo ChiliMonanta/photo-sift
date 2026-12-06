@@ -160,6 +160,49 @@ public sealed class GoogleDriveStorageTargetTests : StorageTargetContractTests
     }
 
     [Fact]
+    public async Task Drive_is_asked_again_each_time_before_a_photo_is_trashed_on_this_computer()
+    {
+        await PutInTargetAsync("2024", "a.jpg", Bytes(8));
+        var md5 = ContentHash.Md5(Convert.ToHexStringLower(MD5.HashData(Bytes(8))));
+        Assert.Null(await _target.VerifyStillThereAsync(_root, "2024", md5, CancellationToken.None));
+
+        _api.Remove(_api.Find("a.jpg")!.Id); // gone in Drive a moment later
+
+        Assert.NotNull(await _target.VerifyStillThereAsync(_root, "2024", md5, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_photo_moved_to_another_folder_in_Drive_is_still_found()
+    {
+        await PutInTargetAsync("2024", "a.jpg", Bytes(8));
+        var md5 = ContentHash.Md5(Convert.ToHexStringLower(MD5.HashData(Bytes(8))));
+        var other = _api.AddFolder("Other", _photosId);
+        _api.Update(_api.Find("a.jpg")!.Id, item => item with { Parents = [other] });
+
+        Assert.Null(await _target.VerifyStillThereAsync(_root, "2024", md5, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task The_folders_are_read_without_files_and_a_folders_files_when_asked()
+    {
+        await PutInTargetAsync("2024", "a.jpg", Bytes(8));
+        await PutInTargetAsync("2024/Summer", "b.jpg", Bytes(9));
+        var listings = _api.FileListings;
+
+        var folders = await _target.ReadFoldersAsync(_root, new List<string>(), CancellationToken.None);
+
+        Assert.Equal(["", "2024", "2024/Summer"], folders.Folders.Keys.Order());
+        Assert.All(folders.Folders.Values, f => Assert.Empty(f.Files));
+        Assert.Equal(listings, _api.FileListings); // no file was listed
+
+        var files = await _target.ReadFilesAsync(_root, folders.Folders["2024"], CancellationToken.None);
+
+        var a = Assert.Single(files);
+        Assert.Equal(("a.jpg", "2024"), (a.Name, a.RelativeFolder));
+        Assert.NotNull(a.Hash);
+    }
+
+    [Fact]
     public void The_root_is_unavailable_when_not_connected_read_only_or_of_another_account()
     {
         Assert.Null(_target.UnavailableReason(_root));

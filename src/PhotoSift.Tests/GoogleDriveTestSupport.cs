@@ -129,8 +129,16 @@ public sealed class FakeDriveApi : IDriveApi
             : Task.FromResult(ThumbnailBytesFor(current.Id));
     }
 
+    /// <summary>How many listings asked for files too (not folders only).</summary>
+    public int FileListings { get; private set; }
+
     public Task<IReadOnlyList<DriveItem>> ListChildrenAsync(string folderId, bool foldersOnly, CancellationToken cancellationToken)
     {
+        if (!foldersOnly)
+        {
+            FileListings++;
+        }
+
         if (FailListingFor.Contains(folderId))
         {
             throw new DriveApiException(500, "Internal error (simulated).");

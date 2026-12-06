@@ -20,11 +20,6 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
 {
     public const string TargetId = "gdrive";
 
-    /// <summary>A listing this young is used again to check that Drive still has a photo.</summary>
-    private static readonly TimeSpan FreshListing = TimeSpan.FromMinutes(2);
-
-    private StorageListing? _lastListing;
-
     public string Id => TargetId;
 
     public string DisplayName => "Google Drive";
@@ -62,9 +57,9 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
         StorageRoot root, IProgress<int>? filesRead, IList<string> problems, CancellationToken cancellationToken)
     {
         var readUtc = DateTime.UtcNow;
-        var folders = new Dictionary<string, (string Name, List<StorageEntry> Files)>(StringComparer.OrdinalIgnoreCase)
+        var folders = new Dictionary<string, (string Name, List<StorageEntry> Files, string Id)>(StringComparer.OrdinalIgnoreCase)
         {
-            [string.Empty] = (string.Empty, []),
+            [string.Empty] = (string.Empty, [], root.RootId),
         };
         var pending = new Queue<(string Id, string Path)>([(root.RootId, string.Empty)]);
         var visited = new HashSet<string>(StringComparer.Ordinal) { root.RootId };
@@ -87,7 +82,7 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
                         var path = current.Path.Length == 0 ? child.Name : $"{current.Path}/{child.Name}";
                         if (!folders.ContainsKey(path))
                         {
-                            folders[path] = (child.Name, []);
+                            folders[path] = (child.Name, [], child.Id);
                         }
                         else
                         {
@@ -103,8 +98,7 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
                             withoutChecksum++;
                         }
 
-                        folder.Files.Add(new StorageEntry(child.Id, current.Path, child.Name, child.Size ?? 0, child.ModifiedUtc,
-                            child.Md5Checksum is { } md5 ? ContentHash.Md5(md5) : null, child.ThumbnailLink));
+                        folder.Files.Add(EntryOf(child, current.Path));
                         filesRead?.Report(++files);
                     }
                 }
@@ -120,17 +114,85 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
             problems.Add($"{withoutChecksum:N0} file(s) in {root.DisplayPath} have no checksum in Google Drive, so they are never found by their contents.");
         }
 
-        var result = new StorageListing(root, readUtc, folders.Select(f => new StorageFolder(f.Key, f.Value.Name, f.Value.Files)).ToList());
-        _lastListing = result;
-        return result;
+        return new StorageListing(root, readUtc, folders.Select(f => new StorageFolder(f.Key, f.Value.Name, f.Value.Files, f.Value.Id)).ToList());
     }
+
+    /// <summary>
+    /// Reads the folder structure only: one request per folder, asking Drive for folders alone, so no file is listed.
+    /// Folders whose names differ only by case are one, as in <see cref="ReadAsync"/>.
+    /// </summary>
+    public async Task<StorageListing> ReadFoldersAsync(StorageRoot root, IList<string> problems, CancellationToken cancellationToken)
+    {
+        var readUtc = DateTime.UtcNow;
+        var folders = new Dictionary<string, (string Name, string Id)>(StringComparer.OrdinalIgnoreCase)
+        {
+            [string.Empty] = (string.Empty, root.RootId),
+        };
+        var pending = new Queue<(string Id, string Path)>([(root.RootId, string.Empty)]);
+        var visited = new HashSet<string>(StringComparer.Ordinal) { root.RootId };
+        try
+        {
+            while (pending.TryDequeue(out var current))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                foreach (var child in await Api.ListChildrenAsync(current.Id, foldersOnly: true, cancellationToken).ConfigureAwait(false))
+                {
+                    if (!child.IsFolder || !visited.Add(child.Id))
+                    {
+                        continue;
+                    }
+
+                    var path = current.Path.Length == 0 ? child.Name : $"{current.Path}/{child.Name}";
+                    if (folders.ContainsKey(path))
+                    {
+                        // Same name as one read before (also by case): its files are read with the first one's id only.
+                        continue;
+                    }
+
+                    folders[path] = (child.Name, child.Id);
+                    pending.Enqueue((child.Id, path));
+                }
+            }
+        }
+        catch (Exception ex) when (Translate(ex) is { } error)
+        {
+            throw error;
+        }
+
+        return new StorageListing(root, readUtc, folders.Select(f => new StorageFolder(f.Key, f.Value.Name, [], f.Value.Id)).ToList());
+    }
+
+    /// <summary>Reads one Drive folder's photos and videos now (metadata only), with Google's checksums.</summary>
+    public async Task<IReadOnlyList<StorageEntry>> ReadFilesAsync(StorageRoot root, StorageFolder folder, CancellationToken cancellationToken)
+    {
+        if (folder.Id is not { } id)
+        {
+            return folder.Files;
+        }
+
+        try
+        {
+            return (await Api.ListChildrenAsync(id, foldersOnly: false, cancellationToken).ConfigureAwait(false))
+                .Where(child => !child.IsFolder && !child.IsShortcut && StorageMedia.IsMedia(child.Name, child.MimeType))
+                .Select(child => EntryOf(child, folder.RelativePath))
+                .ToList();
+        }
+        catch (Exception ex) when (Translate(ex) is { } error)
+        {
+            throw error;
+        }
+    }
+
+    private static StorageEntry EntryOf(DriveItem child, string relativeFolder) =>
+        new(child.Id, relativeFolder, child.Name, child.Size ?? 0, child.ModifiedUtc,
+            child.Md5Checksum is { } md5 ? ContentHash.Md5(md5) : null, child.ThumbnailLink);
 
     /// <summary>Not used: Drive folders are planned and created when photos are uploaded into them.</summary>
     public Task CreateFolderAsync(StorageRoot root, string relativeFolder, CancellationToken cancellationToken) =>
         Task.FromException(new NotSupportedException("Google Drive folders are created when photos are uploaded into them."));
 
     /// <summary>
-    /// Reads the Drive folder and hashes the photos (through the hash cache) to see what would be sent: contents
+    /// Reads the Drive folder and reads and hashes the photos (every time) to see what would be sent: contents
     /// anywhere in the root are not sent again, identical photos are sent once, and folders Drive lacks are created.
     /// </summary>
     public async Task<TransferPlan> PlanAsync(
@@ -221,15 +283,42 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
     }
 
     /// <summary>
-    /// Null when Drive still has a file with these contents anywhere in the root (read again unless read in the last
-    /// two minutes); otherwise why not. Used before a copied photo is moved to the trash on this computer.
+    /// Null when Drive has a file with these contents now, otherwise why not. Used before a copied photo is moved to
+    /// the trash on this computer, so Drive is always asked again (nothing read earlier is used): first the folder the
+    /// photo was placed in, then, when it is not there (moved in Drive), the whole root.
     /// </summary>
     public async Task<string?> VerifyStillThereAsync(
         StorageRoot root, string relativeFolder, ContentHash hash, CancellationToken cancellationToken)
     {
-        var listing = _lastListing is { } last && last.Root == root && DateTime.UtcNow - last.ReadUtc < FreshListing
-            ? last
-            : await ReadAsync(root, null, new List<string>(), cancellationToken).ConfigureAwait(false);
+        try
+        {
+            string? folderId = root.RootId;
+            foreach (var name in relativeFolder.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var next = (await Api.ListChildrenAsync(folderId, foldersOnly: true, cancellationToken).ConfigureAwait(false))
+                    .FirstOrDefault(c => c.IsFolder && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (next is null)
+                {
+                    folderId = null;
+                    break;
+                }
+
+                folderId = next.Id;
+            }
+
+            if (folderId is not null &&
+                (await Api.ListChildrenAsync(folderId, foldersOnly: false, cancellationToken).ConfigureAwait(false))
+                .Any(c => !c.IsFolder && c.Md5Checksum is { } md5 && ContentHash.Md5(md5).Equals(hash)))
+            {
+                return null;
+            }
+        }
+        catch (Exception ex) when (Translate(ex) is { } error)
+        {
+            throw error;
+        }
+
+        var listing = await ReadAsync(root, null, new List<string>(), cancellationToken).ConfigureAwait(false);
         return listing.FolderOf(hash) is not null ? null : $"Google Drive no longer has this photo in {root.DisplayPath}.";
     }
 
