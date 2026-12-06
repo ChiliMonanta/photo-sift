@@ -343,11 +343,6 @@
                 <views:Tip Key="duplicates.master"
                            Text="Every folder in the list is scanned. Click ☆ to make a folder a master folder (★): in groups with a copy in a master folder, all copies outside the master folders are marked for deletion. Groups without a master copy are not changed." />
               </StackPanel>
-              <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0"
-                          IsVisible="{Binding HasMasterFolders}">
-                <Button Content="Apply master folders again" Command="{Binding ApplyMasterFoldersCommand}"
-                        ToolTip.Tip="Marks the copies outside the master folders again, also ones you unmarked." />
-              </StackPanel>
               <Panel>
                 <ListBox x:Name="ScanFolderList" ItemsSource="{Binding FolderRows}" MinHeight="64" MaxHeight="160">
                   <ListBox.ItemTemplate>
@@ -396,7 +391,6 @@
           <Border DockPanel.Dock="Bottom" Classes="card" Margin="0,12,0,0">
             <DockPanel>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
-                <Button Content="Clear marks" Command="{Binding ClearMarksCommand}" />
                 <Button Content="Review and move to trash…" Command="{Binding ReviewDeletionCommand}" Classes="accent" />
               </StackPanel>
               <TextBlock Text="{Binding MarkedSummary}" VerticalAlignment="Center" />
@@ -408,6 +402,16 @@
                     IsVisible="{Binding HasIssues}">
             <ListBox ItemsSource="{Binding Issues}" MaxHeight="160" />
           </Expander>
+
+          <!-- Selecting in the results, as in Organize: the master folder rule is also applied by itself after a scan
+               and when the master folders change -->
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8" HorizontalAlignment="Right"
+                      IsVisible="{Binding HasGroups}">
+            <Button Content="Select by master folders" Command="{Binding ApplyMasterFoldersCommand}" IsVisible="{Binding HasMasterFolders}"
+                    ToolTip.Tip="Marks every copy outside the master folders (★) for deletion again, also ones you unmarked. Groups without a copy in a master folder are not changed." />
+            <Button Content="Select none" Command="{Binding SelectNoneCommand}"
+                    ToolTip.Tip="Unmarks every copy. Nothing is moved to the trash until you review and confirm." />
+          </StackPanel>
 
           <!-- Duplicate groups (virtualized: thumbnails load only for displayed groups) -->
           <!-- Right-click a file: keep this copy, or keep everything in its folder (built in code) -->

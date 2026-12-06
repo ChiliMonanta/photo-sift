@@ -126,7 +126,7 @@ public sealed class KeepFromResultsTests : IDisposable
         await ScanAsync();
         _vm.KeepOnly(Entry("Backup/a.jpg"));
 
-        _vm.ClearMarksCommand.Execute(null);
+        _vm.SelectNoneCommand.Execute(null);
         _vm.KeepFolder(_vm.KeepFolderChoices(Entry("Pictures/2024/Summer/a.jpg"))[0]);
 
         Assert.True(Entry("Backup/a.jpg").IsMarked);

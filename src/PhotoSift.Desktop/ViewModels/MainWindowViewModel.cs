@@ -368,7 +368,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanReviewDeletion))]
     [NotifyCanExecuteChangedFor(nameof(ScanCommand), nameof(AddFoldersCommand), nameof(RemoveFolderCommand),
-        nameof(ToggleMasterCommand), nameof(ApplyMasterFoldersCommand), nameof(ReviewDeletionCommand), nameof(ConfirmDeletionCommand), nameof(ClearMarksCommand))]
+        nameof(ToggleMasterCommand), nameof(ApplyMasterFoldersCommand), nameof(ReviewDeletionCommand), nameof(ConfirmDeletionCommand), nameof(SelectNoneCommand))]
     public partial bool IsScanning { get; private set; }
 
     partial void OnIsScanningChanged(bool value) => Drive?.SetAppBusy(!IsIdle());
@@ -501,7 +501,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanReviewDeletion), nameof(MarkedSummary))]
-    [NotifyCanExecuteChangedFor(nameof(ReviewDeletionCommand), nameof(ClearMarksCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReviewDeletionCommand), nameof(SelectNoneCommand))]
     public partial int MarkedCount { get; private set; }
 
     public string MarkedSummary => $"{MarkedCount:N0} file(s) marked for deletion";
@@ -510,7 +510,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanReviewDeletion))]
     [NotifyCanExecuteChangedFor(nameof(ReviewDeletionCommand), nameof(ConfirmDeletionCommand), nameof(ScanCommand),
         nameof(AddFoldersCommand), nameof(RemoveFolderCommand), nameof(ToggleMasterCommand), nameof(ApplyMasterFoldersCommand),
-        nameof(ClearMarksCommand))]
+        nameof(SelectNoneCommand))]
     public partial bool IsDeleting { get; private set; }
 
     partial void OnIsDeletingChanged(bool value) => Drive?.SetAppBusy(!IsIdle());
@@ -542,8 +542,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool CanReviewDeletion => CurrentScan is { IsComplete: true } && MarkedCount > 0 && IsIdle();
 
-    [RelayCommand(CanExecute = nameof(CanClearMarks))]
-    private void ClearMarks()
+    /// <summary>Select none: unmarks every copy (and forgets "Keep this copy"). Select by master folders marks them again.</summary>
+    [RelayCommand(CanExecute = nameof(CanSelectNone))]
+    private void SelectNone()
     {
         _keptByUser.Clear();
         foreach (var entry in AllFiles())
@@ -552,7 +553,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private bool CanClearMarks() => MarkedCount > 0 && IsIdle();
+    private bool CanSelectNone() => MarkedCount > 0 && IsIdle();
 
     [RelayCommand(CanExecute = nameof(CanReviewDeletion))]
     private void ReviewDeletion()
