@@ -65,7 +65,7 @@ public interface IContentHasher
 
 * Stage 1 only needs `Md5`. Wrap the existing `Md5FileHasher` and keep `IFileHasher` for existing callers.
 * Every target declares the one `HashKind` it compares by (`StorageCapabilities.HashKind`). Local files are hashed with that kind before comparing.
-* **Hash cache:** `IHashCache` stores MD5 only today. Do not change its schema in stage 1. When a second kind arrives (OneDrive), the cache key becomes `(path, size, lastWriteUtc, kind)`; the SQLite migration belongs to that stage. Design the call sites so they already pass the kind, using a thin `HashCacheExtensions.TryGet(kind, …)` that only supports `Md5` for now.
+* **Hash cache (removed since):** PhotoSift no longer keeps any hashes; every local file is read and hashed whenever it is compared, and `IHashCache` is gone. What follows is the original plan. `IHashCache` stores MD5 only today. Do not change its schema in stage 1. When a second kind arrives (OneDrive), the cache key becomes `(path, size, lastWriteUtc, kind)`; the SQLite migration belongs to that stage. Design the call sites so they already pass the kind, using a thin `HashCacheExtensions.TryGet(kind, …)` that only supports `Md5` for now.
 
 ### 3.2 Roots, paths, and entries
 

@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using PhotoSift.Core;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Organize;
@@ -24,7 +23,6 @@ public sealed class OrganizeOutboxTests : IDisposable
     private readonly FakeDriveApi _api = new();
     private readonly FakeDriveSession _session;
     private readonly Settings _settings = new();
-    private readonly MemoryHashCache _cache = new();
     private readonly FakeTrashService _trash = new();
     private readonly Picker _picker = new();
     private readonly UploadJournal _journal;
@@ -68,10 +66,10 @@ public sealed class OrganizeOutboxTests : IDisposable
     {
         _settings.Values["sort.library"] = _temp.PathOf("Photos");
         var choice = new DriveFolderChoice(_api.Account.PermissionId, _photosId, "My Drive/Photos");
-        var vm = new SortViewModel(new PhotoSorter(_cache, _trash), _picker, new ThumbnailLoader(), _settings,
+        var vm = new SortViewModel(new PhotoSorter(_trash), _picker, new ThumbnailLoader(), _settings,
             inboxFolder: () => _temp.PathOf("Inbox"),
-            drive: new OrganizeDrive(_session, _cache, new Md5FileHasher(), _ => Task.FromResult<DriveFolderChoice?>(choice),
-                new GoogleDriveStorageTarget(_session, new DriveUploader(_journal, hashCache: _cache, chunkSize: Chunk), () => _temp.PathOf("Photos"))));
+            drive: new OrganizeDrive(_session, new Md5FileHasher(), _ => Task.FromResult<DriveFolderChoice?>(choice),
+                new GoogleDriveStorageTarget(_session, new DriveUploader(_journal, chunkSize: Chunk), () => _temp.PathOf("Photos"))));
         await vm.InitializeAsync();
         await vm.PhotosTask;
         await vm.DriveTask;
@@ -152,6 +150,26 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal("✓ In Drive", same.StatusMark);
         Assert.Contains("2024 / Summer", same.StatusToolTip);
         Assert.Equal("New", vm.Photos.Single(p => p.Path == Fresh).StatusMark);
+    }
+
+    [Fact]
+    public async Task An_Inbox_photo_is_read_again_each_time_even_with_the_same_size_and_date()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        Assert.Equal("New", vm.Photos.Single(p => p.Path == Fresh).StatusMark);
+
+        // fresh.jpg gets beach.jpg's contents, with its own size and date kept: only reading it again can tell.
+        var modified = File.GetLastWriteTimeUtc(Fresh);
+        Assert.Equal(new FileInfo(Fresh).Length, new FileInfo(_temp.PathOf("Photos/2024/Summer/beach.jpg")).Length);
+        File.Copy(_temp.PathOf("Photos/2024/Summer/beach.jpg"), Fresh, overwrite: true);
+        File.SetLastWriteTimeUtc(Fresh, modified);
+
+        await vm.UpdateDriveStatusAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DriveTask;
+
+        Assert.Equal("✓ In Drive", vm.Photos.Single(p => p.Path == Fresh).StatusMark);
     }
 
     // ---- Placing photos ----------------------------------------------------------------------
@@ -609,15 +627,5 @@ public sealed class OrganizeOutboxTests : IDisposable
         public string? GetSetting(string key) => Values.GetValueOrDefault(key);
 
         public void SetSetting(string key, string value) => Values[key] = value;
-    }
-
-    private sealed class MemoryHashCache : IHashCache
-    {
-        private readonly ConcurrentDictionary<string, (long, DateTime, string)> _entries = new(StringComparer.OrdinalIgnoreCase);
-
-        public string? TryGet(string path, long size, DateTime lastWriteUtc) =>
-            _entries.TryGetValue(path, out var e) && e.Item1 == size && e.Item2 == lastWriteUtc ? e.Item3 : null;
-
-        public void Set(string path, long size, DateTime lastWriteUtc, string hash) => _entries[path] = (size, lastWriteUtc, hash);
     }
 }

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Hashing;
 
 namespace PhotoSift.Core.Import;
@@ -22,9 +21,7 @@ namespace PhotoSift.Core.Import;
 /// <item>The copies keep the source's folder structure under a folder named after the source, and its modification dates.</item>
 /// </list>
 /// </remarks>
-public sealed class PhotoImporter(
-    IHashCache? hashCache = null,
-    Func<string, long?>? freeSpaceOf = null)
+public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
 {
     public const string PartialSuffix = ".photosift-partial";
 
@@ -318,7 +315,6 @@ public sealed class PhotoImporter(
                 File.SetLastWriteTimeUtc(final, modified);
             }
 
-            TryCacheHash(final, bytes, md5);
             return new ImportOutcome(item, ImportStatus.Copied, final, null) { Md5 = md5 };
         }
         catch (Exception ex)
@@ -430,18 +426,6 @@ public sealed class PhotoImporter(
         }
     }
 
-    private void TryCacheHash(string path, long size, string md5)
-    {
-        try
-        {
-            // The next duplicate scan of the imported files can then skip hashing them.
-            hashCache?.Set(path, size, File.GetLastWriteTimeUtc(path), md5);
-        }
-        catch (Exception)
-        {
-            // The cache is only an optimization.
-        }
-    }
 
     /// <summary>ERROR_DISK_FULL / ERROR_HANDLE_DISK_FULL on Windows, ENOSPC elsewhere. Messages are localized, so codes are used.</summary>
     private static bool IsDiskFull(Exception ex) =>

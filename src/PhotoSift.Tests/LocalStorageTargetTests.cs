@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Sorting;
 using PhotoSift.Core.Storage;
 
@@ -7,17 +6,16 @@ namespace PhotoSift.Tests;
 
 /// <summary>
 /// A folder on this computer as a storage target: the shared contract, and what is particular to moving on this
-/// computer (moved, not copied; checks before each move; the hash cache; Undo). Generated photos in temp folders.
+/// computer (moved, not copied; checks before each move; Undo). Generated photos in temp folders.
 /// </summary>
 public sealed class LocalStorageTargetTests : StorageTargetContractTests
 {
-    private readonly MemoryHashCache _cache = new();
     private readonly LocalStorageTarget _target;
     private readonly StorageRoot _root;
 
     public LocalStorageTargetTests()
     {
-        _target = new LocalStorageTarget(new PhotoSorter(_cache));
+        _target = new LocalStorageTarget(new PhotoSorter());
         Directory.CreateDirectory(Temp.PathOf("Photos"));
         _root = LocalStorageTarget.RootFor(Temp.PathOf("Photos"));
     }
@@ -104,27 +102,13 @@ public sealed class LocalStorageTargetTests : StorageTargetContractTests
     }
 
     [Fact]
-    public async Task The_cached_hash_follows_the_photo()
-    {
-        Directory.CreateDirectory(Temp.PathOf("Photos/2024"));
-        var local = LocalPhoto("a.jpg", seed: 5);
-        var info = new FileInfo(local);
-        _cache.Set(local, info.Length, info.LastWriteTimeUtc, "abcd");
-
-        var (_, report) = await MoveAsync(new TransferRequest(local, "2024", Approved: false));
-
-        var moved = Assert.Single(report.Outcomes).Destination!;
-        Assert.Equal(ContentHash.Md5("abcd"), _cache.TryGet(HashKind.Md5, moved, info.Length, info.LastWriteTimeUtc));
-    }
-
-    [Fact]
     public async Task A_run_can_be_undone_as_a_move()
     {
         Directory.CreateDirectory(Temp.PathOf("Photos/2024"));
         var local = LocalPhoto("a.jpg", seed: 6);
         var (_, report) = await MoveAsync(new TransferRequest(local, "2024", Approved: false));
 
-        var undone = new PhotoSorter(_cache).Undo(LocalStorageTarget.ToMoveReport(report));
+        var undone = new PhotoSorter().Undo(LocalStorageTarget.ToMoveReport(report));
 
         Assert.Single(undone.Moved);
         Assert.True(File.Exists(local));
@@ -154,15 +138,5 @@ public sealed class LocalStorageTargetTests : StorageTargetContractTests
         Assert.NotNull(_target.UnavailableReason(gone));
         var error = await Assert.ThrowsAsync<StorageException>(() => _target.ReadAsync(gone, null, [], CancellationToken.None));
         Assert.Equal(StorageErrorKind.NotFound, error.Kind);
-    }
-
-    private sealed class MemoryHashCache : IHashCache
-    {
-        private readonly ConcurrentDictionary<string, (long, DateTime, string)> _entries = new(StringComparer.OrdinalIgnoreCase);
-
-        public string? TryGet(string path, long size, DateTime lastWriteUtc) =>
-            _entries.TryGetValue(path, out var e) && e.Item1 == size && e.Item2 == lastWriteUtc ? e.Item3 : null;
-
-        public void Set(string path, long size, DateTime lastWriteUtc, string hash) => _entries[path] = (size, lastWriteUtc, hash);
     }
 }

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Storage;
 
 namespace PhotoSift.Tests;
@@ -46,19 +45,6 @@ public sealed class StorageTypesTests : IDisposable
 
         Assert.Equal(HashKind.Md5, new Md5ContentHasher().Kind);
         Assert.Equal(ContentHash.Md5(expected), hash);
-    }
-
-    [Fact]
-    public void The_hash_cache_stores_and_finds_Md5_by_kind()
-    {
-        var cache = new MemoryHashCache();
-        var written = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
-        cache.Set("C:/a.jpg", 10, written, ContentHash.Md5("ABCDEF"));
-
-        Assert.Equal(ContentHash.Md5("abcdef"), cache.TryGet(HashKind.Md5, "C:/a.jpg", 10, written));
-        Assert.Null(cache.TryGet(HashKind.Md5, "C:/a.jpg", 11, written)); // changed since
-        Assert.Equal("abcdef", cache.TryGet("C:/a.jpg", 10, written)); // the cache itself is unchanged: MD5 as text
     }
 
     // ---- StorageListing ----------------------------------------------------------------------
@@ -155,15 +141,5 @@ public sealed class StorageTypesTests : IDisposable
         Assert.Equal(1, report.FailedCount);
         Assert.Equal(2, new TransferProgress(5, 2, 1, 100, 40, null, 0).FilesLeft);
         Assert.Equal(StorageErrorKind.QuotaExceeded, new StorageException(StorageErrorKind.QuotaExceeded, "Full").Kind);
-    }
-
-    private sealed class MemoryHashCache : IHashCache
-    {
-        private readonly ConcurrentDictionary<string, (long, DateTime, string)> _entries = new(StringComparer.OrdinalIgnoreCase);
-
-        public string? TryGet(string path, long size, DateTime lastWriteUtc) =>
-            _entries.TryGetValue(path, out var e) && e.Item1 == size && e.Item2 == lastWriteUtc ? e.Item3 : null;
-
-        public void Set(string path, long size, DateTime lastWriteUtc, string hash) => _entries[path] = (size, lastWriteUtc, hash);
     }
 }
