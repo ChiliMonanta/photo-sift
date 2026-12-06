@@ -1,4 +1,3 @@
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Hashing;
 
 namespace PhotoSift.Core.Storage;
@@ -46,32 +45,4 @@ public sealed class Md5ContentHasher(IFileHasher? hasher = null) : IContentHashe
 
     public async Task<ContentHash> ComputeAsync(string localPath, CancellationToken cancellationToken) =>
         ContentHash.Md5(await _hasher.ComputeHashAsync(localPath, cancellationToken).ConfigureAwait(false));
-}
-
-/// <summary>
-/// The hash cache by kind of hash. It holds MD5 only for now; another kind is added (with the kind in the cache's
-/// key) together with the first target that needs it, so call sites already say which kind they mean.
-/// </summary>
-public static class HashCacheExtensions
-{
-    /// <summary>The cached hash of an unchanged file (same size and date), or null.</summary>
-    public static ContentHash? TryGet(this IHashCache cache, HashKind kind, string path, long size, DateTime lastWriteUtc)
-    {
-        EnsureSupported(kind);
-        return cache.TryGet(path, size, lastWriteUtc) is { } md5 ? ContentHash.Md5(md5) : null;
-    }
-
-    public static void Set(this IHashCache cache, string path, long size, DateTime lastWriteUtc, ContentHash hash)
-    {
-        EnsureSupported(hash.Kind);
-        cache.Set(path, size, lastWriteUtc, hash.Value);
-    }
-
-    private static void EnsureSupported(HashKind kind)
-    {
-        if (kind != HashKind.Md5)
-        {
-            throw new NotSupportedException($"The hash cache holds MD5 only, not {kind}.");
-        }
-    }
 }

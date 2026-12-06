@@ -1,4 +1,3 @@
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Sorting;
 using PhotoSift.Desktop.Services;
 using PhotoSift.Desktop.ViewModels;
@@ -154,35 +153,18 @@ public sealed class PhotoSorterTests : IDisposable
     }
 
     [Fact]
-    public void Cached_hashes_follow_moved_files()
+    public void A_folder_moves_with_everything_in_it()
     {
-        var cache = new MemoryHashCache();
-        var a = _temp.WriteImage("Inbox/a.jpg", seed: 1);
-        var info = new FileInfo(a);
-        cache.Set(a, info.Length, info.LastWriteTimeUtc, "hash-a");
-
-        new PhotoSorter(cache).Move([a], _temp.PathOf("Rome").Also(Directory.CreateDirectory));
-
-        Assert.Equal("hash-a", cache.TryGet(_temp.PathOf("Rome/a.jpg"), info.Length, info.LastWriteTimeUtc));
-    }
-
-    [Fact]
-    public void A_folder_moves_with_everything_in_it_and_its_cached_hashes_follow()
-    {
-        var cache = new MemoryHashCache();
-        var a = _temp.WriteImage("Photos/Rome/2024/a.jpg", seed: 1);
+        _temp.WriteImage("Photos/Rome/2024/a.jpg", seed: 1);
         _temp.WriteBytes("Photos/Rome/notes.txt", [1]);
         Directory.CreateDirectory(_temp.PathOf("Photos/Trips"));
-        var info = new FileInfo(a);
-        cache.Set(a, info.Length, info.LastWriteTimeUtc, "hash-a");
 
-        var moved = new PhotoSorter(cache).MoveFolder(_temp.PathOf("Photos/Rome"), _temp.PathOf("Photos/Trips"));
+        var moved = new PhotoSorter().MoveFolder(_temp.PathOf("Photos/Rome"), _temp.PathOf("Photos/Trips"));
 
         Assert.Equal(_temp.PathOf("Photos/Trips/Rome"), moved);
         Assert.False(Directory.Exists(_temp.PathOf("Photos/Rome")));
         Assert.True(File.Exists(_temp.PathOf("Photos/Trips/Rome/2024/a.jpg")));
         Assert.True(File.Exists(_temp.PathOf("Photos/Trips/Rome/notes.txt")));
-        Assert.Equal("hash-a", cache.TryGet(_temp.PathOf("Photos/Trips/Rome/2024/a.jpg"), info.Length, info.LastWriteTimeUtc));
     }
 
     [Fact]
@@ -201,15 +183,6 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.True(Directory.Exists(_temp.PathOf("Photos/Rome/2024")));
     }
 
-    private sealed class MemoryHashCache : IHashCache
-    {
-        private readonly Dictionary<string, (long, DateTime, string)> _entries = [];
-
-        public string? TryGet(string path, long size, DateTime lastWriteUtc) =>
-            _entries.TryGetValue(path, out var e) && e.Item1 == size && e.Item2 == lastWriteUtc ? e.Item3 : null;
-
-        public void Set(string path, long size, DateTime lastWriteUtc, string hash) => _entries[path] = (size, lastWriteUtc, hash);
-    }
 }
 
 public sealed class SortViewModelTests : IDisposable

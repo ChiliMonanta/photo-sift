@@ -1,5 +1,4 @@
 using PhotoSift.Core;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Hashing;
 
 namespace PhotoSift.Tests;
@@ -59,30 +58,5 @@ public class Md5FileHasherTests
         var hash = await new Md5FileHasher().ComputeHashAsync(path);
 
         Assert.Equal("900150983cd24fb0d6963f7d28e17f72", hash);
-    }
-}
-
-public class SqliteHashCacheTests
-{
-    [Fact]
-    public void Returns_hash_only_while_size_and_timestamp_match()
-    {
-        using var temp = new TempFolder();
-        var time = new DateTime(2024, 5, 1, 12, 0, 0, DateTimeKind.Utc);
-
-        using (var cache = new SqliteHashCache(temp.PathOf("cache.db")))
-        {
-            cache.Set("/photos/a.jpg", 100, time, "abc123");
-        }
-
-        // Persisted between instances.
-        using var reopened = new SqliteHashCache(temp.PathOf("cache.db"));
-        Assert.Equal("abc123", reopened.TryGet("/photos/a.jpg", 100, time));
-        Assert.Null(reopened.TryGet("/photos/a.jpg", 101, time));
-        Assert.Null(reopened.TryGet("/photos/a.jpg", 100, time.AddSeconds(1)));
-        Assert.Null(reopened.TryGet("/photos/b.jpg", 100, time));
-
-        reopened.Set("/photos/a.jpg", 101, time, "def456");
-        Assert.Equal("def456", reopened.TryGet("/photos/a.jpg", 101, time));
     }
 }

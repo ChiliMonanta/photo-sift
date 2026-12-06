@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Import;
 
@@ -17,8 +16,8 @@ public sealed class PhotoImportTests : IDisposable
     private string CopyOf(string relativePath) =>
         Path.Combine(Destination, "Pixel 8", Path.Combine(relativePath.Split('/')));
 
-    private PhotoImporter Importer(IHashCache? cache = null, long? freeSpace = null) =>
-        new(cache, _ => freeSpace);
+    private PhotoImporter Importer(long? freeSpace = null) =>
+        new(_ => freeSpace);
 
     private async Task<(ImportPlan Plan, ImportReport Report)> ImportAsync(
         PhotoImporter? importer = null, IProgress<ImportProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -227,18 +226,6 @@ public sealed class PhotoImportTests : IDisposable
         Assert.Equal(reports.Select(r => r.FilesLeft).OrderByDescending(n => n), reports.Select(r => r.FilesLeft));
     }
 
-    [Fact]
-    public async Task Imported_files_are_added_to_the_hash_cache_for_the_next_duplicate_scan()
-    {
-        var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
-        var cache = new InMemoryHashCache();
-
-        await ImportAsync(Importer(cache));
-
-        var copy = new FileInfo(CopyOf(photo));
-        Assert.Equal(await new Md5FileHasher().ComputeHashAsync(copy.FullName), cache.TryGet(copy.FullName, copy.Length, copy.LastWriteTimeUtc));
-    }
-
     [Theory]
     [InlineData("DCIM/../../Windows/evil.jpg", new[] { "DCIM", "_", "_", "Windows", "evil.jpg" })]
     [InlineData("DCIM/a<b>:c.jpg", new[] { "DCIM", "a_b__c.jpg" })]
@@ -274,16 +261,6 @@ public sealed class PhotoImportTests : IDisposable
     private sealed class SynchronousProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
-    }
-
-    private sealed class InMemoryHashCache : IHashCache
-    {
-        private readonly Dictionary<string, (long, DateTime, string)> _entries = [];
-
-        public string? TryGet(string path, long size, DateTime lastWriteUtc) =>
-            _entries.TryGetValue(path, out var e) && e.Item1 == size && e.Item2 == lastWriteUtc ? e.Item3 : null;
-
-        public void Set(string path, long size, DateTime lastWriteUtc, string hash) => _entries[path] = (size, lastWriteUtc, hash);
     }
 
     /// <summary>An in-memory phone that can cancel, truncate, or stop responding at chosen files.</summary>

@@ -1,5 +1,3 @@
-using PhotoSift.Core.Caching;
-
 namespace PhotoSift.Core.Storage;
 
 /// <summary>A photo on this computer looked for in a target by its contents.</summary>
@@ -19,8 +17,8 @@ public sealed class StorageMatch
 }
 
 /// <summary>
-/// Looks for photos on this computer in a target's listing, by contents (docs/storage-adapters.md §6.3): each is hashed
-/// in the target's kind of hash (through the hash cache) and found with <see cref="StorageListing.FolderOf"/>. Only for
+/// Looks for photos on this computer in a target's listing, by contents (docs/storage-adapters.md §6.3): each is read and
+/// hashed in the target's kind of hash (every time: no hash is cached) and found with <see cref="StorageListing.FolderOf"/>. Only for
 /// targets whose listing includes hashes.
 /// </summary>
 public static class StorageMirror
@@ -30,7 +28,6 @@ public static class StorageMirror
         IReadOnlyList<FileInfo> files,
         StorageListing listing,
         IContentHasher hasher,
-        IHashCache cache,
         IProgress<(int Done, int Total)>? hashed = null,
         CancellationToken cancellationToken = default)
     {
@@ -39,7 +36,7 @@ public static class StorageMirror
         foreach (var file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var hash = await HashAsync(file, hasher, cache, listing.Root, match.Problems, cancellationToken).ConfigureAwait(false);
+            var hash = await HashAsync(file, hasher, listing.Root, match.Problems, cancellationToken).ConfigureAwait(false);
             hashed?.Report((++done, files.Count));
             match.Files[file.FullName] = new MatchedFile(file.FullName, hash, hash is { } h ? listing.FolderOf(h) : null);
         }
@@ -48,26 +45,11 @@ public static class StorageMirror
     }
 
     private static async Task<ContentHash?> HashAsync(
-        FileInfo file, IContentHasher hasher, IHashCache cache, StorageRoot root, List<string> problems, CancellationToken cancellationToken)
+        FileInfo file, IContentHasher hasher, StorageRoot root, List<string> problems, CancellationToken cancellationToken)
     {
         try
         {
-            if (cache.TryGet(hasher.Kind, file.FullName, file.Length, file.LastWriteTimeUtc) is { } cached)
-            {
-                return cached;
-            }
-
-            var hash = await hasher.ComputeAsync(file.FullName, cancellationToken).ConfigureAwait(false);
-            try
-            {
-                cache.Set(file.FullName, file.Length, file.LastWriteTimeUtc, hash);
-            }
-            catch (Exception)
-            {
-                // The cache is only an optimization.
-            }
-
-            return hash;
+            return await hasher.ComputeAsync(file.FullName, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

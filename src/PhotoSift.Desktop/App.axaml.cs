@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using PhotoSift.Core;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Deletion;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.GoogleDrive.Auth;
@@ -29,7 +28,8 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var (cache, cacheWarning) = OpenHashCache();
+            // No hashes are kept between runs: every file is read and hashed whenever it is compared.
+            var cacheWarning = RemoveOldHashCache();
             var window = new MainWindow { Title = AppInfo.WindowTitle };
 
             var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
@@ -46,17 +46,17 @@ public partial class App : Application
                 new GoogleDriveFileSource(drive));
 
             var folderPicker = new FolderPicker(window);
-            var (import, importWarning) = OpenImport(cache, folderPicker);
+            var (import, importWarning) = OpenImport(folderPicker);
             Tips.Current.Remember(import?.Settings); // closed tips are remembered with the app's other settings
             var (uploadJournal, uploadWarning) = OpenUploadJournal();
             var systemThumbnails = SystemThumbnailsFactory.Create();
 
             // Where Organize puts photos (docs/storage-adapters.md): a folder on this computer, and Google Drive where supported.
             // The upload journal keys a Drive upload by the photo folder too, so a paused upload resumes.
-            var sorter = new PhotoSorter(cache, TrashServiceFactory.Create());
+            var sorter = new PhotoSorter(TrashServiceFactory.Create());
             SortViewModel? organize = null;
             var driveTarget = driveViewModel.IsAvailable && uploadJournal is not null
-                ? new GoogleDriveStorageTarget(drive, new DriveUploader(uploadJournal, hashCache: cache), () => organize?.Scope is { Length: > 0 } scope ? scope : null)
+                ? new GoogleDriveStorageTarget(drive, new DriveUploader(uploadJournal), () => organize?.Scope is { Length: > 0 } scope ? scope : null)
                 : null;
             var targets = new StorageTargets(driveTarget is null ? [new LocalStorageTarget(sorter)] : [new LocalStorageTarget(sorter), driveTarget]);
             var sort = new SortViewModel(
@@ -64,7 +64,7 @@ public partial class App : Application
                 uri => window.Launcher.LaunchUriAsync(uri), new FileLauncher(),
                 inboxFolder: () => import?.DestinationFolder, // the Inbox in Organize: where phone imports land
                 drive: driveViewModel.IsAvailable
-                    ? new OrganizeDrive(drive, cache, new Md5FileHasher(), driveViewModel.ChooseFolderAsync, driveTarget, // the Drive folder in the tree
+                    ? new OrganizeDrive(drive, new Md5FileHasher(), driveViewModel.ChooseFolderAsync, driveTarget, // the Drive folder in the tree
                         busy => driveViewModel.SetAppBusy(busy, "organize"))
                     : null,
                 targets: targets);
@@ -97,7 +97,6 @@ public partial class App : Application
                 import?.Dispose();
                 import?.Settings.Dispose();
                 uploadJournal?.Dispose();
-                (cache as IDisposable)?.Dispose();
                 http.Dispose();
             };
         }
@@ -114,12 +113,12 @@ public partial class App : Application
         }
     }
 
-    private static (ImportViewModel? Import, string? Warning) OpenImport(IHashCache cache, IFolderPicker folderPicker)
+    private static (ImportViewModel? Import, string? Warning) OpenImport(IFolderPicker folderPicker)
     {
         try
         {
             var settings = new SettingsDatabase(SettingsDatabase.DefaultPath);
-            return (new ImportViewModel(new PhotoImporter(cache), settings, PhoneProviderFactory.Create(), folderPicker,
+            return (new ImportViewModel(new PhotoImporter(), settings, PhoneProviderFactory.Create(), folderPicker,
                 new CopiedFilesRemover(), TrashServiceFactory.Create()), null);
         }
         catch (Exception ex)
@@ -140,15 +139,26 @@ public partial class App : Application
         }
     }
 
-    private static (IHashCache Cache, string? Warning) OpenHashCache()
+    /// <summary>
+    /// Deletes the hash cache earlier versions kept (PhotoSift's own file in its app data, not a user file): hashes are
+    /// no longer kept between runs, so it would only hold outdated ones. A warning when it could not be deleted.
+    /// </summary>
+    private static string? RemoveOldHashCache()
     {
+        var path = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoSift", "hash-cache.db");
         try
         {
-            return (new SqliteHashCache(SqliteHashCache.DefaultPath), null);
+            foreach (var file in new[] { path, path + "-wal", path + "-shm" }.Where(File.Exists))
+            {
+                File.Delete(file);
+            }
+
+            return null;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return (NullHashCache.Instance, $"Hash cache could not be opened; scans will not reuse previous hashes. {ex.Message}");
+            return $"PhotoSift's old hash cache ({path}) could not be deleted; it is no longer used. {ex.Message}";
         }
     }
 }

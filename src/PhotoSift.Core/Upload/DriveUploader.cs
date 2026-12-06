@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Import;
@@ -28,7 +27,6 @@ namespace PhotoSift.Core.Upload;
 public sealed class DriveUploader(
     UploadJournal journal,
     IFileHasher? hasher = null,
-    IHashCache? hashCache = null,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
     int chunkSize = DriveUploader.DefaultChunkSize,
     int parallelUploads = DriveUploader.DefaultParallelUploads)
@@ -579,25 +577,10 @@ public sealed class DriveUploader(
         return tree;
     }
 
+    /// <summary>Reads the whole file and hashes it, every time (no hash is cached).</summary>
     private async Task<string> HashAsync(ImportItem file, CancellationToken cancellationToken)
     {
-        var modified = file.ModifiedUtc ?? DateTime.UnixEpoch;
-        if (hashCache?.TryGet(file.Key, file.Size, modified) is { } cached)
-        {
-            return cached;
-        }
-
-        var md5 = await _hasher.ComputeHashAsync(file.Key, cancellationToken).ConfigureAwait(false);
-        try
-        {
-            hashCache?.Set(file.Key, file.Size, modified, md5);
-        }
-        catch (Exception)
-        {
-            // The cache is only an optimization.
-        }
-
-        return md5;
+        return await _hasher.ComputeHashAsync(file.Key, cancellationToken).ConfigureAwait(false);
     }
 
     private static bool Unchanged(UploadJournalEntry entry, ImportItem file) =>

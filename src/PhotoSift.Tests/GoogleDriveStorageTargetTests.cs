@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Storage;
 using PhotoSift.Core.Upload;
@@ -18,7 +17,6 @@ public sealed class GoogleDriveStorageTargetTests : StorageTargetContractTests
     private readonly FakeDriveApi _api = new();
     private readonly FakeDriveSession _session;
     private readonly UploadJournal _journal;
-    private readonly MemoryHashCache _cache = new();
     private readonly GoogleDriveStorageTarget _target;
     private readonly StorageRoot _root;
     private readonly string _photosId;
@@ -30,7 +28,7 @@ public sealed class GoogleDriveStorageTargetTests : StorageTargetContractTests
         _photosId = _api.AddFolder("Photos");
         // One file at a time, so a cancel after the first photo always finds the others not done.
         _target = new GoogleDriveStorageTarget(_session,
-            new DriveUploader(_journal, hashCache: _cache, chunkSize: Chunk, parallelUploads: 1), () => Temp.PathOf("Library"));
+            new DriveUploader(_journal, chunkSize: Chunk, parallelUploads: 1), () => Temp.PathOf("Library"));
         _root = GoogleDriveStorageTarget.RootFor(_api.Account.PermissionId, _photosId, "My Drive/Photos");
     }
 
@@ -195,15 +193,5 @@ public sealed class GoogleDriveStorageTargetTests : StorageTargetContractTests
 
         Assert.Null(Assert.Single(listing.Folders[""].Files).Hash);
         Assert.Contains("no checksum", Assert.Single(problems));
-    }
-
-    private sealed class MemoryHashCache : IHashCache
-    {
-        private readonly ConcurrentDictionary<string, (long, DateTime, string)> _entries = new(StringComparer.OrdinalIgnoreCase);
-
-        public string? TryGet(string path, long size, DateTime lastWriteUtc) =>
-            _entries.TryGetValue(path, out var e) && e.Item1 == size && e.Item2 == lastWriteUtc ? e.Item3 : null;
-
-        public void Set(string path, long size, DateTime lastWriteUtc, string hash) => _entries[path] = (size, lastWriteUtc, hash);
     }
 }

@@ -1,4 +1,3 @@
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.Deletion;
 using PhotoSift.Core.Import;
 
@@ -34,11 +33,10 @@ public sealed record FolderContents(int Photos, int OtherFiles, int Subfolders)
 /// moves between drives are refused.</item>
 /// <item>Nothing is overwritten: a file with a taken name gets a new name ("IMG_1 (2).jpg").</item>
 /// <item>A move can be undone; each file goes back to where it was, if that place is still free.</item>
-/// <item>Cached hashes follow the files, so the next duplicate scan does not hash them again.</item>
 /// <item>Folders are deleted by moving them to the OS trash, never permanently.</item>
 /// </list>
 /// </remarks>
-public sealed class PhotoSorter(IHashCache? hashCache = null, ITrashService? trash = null)
+public sealed class PhotoSorter(ITrashService? trash = null)
 {
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -179,38 +177,7 @@ public sealed class PhotoSorter(IHashCache? hashCache = null, ITrashService? tra
 
         folder = PathUtil.Normalize(folder);
         var destination = Path.Combine(PathUtil.Normalize(newParent), Path.GetFileName(folder));
-        var cached = new List<(string Relative, long Size, DateTime Modified, string Hash)>();
-        if (hashCache is not null)
-        {
-            try
-            {
-                foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true }))
-                {
-                    if (hashCache.TryGet(file.FullName, file.Length, file.LastWriteTimeUtc) is { } hash)
-                    {
-                        cached.Add((Path.GetRelativePath(folder, file.FullName), file.Length, file.LastWriteTimeUtc, hash));
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // The cache is only an optimization.
-            }
-        }
-
         Directory.Move(folder, destination);
-        foreach (var (relative, size, modified, hash) in cached)
-        {
-            try
-            {
-                hashCache!.Set(Path.Combine(destination, relative), size, modified, hash);
-            }
-            catch (Exception)
-            {
-                // The cache is only an optimization.
-            }
-        }
-
         return destination;
     }
 
@@ -433,26 +400,8 @@ public sealed class PhotoSorter(IHashCache? hashCache = null, ITrashService? tra
         }
     }
 
-    private void MoveFile(string from, string to)
-    {
-        var info = new FileInfo(from);
-        var cached = hashCache?.TryGet(from, info.Length, info.LastWriteTimeUtc);
-
-        // overwrite: false, so a file that appeared at the destination meanwhile is never replaced.
-        File.Move(from, to, overwrite: false);
-
-        if (cached is not null)
-        {
-            try
-            {
-                hashCache!.Set(to, info.Length, info.LastWriteTimeUtc, cached);
-            }
-            catch (Exception)
-            {
-                // The cache is only an optimization.
-            }
-        }
-    }
+    // overwrite: false, so a file that appeared at the destination meanwhile is never replaced.
+    private static void MoveFile(string from, string to) => File.Move(from, to, overwrite: false);
 
     private static string UniquePath(string path)
     {

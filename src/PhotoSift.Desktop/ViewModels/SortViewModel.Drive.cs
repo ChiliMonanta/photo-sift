@@ -2,7 +2,6 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PhotoSift.Core;
-using PhotoSift.Core.Caching;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Organize;
@@ -21,7 +20,6 @@ namespace PhotoSift.Desktop.ViewModels;
 /// <param name="SetBusy">Tells the app an upload runs (Google Drive cannot be disconnected meanwhile).</param>
 public sealed record OrganizeDrive(
     IDriveSession Session,
-    IHashCache Cache,
     IFileHasher Hasher,
     Func<string, Task<DriveFolderChoice?>> ChooseFolder,
     IStorageTarget? Target = null,
@@ -241,7 +239,7 @@ public sealed partial class SortViewModel
             // Only a target that lists contents can say whether it has a photo, and only by the hash it compares.
             var match = inbox is null || !target.Capabilities.ListingIncludesHashes || target.Capabilities.HashKind != _contentHasher.Kind
                 ? null
-                : await Task.Run(() => StorageMirror.MatchAsync(UnplacedInboxFiles(inbox), current, _contentHasher, drive.Cache, hashed, token), token);
+                : await Task.Run(() => StorageMirror.MatchAsync(UnplacedInboxFiles(inbox), current, _contentHasher, hashed, token), token);
             token.ThrowIfCancellationRequested();
             step = Step.Done;
             _inboxMatch = match;
