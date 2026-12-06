@@ -11,7 +11,7 @@ public enum TransferMode
 /// <summary>What a target can do. Organize branches on these, never on the target's id.</summary>
 /// <param name="HashKind">The one kind of hash the target compares contents by.</param>
 /// <param name="Mode">Local: Move. Drive: Copy (the photo stays on this computer, marked ✓ Uploaded).</param>
-/// <param name="ListingIncludesHashes">Drive: true (md5Checksum). Local: false, hashed on demand through the cache.</param>
+/// <param name="ListingIncludesHashes">Drive: true (md5Checksum). Local: false, read and hashed when needed.</param>
 /// <param name="SkipsContentAlreadyThere">Drive: true (SPEC §10). Local: false (moves do not check contents).</param>
 /// <param name="FoldersArePlanned">Drive: true (created when the queue runs). Local: false (created at once).</param>
 /// <param name="CanRenameOrMoveFolders">Local: true. Drive: false (SPEC §12).</param>
@@ -55,6 +55,17 @@ public interface IStorageTarget
     /// added to <paramref name="problems"/> and reading goes on; a root that cannot be read throws <see cref="StorageException"/>.
     /// </summary>
     Task<StorageListing> ReadAsync(StorageRoot root, IProgress<int>? filesRead, IList<string> problems, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the root's folder structure only (no files where the target can tell them apart cheaply, as Drive can):
+    /// for showing the folders. A folder's files are read with <see cref="ReadFilesAsync"/> when it is opened.
+    /// </summary>
+    Task<StorageListing> ReadFoldersAsync(StorageRoot root, IList<string> problems, CancellationToken cancellationToken) =>
+        ReadAsync(root, null, problems, cancellationToken);
+
+    /// <summary>Reads one folder's photos and videos now (not its subfolders'), from a listing made by <see cref="ReadFoldersAsync"/>.</summary>
+    Task<IReadOnlyList<StorageEntry>> ReadFilesAsync(StorageRoot root, StorageFolder folder, CancellationToken cancellationToken) =>
+        Task.FromResult(folder.Files);
 
     /// <summary>Creates a folder now; only when folders are not planned (planned ones are created by <see cref="RunAsync"/>).</summary>
     Task CreateFolderAsync(StorageRoot root, string relativeFolder, CancellationToken cancellationToken);

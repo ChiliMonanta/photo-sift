@@ -51,7 +51,6 @@ public sealed partial class SortViewModel
     {
         ReviewUploadCommand.NotifyCanExecuteChanged();
         BackToInboxCommand.NotifyCanExecuteChanged();
-        SelectAlreadyInDriveCommand.NotifyCanExecuteChanged();
         MoveUploadedToTrashCommand.NotifyCanExecuteChanged();
         ClearUploadedCommand.NotifyCanExecuteChanged();
         EmptyOutboxCommand.NotifyCanExecuteChanged();
@@ -62,7 +61,7 @@ public sealed partial class SortViewModel
 
     partial void OnIsBusyChanged(bool value) => NotifyOutboxCommands();
 
-    partial void OnIsComparingChanged(bool value) => NotifyOutboxCommands();
+    partial void OnIsReadingDriveChanged(bool value) => NotifyOutboxCommands();
 
     /// <summary>The Outbox: one queue for every folder in Organize.</summary>
     private void OpenOutbox()
@@ -361,45 +360,6 @@ public sealed partial class SortViewModel
         (Photos.Any(p => p.IsSelected && p.Placement is { Status: OutboxStatus.Waiting }) ||
          Inbox is not null && SelectedFolder is { IsInbox: false, IsDrive: false, IsOutbox: false });
 
-    // ---- The Inbox: Already in Drive or New ------------------------------------------------
-
-    /// <summary>"Select the 3 already in Drive", for the Inbox.</summary>
-    [ObservableProperty]
-    public partial string SelectAlreadyInDriveText { get; private set; } = string.Empty;
-
-    /// <summary>The Inbox is shown and some of its photos are already in Drive.</summary>
-    [ObservableProperty]
-    public partial bool HasAlreadyInDrive { get; private set; }
-
-    /// <summary>Selects the Inbox photos whose contents are already in the Drive folder, e.g. to move them to the trash.</summary>
-    [RelayCommand(CanExecute = nameof(CanSelectAlreadyInDrive))]
-    private void SelectAlreadyInDrive()
-    {
-        Select(p => p.InboxMatch is { IsInDrive: true });
-        _anchor = null;
-    }
-
-    private bool CanSelectAlreadyInDrive() => !IsBusy && HasAlreadyInDrive;
-
-    /// <summary>Gives the Inbox's photos their mark (Already in Drive, with where, or New) once they were looked for.</summary>
-    private void MarkInboxPhotos()
-    {
-        var compared = _inboxMatch?.Files;
-        foreach (var photo in _folderPhotos)
-        {
-            photo.InboxMatch = compared is not null && compared.TryGetValue(photo.Path, out var match) && match.Hash is not null
-                ? new InboxDriveMatch(match.Folder is { } folder ? DriveFolderName(folder) : null)
-                : null;
-        }
-
-        var inDrive = _folderPhotos.Count(p => p.InboxMatch is { IsInDrive: true });
-        var isNew = _folderPhotos.Count(p => p.InboxMatch is { IsInDrive: false });
-        HasAlreadyInDrive = inDrive > 0;
-        SelectAlreadyInDriveText = $"Select the {inDrive:N0} already in Drive";
-        DriveCountsText = compared is null ? string.Empty : $"{inDrive:N0} already in Drive · {isNew:N0} new";
-        SelectAlreadyInDriveCommand.NotifyCanExecuteChanged();
-    }
-
     // ---- Review and upload -----------------------------------------------------------------
 
     /// <summary>The review before uploading is open; nothing is sent before Upload in it.</summary>
@@ -551,7 +511,7 @@ public sealed partial class SortViewModel
             : DriveFolderName(relativeFolder);
 
     private bool CanReviewUpload() =>
-        !IsBusy && !IsComparing && !IsReviewingUpload && _outbox is not null &&
+        !IsBusy && !IsReadingDrive && !IsReviewingUpload && _outbox is not null &&
         (Moves.Count > 0 || Uploads.Count > 0 && CanSendUploads);
 
     /// <summary>The review: per target, the photos per folder, then what is skipped or cannot go, and what happens on this computer.</summary>
@@ -840,7 +800,7 @@ public sealed partial class SortViewModel
         await RunCopyAsync(target, plan);
     }
 
-    private bool CanResumeUpload() => !IsBusy && !IsComparing && !IsReviewingUpload && HasPausedUpload && CanSendUploads;
+    private bool CanResumeUpload() => !IsBusy && !IsReadingDrive && !IsReviewingUpload && HasPausedUpload && CanSendUploads;
 
     partial void OnHasPausedUploadChanged(bool value) => ResumeUploadCommand.NotifyCanExecuteChanged();
 
@@ -1073,12 +1033,6 @@ public sealed partial class SortViewModel
         StatusText = $"Emptied the Outbox: {count:N0} photo(s) taken out. Nothing on this computer or in Google Drive was changed.";
         PhotosTask = LoadPhotosAsync(SelectedFolder);
         await PhotosTask;
-        await UpdateDriveStatusAsync(); // the Inbox's photos are looked for in Drive again
+        await UpdateDriveStatusAsync();
     }
-}
-
-/// <summary>An Inbox photo looked for in Google Drive: the Drive folder with the same contents, or null when it is new.</summary>
-public sealed record InboxDriveMatch(string? Folder)
-{
-    public bool IsInDrive => Folder is not null;
 }

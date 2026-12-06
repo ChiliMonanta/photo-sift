@@ -1142,6 +1142,11 @@ public sealed partial class SortViewModel : ObservableObject
             return;
         }
 
+        if (folder.IsDrive && !await ReadDriveFolderFilesAsync(folder, load))
+        {
+            return; // another folder was selected meanwhile
+        }
+
         if (folder.IsDrive || folder.IsOutbox)
         {
             MergeDrivePhotos(); // Drive's photos and the placeholders of placed photos
@@ -1441,13 +1446,6 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     [NotifyPropertyChangedFor(nameof(StatusMark), nameof(StatusToolTip))]
     public partial bool IsMissing { get; set; }
 
-    /// <summary>In the Inbox, once looked for in Google Drive: Already in Drive (with where) or New; null before.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StatusMark), nameof(HasStatus), nameof(StatusToolTip), nameof(IsAlreadyInDrive))]
-    public partial InboxDriveMatch? InboxMatch { get; set; }
-
-    public bool IsAlreadyInDrive => InboxMatch is { IsInDrive: true };
-
     /// <summary>For a photo in Google Drive: its Drive file. Such photos are read-only here and cannot be selected.</summary>
     public ScannedFile? DriveFile { get; init; }
 
@@ -1464,21 +1462,16 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
             })
             : Path;
 
-    public bool HasStatus => Placement is not null || InboxMatch is not null;
+    public bool HasStatus => Placement is not null;
 
-    /// <summary>A small mark: a placed photo's state, or in the Inbox whether Drive has it already.</summary>
+    /// <summary>A small mark: a placed photo's state.</summary>
     public string StatusMark => Placement switch
     {
         { Status: OutboxStatus.Done } => "✓ Uploaded",
         not null when IsMissing => "⚠ Missing",
         not null when IsQueuedMove => "→ Waiting to move",
         not null => "↑ Not uploaded",
-        _ => InboxMatch switch
-        {
-            { IsInDrive: true } => "✓ In Drive",
-            not null => "New",
-            _ => string.Empty,
-        },
+        _ => string.Empty,
     };
 
     public string StatusToolTip => Placement switch
@@ -1487,12 +1480,7 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
         not null when IsMissing => "No longer on this computer, so it cannot be uploaded. Take it out with Back to Inbox.",
         not null when IsQueuedMove => "Queued: moved into its folder when you run the queue. Back to Inbox takes it out.",
         not null => "Queued for a Google Drive folder; not uploaded yet. Nothing is sent until you run the queue.",
-        _ => InboxMatch switch
-        {
-            { Folder: { } folder } => $"Already in Google Drive: same photo in {folder}",
-            not null => "New: not in Google Drive",
-            _ => string.Empty,
-        },
+        _ => string.Empty,
     };
 
     /// <summary>Size and date when the folder was read; a file that changed since is not moved to the trash.</summary>

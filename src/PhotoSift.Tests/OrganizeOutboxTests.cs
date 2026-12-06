@@ -119,10 +119,10 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(["Inbox", "Outbox", "Photos", "Photos (Google Drive)"], vm.Folders.Select(f => f.Name));
         var summer = DriveFolderAt(vm, "2024/Summer");
         Assert.Equal("2024", summer.Parent!.Name);
-        Assert.Equal(1, summer.PhotoCount);
         Assert.False(summer.IsPlanned);
 
         await SelectAsync(vm, summer);
+        Assert.Equal(1, summer.PhotoCount);
 
         var beach = Assert.Single(vm.Photos);
         Assert.True(beach.IsDriveOnly);
@@ -141,35 +141,26 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [Fact]
-    public async Task Inbox_photos_already_in_Drive_are_marked()
+    public async Task Inbox_photos_are_not_compared_with_Drive_and_a_Drive_folders_photos_are_read_when_it_is_opened()
     {
         var vm = await OpenAsync();
         await SelectAsync(vm, vm.Inbox!);
 
-        var same = vm.Photos.Single(p => p.FileName == "same-as-beach.jpg");
-        Assert.Equal("✓ In Drive", same.StatusMark);
-        Assert.Contains("2024 / Summer", same.StatusToolTip);
-        Assert.Equal("New", vm.Photos.Single(p => p.Path == Fresh).StatusMark);
-    }
+        // same-as-beach.jpg is in Drive too, but Organize does not look: Find duplicates is for that.
+        Assert.All(vm.Photos, p => Assert.False(p.HasStatus));
+        Assert.Equal(0, _api.FileListings); // only folders were read
+        var summer = DriveFolderAt(vm, "2024/Summer");
+        Assert.Equal(0, summer.PhotoCount); // not known before it is opened
 
-    [Fact]
-    public async Task An_Inbox_photo_is_read_again_each_time_even_with_the_same_size_and_date()
-    {
-        var vm = await OpenAsync();
+        await SelectAsync(vm, summer);
+
+        Assert.Equal("beach.jpg", Assert.Single(vm.Photos).FileName);
+        Assert.Equal(1, summer.PhotoCount);
+        Assert.Equal(1, _api.FileListings);
+
         await SelectAsync(vm, vm.Inbox!);
-        Assert.Equal("New", vm.Photos.Single(p => p.Path == Fresh).StatusMark);
-
-        // fresh.jpg gets beach.jpg's contents, with its own size and date kept: only reading it again can tell.
-        var modified = File.GetLastWriteTimeUtc(Fresh);
-        Assert.Equal(new FileInfo(Fresh).Length, new FileInfo(_temp.PathOf("Photos/2024/Summer/beach.jpg")).Length);
-        File.Copy(_temp.PathOf("Photos/2024/Summer/beach.jpg"), Fresh, overwrite: true);
-        File.SetLastWriteTimeUtc(Fresh, modified);
-
-        await vm.UpdateDriveStatusAsync();
-        await SelectAsync(vm, vm.Inbox!);
-        await vm.DriveTask;
-
-        Assert.Equal("✓ In Drive", vm.Photos.Single(p => p.Path == Fresh).StatusMark);
+        await SelectAsync(vm, summer);
+        Assert.Equal(2, _api.FileListings); // read from Drive again each time it is opened
     }
 
     // ---- Placing photos ----------------------------------------------------------------------
@@ -186,13 +177,14 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(1, vm.OutboxFolder!.PhotoCount);
         var summer = DriveFolder(vm, "Summer");
         Assert.Equal("↑ 1", summer.DriveBadge);
-        Assert.Equal(2, summer.PhotoCount);
+        Assert.Equal(1, summer.PhotoCount); // the one waiting; Drive's are counted once the folder is opened
         Assert.True(File.Exists(Fresh)); // nothing moves on this computer
         Assert.Empty(_api.StartedUploads); // nothing is uploaded
         Assert.StartsWith("Run queue: upload 1 (", vm.UploadButtonText);
 
         await SelectAsync(vm, summer);
 
+        Assert.Equal(2, summer.PhotoCount);
         var placeholder = vm.Photos.Single(p => p.Path == Fresh);
         Assert.True(placeholder.IsPlaceholder);
         Assert.Equal("↑ Not uploaded", placeholder.StatusMark);
@@ -505,7 +497,7 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [Fact]
-    public async Task Clearing_uploaded_photos_keeps_them_and_they_are_in_the_Inbox_again_marked_in_Drive()
+    public async Task Clearing_uploaded_photos_keeps_them_and_they_are_in_the_Inbox_again()
     {
         var vm = await OpenAsync();
         await PlaceFreshAsync(vm, "Summer");
@@ -518,7 +510,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         await vm.DriveTask;
 
         Assert.True(File.Exists(Fresh));
-        Assert.Equal("✓ In Drive", vm.Photos.Single(p => p.Path == Fresh).StatusMark);
+        Assert.False(vm.Photos.Single(p => p.Path == Fresh).HasStatus);
     }
 
     [Fact]

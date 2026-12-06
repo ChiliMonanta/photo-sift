@@ -27,9 +27,11 @@ public sealed record OrganizeDrive(
 
 /// <summary>
 /// Organize's Google Drive part: a Drive folder chosen by the user is shown in the tree below the photo folder, with
-/// its subfolders and photos (read when the tab is shown and on Refresh; metadata and Drive's previews only).
+/// its subfolders (read when the tab is shown and on Refresh) and a folder's photos (read when it is opened);
+/// metadata and Drive's previews only.
 /// Photos dropped on a Drive folder wait in the Outbox and show there as placeholders until Upload. Inbox photos
-/// whose contents are anywhere in the Drive folder are marked. Nothing in Drive changes except by uploading.
+/// are not compared with Drive (Find duplicates is for duplicates; uploading skips photos Drive has already). Nothing
+/// in Drive changes except by uploading.
 /// </summary>
 public sealed partial class SortViewModel
 {
@@ -38,13 +40,13 @@ public sealed partial class SortViewModel
     /// <summary>The start of the paths of folders in the Drive part of the tree ("drive:/2024/Summer").</summary>
     internal const string DrivePathPrefix = "drive:/";
 
-    /// <summary>How long a Drive listing is used again when the tab is shown, before Drive is read again.</summary>
-    internal static readonly TimeSpan DriveListingLifetime = TimeSpan.FromMinutes(2);
-
     private readonly OrganizeDrive? _drive;
+    // The Drive folder's folder structure, read when the tab is shown and on Refresh (no files).
     private StorageListing? _listing;
     private string? _listingAccount;
-    private StorageMatch? _inboxMatch;
+
+    // The photos in Drive of the Drive folder shown now, read from Drive when it was opened; only that one folder's.
+    private (string Relative, IReadOnlyList<StorageEntry> Files)? _driveFiles;
     private CancellationTokenSource? _driveRun;
     private Task _driveTask = Task.CompletedTask;
     private string? _wantedDriveFolder;
@@ -79,13 +81,9 @@ public sealed partial class SortViewModel
     [ObservableProperty]
     public partial bool HasDriveStatus { get; private set; }
 
-    /// <summary>The Drive folder is being read, or the Inbox's photos are being looked for in it.</summary>
+    /// <summary>The Drive folder's folders are being read.</summary>
     [ObservableProperty]
-    public partial bool IsComparing { get; private set; }
-
-    /// <summary>E.g. "4 already in Drive · 10 new" for the Inbox.</summary>
-    [ObservableProperty]
-    public partial string DriveCountsText { get; private set; } = string.Empty;
+    public partial bool IsReadingDrive { get; private set; }
 
     // ---- Choosing the Drive folder ---------------------------------------------------------
 
@@ -129,11 +127,11 @@ public sealed partial class SortViewModel
         return UpdateDriveStatusAsync(readDrive: true);
     }
 
-    /// <summary>When the tab is shown: the Inbox count, and Drive read again unless it was read just now.</summary>
+    /// <summary>When the tab is shown: the Inbox count, and the Drive folder's folders read again.</summary>
     public async Task OnShownAsync()
     {
         await RefreshInboxAsync();
-        await UpdateDriveStatusAsync(readDrive: _listing is null || DateTime.UtcNow - _listing.ReadUtc > DriveListingLifetime);
+        await UpdateDriveStatusAsync(readDrive: true);
     }
 
     /// <summary>Saved under the scope, as when it was chosen per photo folder (see SortViewModel.Sources).</summary>
@@ -193,63 +191,32 @@ public sealed partial class SortViewModel
 
         OpenOutbox();
         var token = run.Token;
-        IsComparing = true;
-
-        // Progress reports arrive later than they were sent: one from a step that is over must not replace newer text.
-        var step = Step.Reading;
+        IsReadingDrive = true;
         try
         {
+            // Only the folder structure: a folder's photos are read from Drive when it is opened.
             if (readDrive || _listing is null || _listing.Root != root || _listingAccount != account.PermissionId)
             {
-                DriveStatusText = "Reading the Google Drive folder…";
-                var read = new Progress<int>(n =>
-                {
-                    if (!token.IsCancellationRequested && step == Step.Reading)
-                    {
-                        DriveStatusText = $"Reading the Google Drive folder… {n:N0} photos and videos";
-                    }
-                });
+                DriveStatusText = "Reading the Google Drive folder's folders…";
                 _listing = null;
                 var readProblems = new List<string>();
-                var listing = await Task.Run(() => target.ReadAsync(root, read, readProblems, token), token);
+                var listing = await Task.Run(() => target.ReadFoldersAsync(root, readProblems, token), token);
                 token.ThrowIfCancellationRequested();
                 _listing = listing;
                 foreach (var problem in readProblems.Where(p => !Problems.Contains(p)))
                 {
                     AddProblem(problem);
                 }
+
                 _listingAccount = account.PermissionId;
             }
 
             BuildDriveTree();
             HasDriveStatus = true;
             MergeDrivePhotos();
-
-            // The Inbox's photos that are not placed: are they anywhere in the Drive folder already?
-            step = Step.Comparing;
-            var hashed = new Progress<(int Done, int Total)>(p =>
-            {
-                if (!token.IsCancellationRequested && step == Step.Comparing && p.Done % 25 == 0)
-                {
-                    DriveStatusText = $"Looking for the Inbox's photos in Google Drive… {p.Done:N0} of {p.Total:N0}";
-                }
-            });
-            var current = _listing;
-            var inbox = Inbox?.Path;
-            // Only a target that lists contents can say whether it has a photo, and only by the hash it compares.
-            var match = inbox is null || !target.Capabilities.ListingIncludesHashes || target.Capabilities.HashKind != _contentHasher.Kind
-                ? null
-                : await Task.Run(() => StorageMirror.MatchAsync(UnplacedInboxFiles(inbox), current, _contentHasher, hashed, token), token);
-            token.ThrowIfCancellationRequested();
-            step = Step.Done;
-            _inboxMatch = match;
-            MergeDrivePhotos();
-            var photos = current.Folders.Values.Sum(f => f.Files.Count);
-            DriveStatusText = $"{photos:N0} photos and videos in Google Drive · {Uploads.Count:N0} waiting in the Outbox.";
-            foreach (var problem in match?.Problems.Where(p => !Problems.Contains(p)) ?? [])
-            {
-                AddProblem(problem);
-            }
+            var folders = _listing.Folders.Count - 1;
+            DriveStatusText = $"{root.DisplayPath}: {folders:N0} folder(s) · {Uploads.Count:N0} waiting in the Outbox. " +
+                              "A folder's photos are read from Google Drive when you open it.";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -266,24 +233,17 @@ public sealed partial class SortViewModel
         {
             if (ReferenceEquals(_driveRun, run))
             {
-                IsComparing = false;
+                IsReadingDrive = false;
             }
         }
-    }
-
-    private enum Step
-    {
-        Reading,
-        Comparing,
-        Done,
     }
 
     /// <summary>Hides everything about Drive (not connected, no Drive folder chosen, or it could not be read).</summary>
     private void ClearDriveStatus()
     {
         // Nothing about Drive shown (e.g. at start, before a Drive folder is chosen): the photos need no new marks.
-        var shown = HasDriveStatus || _inboxMatch is not null || DriveRoot is not null;
-        _inboxMatch = null;
+        var shown = HasDriveStatus || DriveRoot is not null;
+        _driveFiles = null;
         HasDriveStatus = false;
         if (DriveRoot is { } root)
         {
@@ -432,7 +392,7 @@ public sealed partial class SortViewModel
         }
     }
 
-    /// <summary>Each Drive folder's count: its photos in Drive and the ones waiting to go there ("↑ 3").</summary>
+    /// <summary>Each Drive folder's count: the ones waiting to go there ("↑ 3"), and for the folder shown, its photos in Drive.</summary>
     private void UpdateDriveCounts()
     {
         if (DriveRoot is not { } root)
@@ -444,7 +404,10 @@ public sealed partial class SortViewModel
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
         foreach (var folder in Walk(root))
         {
-            var inDrive = _listing?.Folders.GetValueOrDefault(folder.DriveRelative)?.Files.Count ?? 0;
+            // Known only for the folder whose photos were read (the one shown).
+            var inDrive = _driveFiles is { } read && string.Equals(read.Relative, folder.DriveRelative, StringComparison.OrdinalIgnoreCase)
+                ? read.Files.Count
+                : 0;
             folder.WaitingCount = waiting.GetValueOrDefault(folder.DriveRelative);
             folder.PhotoCount = inDrive + folder.WaitingCount;
         }
@@ -460,8 +423,8 @@ public sealed partial class SortViewModel
 
     /// <summary>
     /// Gives the selected folder's photos their marks: in a Drive folder, Drive's photos (read-only, with Drive's
-    /// preview) and the placeholders of photos waiting to go there; in the Outbox, every placed photo; in the Inbox,
-    /// whether Drive has each photo already; elsewhere, where a placed photo goes.
+    /// preview) and the placeholders of photos waiting to go there; in the Outbox, every placed photo; elsewhere,
+    /// where a placed photo goes.
     /// </summary>
     private void MergeDrivePhotos()
     {
@@ -500,14 +463,6 @@ public sealed partial class SortViewModel
         }
 
         ShowFolderPhotos();
-        if (folder is { IsInbox: true })
-        {
-            MarkInboxPhotos();
-        }
-        else
-        {
-            DriveCountsText = string.Empty;
-        }
     }
 
     /// <summary>A Drive folder's photos: the ones in Drive, then the ones waiting to go there.</summary>
@@ -515,7 +470,10 @@ public sealed partial class SortViewModel
     {
         var account = _listingAccount ?? string.Empty;
         var photos = new List<SortPhotoViewModel>();
-        foreach (var item in (_listing?.Folders.GetValueOrDefault(folder.DriveRelative)?.Files ?? [])
+        var inDrive = _driveFiles is { } read && string.Equals(read.Relative, folder.DriveRelative, StringComparison.OrdinalIgnoreCase)
+            ? read.Files
+            : [];
+        foreach (var item in inDrive
                  .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var location = DriveLocations.File(account, item.Id);
@@ -528,6 +486,41 @@ public sealed partial class SortViewModel
         }
 
         return photos;
+    }
+
+    /// <summary>
+    /// Reads the photos of a Drive folder from Google Drive now, when it is opened (a planned folder has none yet).
+    /// False when another folder was opened meanwhile.
+    /// </summary>
+    private async Task<bool> ReadDriveFolderFilesAsync(SortFolderViewModel folder, int load)
+    {
+        _driveFiles = null;
+        if (_drive?.Target is not { } target || DriveFolder is not { } root ||
+            _listing?.Folders.GetValueOrDefault(folder.DriveRelative) is not { } listed)
+        {
+            return true;
+        }
+
+        try
+        {
+            var files = await Task.Run(() => target.ReadFilesAsync(root, listed, CancellationToken.None));
+            if (load != _photoLoad)
+            {
+                return false;
+            }
+
+            _driveFiles = (folder.DriveRelative, files);
+            UpdateDriveCounts();
+        }
+        catch (Exception ex) when (ex is StorageException or HttpRequestException or IOException)
+        {
+            if (load == _photoLoad)
+            {
+                StatusText = $"The photos in {DriveFolderName(folder.DriveRelative)} could not be read from Google Drive: {ex.Message}";
+            }
+        }
+
+        return load == _photoLoad;
     }
 
     /// <summary>A photo on this computer placed in a Drive folder, shown as a placeholder there and in the Outbox.</summary>
