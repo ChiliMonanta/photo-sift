@@ -104,6 +104,22 @@ public sealed class MasterFoldersViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Select_none_unmarks_everything_and_select_by_master_folders_marks_again()
+    {
+        await ScanAsync();
+        await AddMastersAsync("Pictures");
+        Assert.Equal(2, _vm.MarkedCount);
+
+        _vm.SelectNoneCommand.Execute(null);
+        Assert.Equal(0, _vm.MarkedCount);
+
+        _vm.ApplyMasterFoldersCommand.Execute(null);
+        Assert.True(Entry(_inArchive).IsMarked);
+        Assert.True(Entry(_inDownloads).IsMarked);
+        Assert.False(Entry(_inPictures).IsMarked);
+    }
+
+    [Fact]
     public async Task Copies_in_every_master_folder_are_kept()
     {
         await ScanAsync();
