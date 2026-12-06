@@ -390,25 +390,36 @@ public sealed class PhotoSorter(IHashCache? hashCache = null, ITrashService? tra
         return new MoveReport(moved, problems);
     }
 
+    /// <summary>
+    /// Null when <paramref name="file"/> can be moved into <paramref name="targetFolder"/> now; otherwise why not: it is
+    /// gone, it is in that folder already, or the folder is on another drive (files are only renamed, never copied).
+    /// </summary>
+    public static string? WhyFileCannotMove(string file, string targetFolder)
+    {
+        if (!File.Exists(file))
+        {
+            return "The file is no longer there.";
+        }
+
+        if (PathUtil.Comparer.Equals(PathUtil.Normalize(Path.GetDirectoryName(file)!), PathUtil.Normalize(targetFolder)))
+        {
+            return "The file is already in that folder.";
+        }
+
+        return string.Equals(Path.GetPathRoot(Path.GetFullPath(file)), Path.GetPathRoot(Path.GetFullPath(targetFolder)),
+            StringComparison.OrdinalIgnoreCase)
+            ? null
+            : "Files are only moved within the same drive.";
+    }
+
     private string? MoveOne(string file, string targetFolder, out string? destination)
     {
         destination = null;
         try
         {
-            if (!File.Exists(file))
+            if (WhyFileCannotMove(file, targetFolder) is { } reason)
             {
-                return "The file is no longer there.";
-            }
-
-            if (PathUtil.Comparer.Equals(PathUtil.Normalize(Path.GetDirectoryName(file)!), PathUtil.Normalize(targetFolder)))
-            {
-                return "The file is already in that folder.";
-            }
-
-            if (!string.Equals(Path.GetPathRoot(Path.GetFullPath(file)), Path.GetPathRoot(Path.GetFullPath(targetFolder)),
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return "Files are only moved within the same drive.";
+                return reason;
             }
 
             destination = UniquePath(Path.Combine(targetFolder, Path.GetFileName(file)));
