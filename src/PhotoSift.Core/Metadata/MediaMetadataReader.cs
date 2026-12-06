@@ -75,6 +75,24 @@ public static class MediaMetadataReader
     }
 
     /// <summary>
+    /// The EXIF orientation (1-8) of a JPEG stream positioned at its start: how the stored image must be turned or
+    /// mirrored to be shown as the camera meant. 1 (shown as stored) when there is none, or for other formats.
+    /// Only the segments before the image data are read; the stream is left where reading stopped.
+    /// </summary>
+    public static int ReadOrientation(Stream stream)
+    {
+        var start = stream.Position;
+        Span<byte> head = stackalloc byte[2];
+        if (!StreamBytes.TryRead(stream, head) || head is not [0xFF, 0xD8])
+        {
+            return 1;
+        }
+
+        stream.Position = start;
+        return ExifReader.ReadJpeg(stream)?.Exif?.Orientation is int orientation and >= 1 and <= 8 ? orientation : 1;
+    }
+
+    /// <summary>
     /// When the file at <paramref name="path"/> was taken: from its metadata, else a date in its name, else
     /// its last modified date (marked <see cref="CaptureTime.IsUncertain"/>).
     /// </summary>

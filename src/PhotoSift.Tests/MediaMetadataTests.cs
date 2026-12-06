@@ -235,6 +235,25 @@ public sealed class MediaMetadataTests : IDisposable
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    [InlineData(8)]
+    public void The_orientation_of_a_jpeg_is_read_for_its_preview(int orientation)
+    {
+        var tiff = Exif.Build(true, [], gps: null, ifd0: [Exif.Short(0x0112, (ushort)orientation)]);
+
+        Assert.Equal(orientation, MediaMetadataReader.ReadOrientation(new MemoryStream(Jpeg(tiff, frame: (40, 30)))));
+    }
+
+    [Fact]
+    public void A_photo_without_an_orientation_is_shown_as_stored()
+    {
+        Assert.Equal(1, MediaMetadataReader.ReadOrientation(new MemoryStream(Jpeg(Exif.Build(true, [], gps: null)))));
+        Assert.Equal(1, MediaMetadataReader.ReadOrientation(new MemoryStream([0x89, 0x50, 0x4E, 0x47])));
+        Assert.Equal(1, MediaMetadataReader.ReadOrientation(new MemoryStream([])));
+    }
+
+    [Theory]
     [InlineData("Apple", "iPhone 15 Pro", "Apple iPhone 15 Pro")]
     [InlineData("samsung", "SM-S911B", "samsung SM-S911B")]
     [InlineData("Canon", "Canon EOS R6", "Canon EOS R6")]
