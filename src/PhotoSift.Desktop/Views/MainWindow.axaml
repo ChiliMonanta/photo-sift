@@ -61,6 +61,22 @@
     <Style Selector="Button.folderStar.favorite:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Foreground" Value="#E3A008" />
     </Style>
+    <!-- ★/☆ (master folder or not) and ✕ on each folder to scan in Find duplicates -->
+    <Style Selector="Button.scanFolder">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="4,0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.scanFolder.master">
+      <Setter Property="Foreground" Value="#E3A008" />
+    </Style>
+    <Style Selector="Button.scanFolder.master:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="#E3A008" />
+    </Style>
     <!-- Google Drive badges in Organize: photos not in Drive yet (amber), synced (green), only in Drive (blue) -->
     <Style Selector="Border.driveBadge">
       <Setter Property="CornerRadius" Value="8" />
@@ -308,57 +324,47 @@
             <views:DriveBar DataContext="{Binding Drive}" />
           </Panel>
 
-          <!-- Folder selection -->
-          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,16,*" Margin="0,0,0,12">
-            <Border Classes="card">
-              <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Classes="heading" Text="Folders to scan" Margin="0,0,0,8" />
-                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                  <Button Content="Add folders…" Command="{Binding AddFoldersCommand}" />
-                  <Button Content="Remove" Command="{Binding RemoveFolderCommand}" />
-                </StackPanel>
-                <ListBox ItemsSource="{Binding Folders}" SelectedItem="{Binding SelectedFolder}"
-                         MinHeight="64" MaxHeight="120">
+          <!-- Folder selection: one list; ★ marks the master folders -->
+          <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,12">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,8">
+                <DockPanel>
+                  <views:TipToggle DockPanel.Dock="Right" Key="duplicates.master" />
+                  <TextBlock Classes="heading" Text="Folders to scan" VerticalAlignment="Center" />
+                </DockPanel>
+                <views:Tip Key="duplicates.master"
+                           Text="Every folder in the list is scanned. Click ☆ to make a folder a master folder (★): in groups with a copy in a master folder, all copies outside the master folders are marked for deletion. Groups without a master copy are not changed." />
+              </StackPanel>
+              <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                <Button Content="Add folders…" Command="{Binding AddFoldersCommand}" />
+                <Button Content="Apply master folders again" Command="{Binding ApplyMasterFoldersCommand}"
+                        IsVisible="{Binding HasMasterFolders}"
+                        ToolTip.Tip="Marks the copies outside the master folders again, also ones you unmarked." />
+              </StackPanel>
+              <Panel>
+                <ListBox x:Name="ScanFolderList" ItemsSource="{Binding FolderRows}" MinHeight="64" MaxHeight="160">
                   <ListBox.ItemTemplate>
-                    <DataTemplate x:DataType="x:String">
-                      <TextBlock Text="{Binding Converter={x:Static svc:LocationLabels.Converter}}" />
+                    <DataTemplate x:DataType="vm:ScanFolderRow">
+                      <DockPanel>
+                        <Button DockPanel.Dock="Left" Classes="scanFolder" Classes.master="{Binding IsMaster}" Content="{Binding Star}" ToolTip.Tip="{Binding StarTip}"
+                                Command="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).ToggleMasterCommand}"
+                                CommandParameter="{Binding}" Margin="0,0,8,0" />
+                        <Button DockPanel.Dock="Right" Classes="scanFolder" Content="✕"
+                                ToolTip.Tip="Stop scanning this folder. Nothing in it is changed."
+                                Command="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).RemoveFolderCommand}"
+                                CommandParameter="{Binding}" />
+                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding Label}" />
+                      </DockPanel>
                     </DataTemplate>
                   </ListBox.ItemTemplate>
                 </ListBox>
-              </DockPanel>
-            </Border>
-
-            <Border Grid.Column="2" Classes="card">
-              <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,8">
-                  <DockPanel>
-                    <views:TipToggle DockPanel.Dock="Right" Key="duplicates.master" />
-                    <TextBlock Classes="heading" Text="Master folders" VerticalAlignment="Center" />
-                  </DockPanel>
-                  <views:Tip Key="duplicates.master"
-                             Text="In groups with a copy in any master folder, all copies outside the master folders are marked for deletion. Groups without a master copy are not changed." />
-                </StackPanel>
-                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                  <Button Content="Add master folders…" Command="{Binding AddMasterFoldersCommand}" />
-                  <Button Content="Remove" Command="{Binding RemoveMasterFolderCommand}" />
-                  <Button Content="Apply again" Command="{Binding ApplyMasterFoldersCommand}" />
-                  <Button Content="Clear" Command="{Binding ClearMasterFoldersCommand}" />
-                </StackPanel>
-                <Panel>
-                  <ListBox ItemsSource="{Binding MasterFolders}" SelectedItem="{Binding SelectedMasterFolder}"
-                           MinHeight="64" MaxHeight="120">
-                    <ListBox.ItemTemplate>
-                      <DataTemplate x:DataType="x:String">
-                        <TextBlock Text="{Binding Converter={x:Static svc:LocationLabels.Converter}}" />
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
-                  <TextBlock Text="No master folders selected" Classes="muted" Margin="12"
-                             IsHitTestVisible="False" IsVisible="{Binding !HasMasterFolders}" />
-                </Panel>
-              </DockPanel>
-            </Border>
-          </Grid>
+                <TextBlock Text="No folders yet. Add folders on this computer, or Google Drive folders with Browse Google Drive…."
+                           Classes="muted" Margin="12" TextWrapping="Wrap" IsHitTestVisible="False"
+                           IsVisible="{Binding !FolderRows.Count}" />
+              </Panel>
+            </DockPanel>
+          </Border>
 
           <!-- Scan controls -->
           <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,12">

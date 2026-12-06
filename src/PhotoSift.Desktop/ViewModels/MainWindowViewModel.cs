@@ -50,12 +50,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
             };
         }
 
-        Folders.CollectionChanged += (_, _) => ScanCommand.NotifyCanExecuteChanged();
+        // Master folders are always scanned: one added is added to the folders to scan, and a folder removed from
+        // them is no longer a master folder.
+        Folders.CollectionChanged += (_, _) =>
+        {
+            foreach (var master in MasterFolders.Where(m => !Folders.Contains(m, PathUtil.Comparer)).ToList())
+            {
+                MasterFolders.Remove(master);
+            }
+
+            ScanCommand.NotifyCanExecuteChanged();
+            UpdateFolderRows();
+        };
         MasterFolders.CollectionChanged += (_, _) =>
         {
+            foreach (var master in MasterFolders.Where(m => !Folders.Contains(m, PathUtil.Comparer)).ToList())
+            {
+                Folders.Add(master);
+            }
+
             OnPropertyChanged(nameof(HasMasterFolders));
-            ClearMasterFoldersCommand.NotifyCanExecuteChanged();
             ApplyMasterFoldersCommand.NotifyCanExecuteChanged();
+            UpdateFolderRows();
         };
         Issues.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasIssues));
         Groups.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasGroups));
@@ -87,20 +103,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     // ---- Folders -------------------------------------------------------------
 
+    /// <summary>The folders to scan, master folders included.</summary>
     public ObservableCollection<string> Folders { get; } = [];
 
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RemoveFolderCommand))]
-    public partial string? SelectedFolder { get; set; }
-
-    /// <summary>Folders whose copies are kept; copies outside all of them are marked by the master rule.</summary>
+    /// <summary>
+    /// The folders to scan that are master folders: copies in them are kept, and copies outside all of them are marked
+    /// by the master rule. Always also in <see cref="Folders"/>.
+    /// </summary>
     public ObservableCollection<string> MasterFolders { get; } = [];
 
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RemoveMasterFolderCommand))]
-    public partial string? SelectedMasterFolder { get; set; }
+    /// <summary>The one list shown: every folder to scan, ★ for master folders.</summary>
+    public ObservableCollection<ScanFolderRow> FolderRows { get; } = [];
 
     public bool HasMasterFolders => MasterFolders.Count > 0;
+
+    private void UpdateFolderRows()
+    {
+        FolderRows.Clear();
+        foreach (var folder in Folders)
+        {
+            FolderRows.Add(new ScanFolderRow(folder, MasterFolders.Contains(folder, PathUtil.Comparer)));
+        }
+    }
 
     /// <summary>Files marked by the master rule (not by the user), so the rule can be undone when masters change.</summary>
     private readonly HashSet<string> _markedByMasterRule = new(PathUtil.Comparer);
@@ -124,50 +148,59 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ReportNonLocalFolders(result);
     }
 
-    [RelayCommand(CanExecute = nameof(CanRemoveFolder))]
-    private void RemoveFolder()
+    /// <summary>✕ on a row: the folder is no longer scanned (nor a master folder). Nothing on disk or in Drive changes.</summary>
+    [RelayCommand(CanExecute = nameof(CanChangeFolder))]
+    private void RemoveFolder(ScanFolderRow? row)
     {
-        if (SelectedFolder is not null)
+        if (row is null || Folders.FirstOrDefault(f => PathUtil.Comparer.Equals(f, row.Location)) is not { } folder)
         {
-            Folders.Remove(SelectedFolder);
-        }
-    }
-
-    private bool CanRemoveFolder() => SelectedFolder is not null && IsIdle();
-
-    [RelayCommand(CanExecute = nameof(IsIdle))]
-    private async Task AddMasterFoldersAsync()
-    {
-        var result = await _folderPicker.PickFoldersAsync("Select master folders", allowMultiple: true);
-        ReportNonLocalFolders(result);
-
-        var added = false;
-        foreach (var path in result.LocalPaths)
-        {
-            var normalized = PathUtil.Normalize(path);
-            if (!MasterFolders.Contains(normalized, PathUtil.Comparer))
-            {
-                MasterFolders.Add(normalized);
-                added = true;
-            }
+            return;
         }
 
-        if (added)
+        var wasMaster = MasterFolders.Contains(folder, PathUtil.Comparer);
+        Folders.Remove(folder);
+        if (wasMaster)
         {
             ApplyMasterFolders();
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanRemoveMasterFolder))]
-    private void RemoveMasterFolder()
+    /// <summary>★ on a row: makes the folder a master folder, or an ordinary folder to scan again, and applies the rule.</summary>
+    [RelayCommand(CanExecute = nameof(CanChangeFolder))]
+    private void ToggleMaster(ScanFolderRow? row)
     {
-        if (SelectedMasterFolder is not null && MasterFolders.Remove(SelectedMasterFolder))
+        if (row is not null)
         {
-            ApplyMasterFolders();
+            SetMaster(row.Location, !row.IsMaster);
         }
     }
 
-    private bool CanRemoveMasterFolder() => SelectedMasterFolder is not null && IsIdle();
+    private bool CanChangeFolder(ScanFolderRow? row) => row is not null && IsIdle();
+
+    /// <summary>Makes a folder a master folder (adding it to the folders to scan) or no longer one, then applies the rule.</summary>
+    public void SetMaster(string location, bool isMaster)
+    {
+        if (!IsIdle())
+        {
+            return;
+        }
+
+        var master = MasterFolders.FirstOrDefault(m => PathUtil.Comparer.Equals(m, location));
+        if (isMaster && master is null)
+        {
+            MasterFolders.Add(location);
+        }
+        else if (!isMaster && master is not null)
+        {
+            MasterFolders.Remove(master);
+        }
+        else
+        {
+            return;
+        }
+
+        ApplyMasterFolders();
+    }
 
     /// <summary>Adds a folder chosen in the Google Drive browser to the folders to scan or the master folders.</summary>
     public void AddDriveFolder(string location, string label, bool asMaster)
@@ -178,24 +211,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         LocationLabels.Register(location, label);
-        var list = asMaster ? MasterFolders : Folders;
-        if (list.Contains(location, PathUtil.Comparer))
-        {
-            return;
-        }
-
-        list.Add(location);
         if (asMaster)
         {
-            ApplyMasterFolders();
+            SetMaster(location, true);
         }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanChangeMasterFolders))]
-    private void ClearMasterFolders()
-    {
-        MasterFolders.Clear();
-        ApplyMasterFolders();
+        else if (!Folders.Contains(location, PathUtil.Comparer))
+        {
+            Folders.Add(location);
+        }
     }
 
     /// <summary>
@@ -316,8 +339,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
-    /// "Keep everything in folder": adds the folder as a master folder and applies the rule to all groups,
-    /// as "Add master folders…" does.
+    /// "Keep everything in folder": makes the folder a master folder (a ★ row in the list, added when it is not
+    /// there) and applies the rule to all groups.
     /// </summary>
     public void KeepFolder(SourceFolder folder)
     {
@@ -331,12 +354,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             LocationLabels.Register(folder.Location, $"Google Drive: {folder.DisplayPath}");
         }
 
-        if (!MasterFolders.Contains(folder.Location, PathUtil.Comparer))
+        if (MasterFolders.Contains(folder.Location, PathUtil.Comparer))
         {
-            MasterFolders.Add(folder.Location);
+            ApplyMasterFolders();
+            return;
         }
 
-        ApplyMasterFolders();
+        SetMaster(folder.Location, true);
     }
 
     // ---- Scanning ------------------------------------------------------------
@@ -344,8 +368,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanReviewDeletion))]
     [NotifyCanExecuteChangedFor(nameof(ScanCommand), nameof(AddFoldersCommand), nameof(RemoveFolderCommand),
-        nameof(AddMasterFoldersCommand), nameof(RemoveMasterFolderCommand), nameof(ClearMasterFoldersCommand),
-        nameof(ApplyMasterFoldersCommand), nameof(ReviewDeletionCommand), nameof(ConfirmDeletionCommand), nameof(ClearMarksCommand))]
+        nameof(ToggleMasterCommand), nameof(ApplyMasterFoldersCommand), nameof(ReviewDeletionCommand), nameof(ConfirmDeletionCommand), nameof(ClearMarksCommand))]
     public partial bool IsScanning { get; private set; }
 
     partial void OnIsScanningChanged(bool value) => Drive?.SetAppBusy(!IsIdle());
@@ -414,13 +437,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            var mastersAlsoScanned = MastersOutsideFolders();
-            var result = await _scanner.ScanAsync([.. Folders, .. mastersAlsoScanned], progress, cancellationToken);
+            var result = await _scanner.ScanAsync(Folders.ToList(), progress, cancellationToken);
             ShowResult(result);
-            if (mastersAlsoScanned.Count > 0)
-            {
-                StatusText += $" The master folder(s) {string.Join(", ", mastersAlsoScanned.Select(LocationLabels.Get))} were scanned too.";
-            }
         }
         catch (Exception ex)
         {
@@ -435,17 +453,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     private bool CanScan() => Folders.Count > 0 && IsIdle();
-
-    /// <summary>
-    /// Master folders that are not a folder to scan or inside a local one. They are scanned too: a copy in a master
-    /// folder can only be kept, and the copies outside it marked, when the scan has found it.
-    /// </summary>
-    private List<string> MastersOutsideFolders() =>
-        MasterFolders
-            .Where(master => !Folders.Any(folder =>
-                PathUtil.Comparer.Equals(folder, master) ||
-                (PathUtil.IsLocal(master) && PathUtil.IsLocal(folder) && PathUtil.IsInFolder(master, folder))))
-            .ToList();
 
     private void ShowResult(ScanResult result)
     {
@@ -502,8 +509,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanReviewDeletion))]
     [NotifyCanExecuteChangedFor(nameof(ReviewDeletionCommand), nameof(ConfirmDeletionCommand), nameof(ScanCommand),
-        nameof(AddFoldersCommand), nameof(RemoveFolderCommand), nameof(AddMasterFoldersCommand),
-        nameof(RemoveMasterFolderCommand), nameof(ClearMasterFoldersCommand), nameof(ApplyMasterFoldersCommand),
+        nameof(AddFoldersCommand), nameof(RemoveFolderCommand), nameof(ToggleMasterCommand), nameof(ApplyMasterFoldersCommand),
         nameof(ClearMarksCommand))]
     public partial bool IsDeleting { get; private set; }
 
