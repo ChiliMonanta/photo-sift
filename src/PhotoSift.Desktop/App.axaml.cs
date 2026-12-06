@@ -12,6 +12,7 @@ using PhotoSift.Core.Import;
 using PhotoSift.Core.Scanning;
 using PhotoSift.Core.Sorting;
 using PhotoSift.Core.Sources;
+using PhotoSift.Core.Storage;
 using PhotoSift.Core.Upload;
 using PhotoSift.Desktop.Platform;
 using PhotoSift.Desktop.Services;
@@ -49,15 +50,25 @@ public partial class App : Application
             Tips.Current.Remember(import?.Settings); // closed tips are remembered with the app's other settings
             var (uploadJournal, uploadWarning) = OpenUploadJournal();
             var systemThumbnails = SystemThumbnailsFactory.Create();
+
+            // Where Organize puts photos (docs/storage-adapters.md): a folder on this computer, and Google Drive where supported.
+            // The upload journal keys a Drive upload by the photo folder too, so a paused upload resumes.
+            var sorter = new PhotoSorter(cache, TrashServiceFactory.Create());
+            SortViewModel? organize = null;
+            var driveTarget = driveViewModel.IsAvailable && uploadJournal is not null
+                ? new GoogleDriveStorageTarget(drive, new DriveUploader(uploadJournal, hashCache: cache), () => organize?.LibraryFolder)
+                : null;
+            var targets = new StorageTargets(driveTarget is null ? [new LocalStorageTarget(sorter)] : [new LocalStorageTarget(sorter), driveTarget]);
             var sort = new SortViewModel(
-                new PhotoSorter(cache, TrashServiceFactory.Create()), folderPicker, new ThumbnailLoader(sources, system: systemThumbnails), import?.Settings,
+                sorter, folderPicker, new ThumbnailLoader(sources, system: systemThumbnails), import?.Settings,
                 uri => window.Launcher.LaunchUriAsync(uri), new FileLauncher(),
                 inboxFolder: () => import?.DestinationFolder, // the Inbox in Organize: where phone imports land
                 drive: driveViewModel.IsAvailable
-                    ? new OrganizeDrive(drive, cache, new Md5FileHasher(), driveViewModel.ChooseFolderAsync, // the Drive folder in the tree
-                        uploadJournal is null ? null : new DriveUploader(uploadJournal, hashCache: cache), // uploads the Outbox
+                    ? new OrganizeDrive(drive, cache, new Md5FileHasher(), driveViewModel.ChooseFolderAsync, driveTarget, // the Drive folder in the tree
                         busy => driveViewModel.SetAppBusy(busy, "organize"))
-                    : null);
+                    : null,
+                targets: targets);
+            organize = sort;
             driveViewModel.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName is nameof(GoogleDriveViewModel.IsConnected) or nameof(GoogleDriveViewModel.CanUpload))

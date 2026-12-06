@@ -14,14 +14,17 @@ namespace PhotoSift.Desktop.ViewModels;
 
 /// <summary>What Organize needs for its Google Drive part.</summary>
 /// <param name="ChooseFolder">Lets the user choose a folder in My Drive (with a hint); null when closed without choosing.</param>
-/// <param name="Uploader">Uploads the Outbox; null when the upload journal could not be opened.</param>
+/// <param name="Target">
+/// The storage target the Drive folder in the tree belongs to: read, and uploaded to by the queue; null when uploading
+/// is unavailable (the upload journal could not be opened).
+/// </param>
 /// <param name="SetBusy">Tells the app an upload runs (Google Drive cannot be disconnected meanwhile).</param>
 public sealed record OrganizeDrive(
     IDriveSession Session,
     IHashCache Cache,
     IFileHasher Hasher,
     Func<string, Task<DriveFolderChoice?>> ChooseFolder,
-    DriveUploader? Uploader = null,
+    IStorageTarget? Target = null,
     Action<bool>? SetBusy = null);
 
 /// <summary>
@@ -41,9 +44,9 @@ public sealed partial class SortViewModel
     internal static readonly TimeSpan DriveListingLifetime = TimeSpan.FromMinutes(2);
 
     private readonly OrganizeDrive? _drive;
-    private DriveListing? _listing;
+    private StorageListing? _listing;
     private string? _listingAccount;
-    private DriveMatch? _inboxMatch;
+    private StorageMatch? _inboxMatch;
     private CancellationTokenSource? _driveRun;
     private Task _driveTask = Task.CompletedTask;
     private string? _wantedDriveFolder;
@@ -171,8 +174,8 @@ public sealed partial class SortViewModel
     {
         DriveFolder = LoadPairing();
         ChangeDriveFolderCommand.NotifyCanExecuteChanged();
-        if (_drive is not { } drive || drive.Session.Api is not { } api || drive.Session.Account is not { } account ||
-            LibraryFolder is not { } library || DriveFolder is not { } pairing)
+        if (_drive is not { Target: { } target } drive || drive.Session.Account is not { } account ||
+            LibraryFolder is not { } library || DriveFolder is not { } pairing || DriveStorageRoot is not { } root)
         {
             ClearDriveStatus();
             DriveStatusText = string.Empty;
@@ -187,7 +190,7 @@ public sealed partial class SortViewModel
         var step = Step.Reading;
         try
         {
-            if (readDrive || _listing is null || _listing.FolderId != pairing.FolderId || _listingAccount != account.PermissionId)
+            if (readDrive || _listing is null || _listing.Root != root || _listingAccount != account.PermissionId)
             {
                 DriveStatusText = "Reading the Google Drive folder…";
                 var read = new Progress<int>(n =>
@@ -198,9 +201,14 @@ public sealed partial class SortViewModel
                     }
                 });
                 _listing = null;
-                var listing = await Task.Run(() => DriveListing.ReadAsync(api, pairing.FolderId, read, token), token);
+                var readProblems = new List<string>();
+                var listing = await Task.Run(() => target.ReadAsync(root, read, readProblems, token), token);
                 token.ThrowIfCancellationRequested();
                 _listing = listing;
+                foreach (var problem in readProblems.Where(p => !Problems.Contains(p)))
+                {
+                    AddProblem(problem);
+                }
                 _listingAccount = account.PermissionId;
             }
 
@@ -219,9 +227,10 @@ public sealed partial class SortViewModel
             });
             var current = _listing;
             var inbox = Inbox?.Path;
-            var match = inbox is null
+            // Only a target that lists contents can say whether it has a photo, and only by the hash it compares.
+            var match = inbox is null || !target.Capabilities.ListingIncludesHashes || target.Capabilities.HashKind != _contentHasher.Kind
                 ? null
-                : await Task.Run(() => DriveMirror.MatchAsync(UnplacedInboxFiles(inbox, library), current, drive.Cache, drive.Hasher, hashed, token), token);
+                : await Task.Run(() => StorageMirror.MatchAsync(UnplacedInboxFiles(inbox, library), current, _contentHasher, drive.Cache, hashed, token), token);
             token.ThrowIfCancellationRequested();
             step = Step.Done;
             if (!PathUtil.Comparer.Equals(library, LibraryFolder ?? string.Empty))
@@ -245,7 +254,7 @@ public sealed partial class SortViewModel
         catch (Exception ex)
         {
             ClearDriveStatus();
-            DriveStatusText = ex is DriveApiException { IsNotFound: true }
+            DriveStatusText = ex is StorageException { Kind: StorageErrorKind.NotFound }
                 ? $"{pairing.DisplayPath} is no longer in Google Drive. Click Change… to choose another folder."
                 : $"The Google Drive folder could not be read: {ex.Message}";
         }
@@ -439,6 +448,7 @@ public sealed partial class SortViewModel
         foreach (var photo in _folderPhotos)
         {
             photo.Placement = _outbox?.Find(photo.Path);
+            photo.IsQueuedMove = photo.Placement is { } queued && IsMove(queued);
             photo.Destination = photo.Placement is { } placed ? DestinationOf(placed) : null;
         }
 
@@ -481,7 +491,7 @@ public sealed partial class SortViewModel
                  .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var location = DriveLocations.File(account, item.Id);
-            photos.Add(NewPhoto(location, item.Size ?? 0, item.ModifiedUtc, DriveFileOf(location, item)));
+            photos.Add(NewPhoto(location, item.Size, item.ModifiedUtc, DriveFileOf(location, item)));
         }
 
         foreach (var placed in Uploads.Where(i => string.Equals(i.RelativeFolder, folder.DriveRelative, StringComparison.OrdinalIgnoreCase)))
@@ -498,6 +508,7 @@ public sealed partial class SortViewModel
         var file = new FileInfo(placed.LocalPath);
         var photo = NewPhoto(placed.LocalPath, file.Exists ? file.Length : 0, file.Exists ? file.LastWriteTimeUtc : default);
         photo.Placement = placed;
+        photo.IsQueuedMove = IsMove(placed);
         photo.Destination = DestinationOf(placed);
         photo.IsMissing = !file.Exists;
         return photo;
@@ -509,8 +520,9 @@ public sealed partial class SortViewModel
         : placed.RootId != DriveFolder?.FolderId ? $"{DriveFolderName(placed.RelativeFolder)} (another Drive folder)"
         : DriveFolderName(placed.RelativeFolder);
 
-    private static ScannedFile DriveFileOf(string location, DriveItem item) =>
-        new(location, item.Size ?? 0, item.ModifiedUtc, item.Md5Checksum ?? item.Id)
+    /// <summary>A file in the target as the thumbnail loader knows Drive's files (its preview comes from Drive).</summary>
+    private static ScannedFile DriveFileOf(string location, StorageEntry item) =>
+        new(location, item.Size, item.ModifiedUtc, item.Hash?.Value ?? item.Id)
         {
             SourceId = GoogleDriveFileSource.SourceId,
             DisplayPath = item.Name,

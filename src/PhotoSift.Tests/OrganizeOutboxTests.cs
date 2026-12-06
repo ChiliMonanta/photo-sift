@@ -6,6 +6,7 @@ using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Organize;
 using PhotoSift.Core.Sorting;
+using PhotoSift.Core.Storage;
 using PhotoSift.Core.Upload;
 using PhotoSift.Desktop.Services;
 using PhotoSift.Desktop.ViewModels;
@@ -70,7 +71,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         var vm = new SortViewModel(new PhotoSorter(_cache, _trash), _picker, new ThumbnailLoader(), _settings,
             inboxFolder: () => _temp.PathOf("Inbox"),
             drive: new OrganizeDrive(_session, _cache, new Md5FileHasher(), _ => Task.FromResult<DriveFolderChoice?>(choice),
-                new DriveUploader(_journal, hashCache: _cache, chunkSize: Chunk)));
+                new GoogleDriveStorageTarget(_session, new DriveUploader(_journal, hashCache: _cache, chunkSize: Chunk), () => _temp.PathOf("Photos"))));
         await vm.InitializeAsync();
         await vm.PhotosTask;
         await vm.DriveTask;
@@ -515,6 +516,27 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Contains(vm.Problems, p => p.Contains("fresh.jpg") && p.Contains("not uploaded"));
         Assert.Equal(1, vm.OutboxFolder!.PhotoCount);
         Assert.Equal(1, DriveFolder(vm, "Summer").WaitingCount);
+    }
+
+    [Fact]
+    public async Task A_target_that_cannot_be_used_is_named_in_the_review_and_the_others_still_run()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.FileName == "same-as-beach.jpg")]);
+        await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == Fresh)]);
+        _session.AllowsChanges = false; // signed in read-only since
+
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("1 photo(s) for Google Drive are not uploaded now:") && n.Contains("read-only"));
+        Assert.Single(vm.ReviewFolders, f => f.StartsWith("Move to Photos/2024/Summer (this computer)"));
+
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.True(File.Exists(_temp.PathOf("Photos/2024/Summer/same-as-beach.jpg")));
+        Assert.Empty(_api.StartedUploads);
+        Assert.Equal(1, vm.OutboxFolder!.PhotoCount); // the upload waits
     }
 
     [Fact]
