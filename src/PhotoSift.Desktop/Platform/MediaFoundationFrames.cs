@@ -4,7 +4,33 @@ using System.Runtime.Versioning;
 namespace PhotoSift.Desktop.Platform;
 
 /// <summary>A decoded video frame: 32-bit BGRA pixels, top row first, already turned as the video is shown.</summary>
-public sealed record VideoFrame(byte[] Pixels, int Width, int Height);
+public sealed record VideoFrame(byte[] Pixels, int Width, int Height)
+{
+    /// <summary>A frame turned clockwise by <paramref name="degrees"/> (phones record upright video sideways and say so).</summary>
+    public VideoFrame Turn(int degrees)
+    {
+        var orientation = (((degrees % 360) + 360) % 360) switch
+        {
+            90 => 6,
+            180 => 3,
+            270 => 8,
+            _ => 1,
+        };
+        if (orientation == 1)
+        {
+            return this;
+        }
+
+        var pixels = new uint[Width * Height];
+        Buffer.BlockCopy(Pixels, 0, pixels, 0, Pixels.Length);
+        var turned = Services.ExifOrientation.Apply(pixels, Width, Height, orientation);
+        var bytes = new byte[Pixels.Length];
+        Buffer.BlockCopy(turned, 0, bytes, 0, bytes.Length);
+        return Services.ExifOrientation.SwapsSides(orientation)
+            ? new VideoFrame(bytes, Height, Width)
+            : new VideoFrame(bytes, Width, Height);
+    }
+}
 
 /// <summary>
 /// Reads one frame of a video with Windows' own video system (Media Foundation), the way video players do, with the
@@ -118,7 +144,7 @@ public static class MediaFoundationFrames
                     pixels[i] = 255; // RGB32 leaves the fourth byte undefined: the picture is opaque
                 }
 
-                return Turn(new VideoFrame(pixels, width, height), rotation);
+                return new VideoFrame(pixels, width, height).Turn(rotation);
             }
             finally
             {
@@ -135,31 +161,6 @@ public static class MediaFoundationFrames
             Release(reader);
             Release(attributes);
         }
-    }
-
-    /// <summary>A frame turned clockwise by <paramref name="degrees"/> (phones record upright video sideways and say so).</summary>
-    public static VideoFrame Turn(VideoFrame frame, int degrees)
-    {
-        var orientation = (((degrees % 360) + 360) % 360) switch
-        {
-            90 => 6,
-            180 => 3,
-            270 => 8,
-            _ => 1,
-        };
-        if (orientation == 1)
-        {
-            return frame;
-        }
-
-        var pixels = new uint[frame.Width * frame.Height];
-        Buffer.BlockCopy(frame.Pixels, 0, pixels, 0, frame.Pixels.Length);
-        var turned = Services.ExifOrientation.Apply(pixels, frame.Width, frame.Height, orientation);
-        var bytes = new byte[frame.Pixels.Length];
-        Buffer.BlockCopy(turned, 0, bytes, 0, bytes.Length);
-        return Services.ExifOrientation.SwapsSides(orientation)
-            ? new VideoFrame(bytes, frame.Height, frame.Width)
-            : new VideoFrame(bytes, frame.Width, frame.Height);
     }
 
     private static void Check(int hresult, string what)
