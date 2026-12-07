@@ -15,19 +15,20 @@ public static class SystemThumbnailsFactory
     /// <summary>The operating system's own previews (videos, and formats PhotoSift cannot decode), or null where there are none.</summary>
     public static ISystemThumbnails? Create()
     {
+        // Videos the system cannot show (e.g. iPhone HDR video on Windows 10) get a frame from FFmpeg, when installed.
         if (OperatingSystem.IsWindows())
         {
-            return new WindowsShellThumbnails();
+            return new VideoFallbackThumbnails(new WindowsShellThumbnails(), new FfmpegVideoThumbnails());
         }
 
         if (OperatingSystem.IsMacOS())
         {
-            return new MacQuickLookThumbnails();
+            return new VideoFallbackThumbnails(new MacQuickLookThumbnails(), new FfmpegVideoThumbnails());
         }
 
         if (OperatingSystem.IsLinux())
         {
-            return new LinuxVideoThumbnails();
+            return new VideoFallbackThumbnails(new LinuxVideoThumbnails(), new FfmpegVideoThumbnails());
         }
 
         return null;
@@ -357,7 +358,7 @@ public sealed class MacQuickLookThumbnails : CommandThumbnails
             size, cancellationToken);
 }
 
-/// <summary>A frame from a video, with ffmpegthumbnailer or ffmpeg when one is installed; otherwise none.</summary>
+/// <summary>A frame from a video with ffmpegthumbnailer, when installed (Linux); FFmpeg is tried after it.</summary>
 public sealed class LinuxVideoThumbnails : CommandThumbnails
 {
     public override async Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default)
@@ -370,12 +371,111 @@ public sealed class LinuxVideoThumbnails : CommandThumbnails
         var full = Path.GetFullPath(path);
         var pixels = size.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return await RunAsync("ffmpegthumbnailer", folder => ["-i", full, "-o", Path.Combine(folder, "thumb.png"), "-s", pixels],
-                   size, cancellationToken).ConfigureAwait(false)
-               ?? await RunAsync("ffmpeg", folder =>
-                   [
-                       "-nostdin", "-loglevel", "error", "-i", full, "-frames:v", "1",
-                       "-vf", $"thumbnail,scale={pixels}:-2", Path.Combine(folder, "thumb.png"),
-                   ], size, cancellationToken).ConfigureAwait(false);
+            size, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// A frame from a video with FFmpeg (https://ffmpeg.org), when the user installed it. Only used to make previews: it
+/// reads the video and writes a small picture to a temporary folder; the video is never changed.
+/// </summary>
+/// <param name="find">Finds FFmpeg; by default <see cref="FfmpegLocator.Find()"/>.</param>
+public sealed class FfmpegVideoThumbnails(Func<string?>? find = null) : CommandThumbnails
+{
+    /// <summary>The installed FFmpeg, or null.</summary>
+    public string? Find() => (find ?? FfmpegLocator.Find)();
+
+    public override async Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default)
+    {
+        if (!MediaFormats.IsVideo(path) || Find() is not { } ffmpeg)
+        {
+            return null;
+        }
+
+        var full = Path.GetFullPath(path);
+        var pixels = size.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return await RunAsync(ffmpeg, folder =>
+            [
+                "-nostdin", "-loglevel", "error", "-i", full, "-frames:v", "1",
+                "-vf", $"thumbnail=10,scale={pixels}:-2", Path.Combine(folder, "thumb.png"), // the best of the first 10 frames: quick also for 4K
+            ], size, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// The system's previews, and for videos it cannot show, a frame from FFmpeg. Without FFmpeg such videos have no
+/// preview, and <see cref="LacksVideoTool"/> tells the app to say how to install it.
+/// </summary>
+public sealed class VideoFallbackThumbnails(ISystemThumbnails system, FfmpegVideoThumbnails ffmpeg) : ISystemThumbnails
+{
+    private volatile bool _lacksVideoTool;
+
+    public bool LacksVideoTool => _lacksVideoTool;
+
+    public async Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default)
+    {
+        Exception? systemError = null;
+        try
+        {
+            if (await system.GetAsync(path, size, cancellationToken).ConfigureAwait(false) is { } bitmap)
+            {
+                return bitmap;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && MediaFormats.IsVideo(path))
+        {
+            systemError = ex; // e.g. Windows cannot read HDR video: try FFmpeg
+        }
+
+        if (!MediaFormats.IsVideo(path))
+        {
+            return null;
+        }
+
+        if (ffmpeg.Find() is null)
+        {
+            _lacksVideoTool = true;
+        }
+        else if (await ffmpeg.GetAsync(path, size, cancellationToken).ConfigureAwait(false) is { } frame)
+        {
+            return frame;
+        }
+
+        return systemError is null ? null : throw systemError;
+    }
+}
+
+/// <summary>
+/// Finds an installed FFmpeg: only in the folders on PATH (absolute ones) and the usual install places (winget's links
+/// folder, Homebrew, /usr/bin), never in the current folder, so a file named ffmpeg elsewhere is never run.
+/// Looked up each time, so FFmpeg installed while PhotoSift runs is found.
+/// </summary>
+public static class FfmpegLocator
+{
+    public static string? Find() => Find(
+        Environment.GetEnvironmentVariable("PATH"),
+        OperatingSystem.IsWindows()
+            ? [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WinGet", "Links")]
+            : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]);
+
+    /// <summary>FFmpeg in the folders of <paramref name="pathVariable"/> or <paramref name="installFolders"/>; relative folders are skipped.</summary>
+    public static string? Find(string? pathVariable, IEnumerable<string> installFolders)
+    {
+        var name = OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
+        var folders = (pathVariable ?? string.Empty)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(f => f.Trim('"'))
+            .Concat(installFolders);
+        foreach (var folder in folders.Where(Path.IsPathFullyQualified))
+        {
+            var candidate = Path.Combine(folder, name);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 }
 

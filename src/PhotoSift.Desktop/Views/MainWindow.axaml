@@ -405,6 +405,9 @@
             <ListBox ItemsSource="{Binding Issues}" MaxHeight="160" />
           </Expander>
 
+          <!-- Videos without a preview because FFmpeg is missing: how to install it -->
+          <views:VideoPreviewHelpBox DockPanel.Dock="Top" Margin="0,0,0,8" IsShown="{Binding ShowVideoPreviewHelp}" />
+
           <!-- Selecting in the results, as in Organize: the master folder rule is also applied by itself after a scan
                and when the master folders change -->
           <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8" HorizontalAlignment="Right"
@@ -501,6 +504,7 @@
                 </DockPanel>
                 <views:Tip Key="sort.photos"
                            Text="Click a photo to select it; Ctrl+click or its checkbox adds more, Shift+click a range. Double-click to open a photo or play a video. Drag selected photos onto a folder to move them, or press Delete to move them to the trash." />
+                <views:VideoPreviewHelpBox IsShown="{Binding ShowVideoPreviewHelp}" />
               </StackPanel>
             </DockPanel>
           </Border>
