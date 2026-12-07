@@ -418,6 +418,20 @@ public partial class MainWindow : Window
             _pressedAt = e.GetPosition(SortPhotoGrid);
             _pressedPhoto = photo;
             _pressedOnCheck = (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Control>().Any(c => Equals(c.Tag, "check")) == true;
+
+            // A video's play button plays it, without selecting (a click elsewhere on the tile selects).
+            if (photo.CanPlay && (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Control>().Any(c => Equals(c.Tag, "play")) == true &&
+                Sort is { } player)
+            {
+                _pressed = null;
+                e.Handled = true;
+                if (e.ClickCount == 1) // a double-click on it plays it once
+                {
+                    _ = player.OpenPhotoAsync(photo);
+                }
+
+                return;
+            }
             SortPhotoArea.Focus();
             e.Handled = true;
 

@@ -163,6 +163,10 @@ public sealed partial class SortViewModel
                    (unknown > 0 ? $" · {unknown:N0} without a known date" : string.Empty);
     }
 
+    /// <summary>A video's length: "0:12", "12:05", or "1:02:05".</summary>
+    internal static string FormatDuration(TimeSpan duration) =>
+        duration.TotalHours >= 1 ? duration.ToString(@"h\:mm\:ss", Culture) : duration.ToString(@"m\:ss", Culture);
+
     /// <summary>The info line for one photo; parts that are not known are left out.</summary>
     internal static string Describe(SortPhotoViewModel photo, PhotoDetails details)
     {
@@ -175,9 +179,7 @@ public sealed partial class SortViewModel
 
         if (metadata.Duration is { } duration)
         {
-            parts.Add(duration.TotalHours >= 1
-                ? duration.ToString(@"h\:mm\:ss", Culture)
-                : duration.ToString(@"m\:ss", Culture));
+            parts.Add(FormatDuration(duration));
         }
 
         parts.Add(DescribeTime(details.Taken));

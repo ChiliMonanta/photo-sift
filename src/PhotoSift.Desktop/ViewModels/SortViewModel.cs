@@ -1456,6 +1456,19 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     public bool IsDriveOnly => DriveFile is not null;
 
+    /// <summary>A video on this computer: its play button plays it in the system's video player.</summary>
+    public bool CanPlay => IsVideo && !IsDriveOnly;
+
+    /// <summary>The play button's tooltip.</summary>
+    public string PlayToolTip => CanPlay ? "Play in your video player" : "A video in Google Drive: play it there";
+
+    /// <summary>A video's length on its play button ("0:12"); empty until read, or when it is not known.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDuration))]
+    public partial string DurationText { get; private set; } = string.Empty;
+
+    public bool HasDuration => DurationText.Length > 0;
+
     /// <summary>The path on this computer (and where it goes, when placed), or for a photo in Google Drive, its name.</summary>
     public string ToolTip => IsDriveOnly ? $"{FileName} (in Google Drive)"
         : Destination is { } destination
@@ -1554,5 +1567,24 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
             : result.Problem ?? "No preview";
         HasThumbnail = result.Bitmap is not null;
         Thumbnail = result.Bitmap;
+        if (CanPlay)
+        {
+            DurationText = await Task.Run(() => DurationOf(Path));
+        }
+    }
+
+    /// <summary>A video's length from its header (only the header is read), or empty when it cannot be read.</summary>
+    private static string DurationOf(string path)
+    {
+        try
+        {
+            return PhotoSift.Core.Metadata.MediaMetadataReader.Read(path).Duration is { } duration
+                ? SortViewModel.FormatDuration(duration)
+                : string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return string.Empty;
+        }
     }
 }

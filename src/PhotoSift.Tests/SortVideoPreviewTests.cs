@@ -155,6 +155,30 @@ public sealed class SortVideoPreviewTests : IDisposable
     }
 
     [Fact]
+    public async Task A_video_on_this_computer_has_a_play_button_with_its_length()
+    {
+        // A generated 10-second movie header (600 units a second).
+        _temp.WriteBytes("Photos/Inbox/B.mp4", MediaMetadataTests.Mp4.File("mp42",
+            MediaMetadataTests.Mp4.Box("moov", MediaMetadataTests.Mp4.MovieHeader(DateTime.UtcNow, timeScale: 600, duration: 6000))));
+        await OpenAsync(_system);
+        var video = Photo("B.mp4");
+
+        await StatusAsync(video);
+        for (var i = 0; i < 200 && !video.HasDuration; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(video.CanPlay);
+        Assert.Equal("0:10", video.DurationText);
+        Assert.Equal("Play in your video player", video.PlayToolTip);
+        Assert.False(Photo("A.jpg").CanPlay);
+
+        await _vm.OpenPhotoAsync(video); // what the button does, as double-click
+        Assert.Equal([video.Path], _launcher.Opened);
+    }
+
+    [Fact]
     public async Task The_system_launcher_never_starts_anything_but_a_photo_or_video()
     {
         // Programs, scripts and other files are refused before anything is started.
