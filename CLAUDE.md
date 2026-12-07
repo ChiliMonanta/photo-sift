@@ -11,6 +11,7 @@
 ## Safety and reliability
 - Never permanently delete user files. Deletion must move files to the operating system's trash and require explicit user confirmation.
   - Approved by the project owner, like File Explorer: in **Sort photos**, the Delete key moves the selected photos to the OS trash without asking. They must still only go to the trash (never permanently), and files that changed since they were shown are kept.
+  - Approved by the project owner: in **Organize**, uploaded photos are moved to the OS trash on this computer right after the upload, without a question of their own; the review before **Run** says so (with how many), and running the queue is the confirmation. They must still only go to the trash (never permanently), and only when read and hashed again unchanged since the upload and Google Drive is asked again right before that it has them; others are kept and reported.
   - The one exception to trash-only, approved by the project owner: **Remove copied files** on the Import tab deletes files from a phone permanently (phones have no trash over USB). It must stay limited to files whose copy in the destination folder is verified (copied in the same run with the copy's MD5 matching the data read, or read from the phone again with the same MD5 as the copy), and must always ask first, saying that the deletion is permanent.
 - Revalidate a file against its scanned hash before moving it to the trash. Skip changed, missing, or unreadable files and report why.
 - Do not allow deletion from canceled or incomplete scans.

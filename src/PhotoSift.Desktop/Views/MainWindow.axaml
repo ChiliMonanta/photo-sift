@@ -526,16 +526,6 @@
                 <TextBlock Text="{Binding EmptyOutboxQuestion}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
               </DockPanel>
             </Border>
-            <!-- Moving the uploaded photos to the trash: asked first -->
-            <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingTrashUploaded}">
-              <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
-                  <Button Content="Cancel" Command="{Binding CancelTrashUploadedCommand}" />
-                  <Button Content="Move to trash" Command="{Binding ConfirmTrashUploadedCommand}" Classes="accent" />
-                </StackPanel>
-                <TextBlock Text="{Binding TrashUploadedQuestion}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
-              </DockPanel>
-            </Border>
             <!-- The review before running the queue: Run here is the only way anything is moved or sent -->
             <Border x:Name="UploadReview" Background="#224285F4" CornerRadius="4" Padding="8" IsVisible="{Binding IsReviewingUpload}">
               <DockPanel>
@@ -736,10 +726,8 @@
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <ToggleButton Content="ⓘ Info" IsChecked="{Binding ShowInfo}" Margin="0,0,8,0"
                                   ToolTip.Tip="Show the size, date, place and camera of the selected photo under the photos" />
-                    <Button Content="Move uploaded to trash…" Command="{Binding MoveUploadedToTrashCommand}" IsVisible="{Binding HasUploaded}"
-                            ToolTip.Tip="Moves the uploaded photos on this computer to the trash, each checked against Google Drive first. You are asked first." />
                     <Button Content="Clear uploaded" Command="{Binding ClearUploadedCommand}" IsVisible="{Binding HasUploaded}"
-                            ToolTip.Tip="Takes the uploaded photos out of the Outbox. They stay on this computer." />
+                            ToolTip.Tip="Takes the uploaded photos kept on this computer (see Problems for why) out of the Outbox. They stay on this computer." />
                     <Button Content="Empty Outbox…" Command="{Binding EmptyOutboxCommand}" IsVisible="{Binding CanEmptyOutboxShown}"
                             ToolTip.Tip="Starts over: takes every photo out of the Outbox and forgets planned Drive folders. No file is changed. You are asked first." />
                     <Button Content="Back to Inbox" Command="{Binding BackToInboxCommand}" IsVisible="{Binding Inbox, Converter={x:Static ObjectConverters.IsNotNull}}"

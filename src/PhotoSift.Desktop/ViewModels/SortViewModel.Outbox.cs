@@ -51,7 +51,6 @@ public sealed partial class SortViewModel
     {
         ReviewUploadCommand.NotifyCanExecuteChanged();
         BackToInboxCommand.NotifyCanExecuteChanged();
-        MoveUploadedToTrashCommand.NotifyCanExecuteChanged();
         ClearUploadedCommand.NotifyCanExecuteChanged();
         EmptyOutboxCommand.NotifyCanExecuteChanged();
         ResumeUploadCommand.NotifyCanExecuteChanged();
@@ -566,11 +565,14 @@ public sealed partial class SortViewModel
         }
         var moveCount = moves.Sum(p => p.Plan.ToSend.Count);
         var sending = copies.Where(p => p.Plan.ToSend.Count > 0).ToList();
-        ReviewNotes.Add(moveCount > 0 && sending.Count > 0
-            ? "On this computer: the photos to move are moved into their folders first; the uploaded photos stay where they are. Nothing is deleted."
-            : moveCount > 0
-                ? "On this computer: the photos are moved into their folders. Nothing is deleted."
-                : "On this computer: nothing changes. Every photo stays where it is.");
+        var leaving = copies.Sum(p => p.Plan.ToSend.Count + p.Plan.Identical.Count +
+                                      p.Plan.AlreadyThere.Count(i => string.Equals(i.FoundIn, i.Request.RelativeFolder, StringComparison.OrdinalIgnoreCase)));
+        ReviewNotes.Add((moveCount > 0 ? "On this computer: the photos to move are moved into their folders first. " : "On this computer: ") +
+                        (leaving > 0
+                            ? $"after the upload, each of the {leaving:N0} photo(s) {string.Join(" or ", copies.Select(c => c.Target.DisplayName))} confirms is moved to the trash " +
+                              "(not deleted: it can be restored from the trash), together with Inbox folders this leaves empty. A photo that changed since, " +
+                              "or that cannot be confirmed, is kept."
+                            : moveCount > 0 ? "nothing is deleted." : "nothing changes."));
 
         var uploads = string.Join(", and ", copies.Select(p => p.Plan.ToSend.Count == 0
             ? $"nothing to upload to {p.Plan.Root.DisplayPath}"
@@ -596,6 +598,18 @@ public sealed partial class SortViewModel
         var copies = plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Copy && p.Plan.ToSend.Count > 0).ToList();
         if (copies.Count == 0)
         {
+            // Nothing to send: photos Drive has already (in the folder they were placed in) are done, and leave this computer.
+            foreach (var (_, plan) in plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Copy))
+            {
+                MarkAlreadyThere(plan);
+            }
+
+            IsBusy = true;
+            if (await TrashUploadedAsync() is { Length: > 0 } trashed)
+            {
+                StatusText = (moved.Length > 0 ? moved + " " : string.Empty) + trashed;
+            }
+
             IsBusy = false;
             OutboxChanged();
             await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true);
@@ -712,26 +726,38 @@ public sealed partial class SortViewModel
             UploadCurrentFile = string.Empty;
         }
 
+        MarkAlreadyThere(plan);
+        IsBusy = true; // the uploaded photos leave this computer: nothing else meanwhile
+        try
+        {
+            if (await TrashUploadedAsync() is { Length: > 0 } trashed)
+            {
+                StatusText += " " + trashed;
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
         await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true, readDrive: true); // the moved photos, and what the target has now
         await DriveTask;
-        MarkAlreadyThere(plan);
         OutboxChanged();
         PhotosTask = LoadPhotosAsync(SelectedFolder);
         await PhotosTask;
     }
 
-    private bool CanStartUpload() => IsReviewingUpload && _reviewPlans.Any(p => p.Plan.ToSend.Count > 0 || p.Plan.Problems.Count > 0);
+    private bool CanStartUpload() => IsReviewingUpload && _reviewPlans.Any(p => p.Plan.ToSend.Count > 0 || p.Plan.Problems.Count > 0 ||
+        p.Plan.AlreadyThere.Any(i => string.Equals(i.FoundIn, i.Request.RelativeFolder, StringComparison.OrdinalIgnoreCase)));
 
-    /// <summary>Photos skipped because the target has their contents: done when it has them in the very folder they were placed in.</summary>
+    /// <summary>
+    /// Photos skipped because the target has their contents: done when it has them in the very folder they were placed
+    /// in (as read from the target for the plan, right before the run).
+    /// </summary>
     private void MarkAlreadyThere(TransferPlan plan)
     {
-        if (_outbox is not { } outbox || _listing is not { } listing || listing.Root != plan.Root)
-        {
-            return;
-        }
-
-        outbox.MarkDone(plan.AlreadyThere
-            .Where(i => i.Hash is { } hash && string.Equals(listing.FolderOf(hash), i.Request.RelativeFolder, StringComparison.OrdinalIgnoreCase))
+        _outbox?.MarkDone(plan.AlreadyThere
+            .Where(i => i.Hash is not null && string.Equals(i.FoundIn, i.Request.RelativeFolder, StringComparison.OrdinalIgnoreCase))
             .Select(i => (i.Request.LocalPath, i.Hash!.Value)));
     }
 
@@ -841,50 +867,23 @@ public sealed partial class SortViewModel
 
     // ---- Uploaded photos -------------------------------------------------------------------
 
-    /// <summary>Asking before moving the uploaded photos to the trash; see <see cref="TrashUploadedQuestion"/>.</summary>
-    [ObservableProperty]
-    public partial bool IsConfirmingTrashUploaded { get; private set; }
-
-    [ObservableProperty]
-    public partial string TrashUploadedQuestion { get; private set; } = string.Empty;
-
-    /// <summary>The Outbox is shown and has uploaded photos.</summary>
+    /// <summary>The Outbox is shown and has uploaded photos (ones kept on this computer after the upload).</summary>
     public bool HasUploaded => SelectedFolder is { IsOutbox: true } && UploadedItems.Count > 0;
 
-    /// <summary>Asks before moving the uploaded photos on this computer to the trash.</summary>
-    [RelayCommand(CanExecute = nameof(CanHandleUploaded))]
-    private void MoveUploadedToTrash()
-    {
-        var uploaded = UploadedItems;
-        var bytes = uploaded.Sum(i => new FileInfo(i.LocalPath) is { Exists: true } f ? f.Length : 0);
-        TrashUploadedQuestion = $"Move the {uploaded.Count:N0} uploaded photo(s) ({Formatting.FileSize(bytes)}) on this computer to the trash? " +
-                                $"Each is checked first: it must be unchanged since the upload and in {_drive?.Target?.DisplayName ?? "Google Drive"}. Others are kept.";
-        IsConfirmingTrashUploaded = true;
-    }
-
-    [RelayCommand]
-    private void CancelTrashUploaded()
-    {
-        IsConfirmingTrashUploaded = false;
-        StatusText = "Nothing was moved to the trash.";
-    }
-
     /// <summary>
-    /// Moves the uploaded photos to the trash: each is hashed again (not from the cache) and must have the contents the
-    /// target confirmed, and the target must still have them; others are kept.
+    /// After an upload (approved in the review, which says so): moves the uploaded photos on this computer to the trash,
+    /// never deleting them. Each is read and hashed again and must have the contents the target confirmed, and the
+    /// target is asked again that it has them; others are kept (marked Uploaded) and listed under Problems. Inbox
+    /// folders this left empty go to the trash too. Returns what was done, for the status.
     /// </summary>
-    [RelayCommand]
-    private async Task ConfirmTrashUploadedAsync()
+    private async Task<string> TrashUploadedAsync()
     {
-        IsConfirmingTrashUploaded = false;
-        if (_outbox is not { } outbox || _drive?.Target is not { } target || DriveStorageRoot is not { } root)
+        if (_outbox is not { } outbox || _drive?.Target is not { } target || DriveStorageRoot is not { } root || UploadedItems.Count == 0)
         {
-            return;
+            return string.Empty;
         }
 
-        IsBusy = true;
-        Problems.Clear();
-        OnPropertyChanged(nameof(HasProblems));
+        var kept = 0;
         try
         {
             var verified = new List<ShownFile>();
@@ -904,19 +903,22 @@ public sealed partial class SortViewModel
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    AddProblem($"{file.FullName}: could not be read ({ex.Message}), so it is kept.");
+                    AddProblem($"{file.FullName}: uploaded, but it could not be read again ({ex.Message}), so it is kept on this computer.");
+                    kept++;
                     continue;
                 }
 
                 if (item.Hash is not { } confirmed || !confirmed.Equals(now))
                 {
-                    AddProblem($"{file.FullName}: it changed since the upload, so it is kept.");
+                    AddProblem($"{file.FullName}: uploaded, but it changed since the upload, so it is kept on this computer.");
+                    kept++;
                     continue;
                 }
 
                 if (await target.VerifyStillThereAsync(root, item.RelativeFolder, now, CancellationToken.None) is { } why)
                 {
-                    AddProblem($"{file.FullName}: {why} It is kept.");
+                    AddProblem($"{file.FullName}: {why} It is kept on this computer.");
+                    kept++;
                     continue;
                 }
 
@@ -927,7 +929,8 @@ public sealed partial class SortViewModel
             outbox.Remove(report.Trashed);
             foreach (var problem in report.Problems)
             {
-                AddProblem($"{problem.Path}: {problem.Reason}");
+                AddProblem($"{problem.Path}: uploaded, but not moved to the trash: {problem.Reason}");
+                kept++;
             }
 
             if (Inbox is { } inbox)
@@ -935,21 +938,13 @@ public sealed partial class SortViewModel
                 await TrashEmptiedInboxFoldersAsync(inbox, report.Trashed.Where(IsInInboxOnly));
             }
 
-            StatusText = $"Moved {report.Trashed.Count:N0} uploaded photo(s) to the trash. You can restore them from the trash." +
-                         (Problems.Count > 0 ? $" {Problems.Count:N0} were kept; see Problems." : string.Empty);
+            return $"Moved {report.Trashed.Count:N0} uploaded photo(s) on this computer to the trash (they can be restored from there)." +
+                   (kept > 0 ? $" {kept:N0} were kept on this computer; see Problems." : string.Empty);
         }
-        catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
-            StatusText = $"The uploaded photos could not be moved to the trash: {ex.Message}";
+            return $"The uploaded photos could not be moved to the trash, so they are kept on this computer: {ex.Message}";
         }
-        finally
-        {
-            IsBusy = false;
-        }
-
-        OutboxChanged();
-        PhotosTask = LoadPhotosAsync(SelectedFolder);
-        await PhotosTask;
     }
 
     /// <summary>Clears the uploaded photos from the Outbox; they stay on this computer (and are in the Inbox again if they are there).</summary>

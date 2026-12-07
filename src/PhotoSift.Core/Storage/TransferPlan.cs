@@ -7,7 +7,8 @@ public sealed record TransferRequest(string LocalPath, string RelativeFolder, bo
 
 /// <summary>A request as planned: its size, its contents when the target compares them, and how to resume it.</summary>
 /// <param name="Resume">Adapter-private state for continuing an interrupted transfer (e.g. a Drive upload session); opaque to Organize.</param>
-public sealed record TransferItem(TransferRequest Request, long Size, ContentHash? Hash, object? Resume = null);
+/// <param name="FoundIn">For a photo the target has already (<see cref="TransferPlan.AlreadyThere"/>): the folder below the root with its contents, as read for the plan.</param>
+public sealed record TransferItem(TransferRequest Request, long Size, ContentHash? Hash, object? Resume = null, string? FoundIn = null);
 
 /// <summary>A request that cannot be carried out, and why (missing, unreadable, empty, its folder gone).</summary>
 public sealed record TransferProblem(TransferRequest Request, string Reason);
@@ -20,7 +21,7 @@ public sealed class TransferPlan
     /// <summary>The photos to move or send.</summary>
     public required IReadOnlyList<TransferItem> ToSend { get; init; }
 
-    /// <summary>Photos whose contents are anywhere in the root already (where: <see cref="StorageListing.FolderOf"/>).</summary>
+    /// <summary>Photos whose contents are anywhere in the root already (where: <see cref="TransferItem.FoundIn"/>).</summary>
     public required IReadOnlyList<TransferItem> AlreadyThere { get; init; }
 
     /// <summary>Photos with the same contents as one in <see cref="ToSend"/>: sent once.</summary>

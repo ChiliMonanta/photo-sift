@@ -129,6 +129,9 @@ public sealed class FakeDriveApi : IDriveApi
             : Task.FromResult(ThumbnailBytesFor(current.Id));
     }
 
+    /// <summary>Called before each listing (e.g. to change Drive right before it is asked).</summary>
+    public Action? BeforeListing { get; set; }
+
     /// <summary>How many listings asked for files too (not folders only).</summary>
     public int FileListings { get; private set; }
 
@@ -138,6 +141,8 @@ public sealed class FakeDriveApi : IDriveApi
         {
             FileListings++;
         }
+
+        BeforeListing?.Invoke();
 
         if (FailListingFor.Contains(folderId))
         {
@@ -173,6 +178,9 @@ public sealed class FakeDriveApi : IDriveApi
     public bool CorruptUploads { get; set; }
 
     public Exception? FailStartUpload { get; set; }
+
+    /// <summary>Called with a file's name once all its bytes have arrived (e.g. to change the local file after the upload).</summary>
+    public Action<string>? Uploaded { get; set; }
 
     private int _chunks;
 
@@ -278,7 +286,13 @@ public sealed class FakeDriveApi : IDriveApi
                     throw failure;
                 }
 
-                return StatusOf(session);
+                var status = StatusOf(session);
+                if (status.File is { } done)
+                {
+                    Uploaded?.Invoke(done.Name);
+                }
+
+                return status;
             }
         }
         finally

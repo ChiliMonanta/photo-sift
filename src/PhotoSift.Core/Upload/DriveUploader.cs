@@ -133,7 +133,7 @@ public sealed class DriveUploader(
 
             if (tree.Md5s.Contains(md5))
             {
-                alreadyOnDriveItems.Add(new UploadItem(file, md5));
+                alreadyOnDriveItems.Add(new UploadItem(file, md5, FoundIn: tree.FolderByMd5.GetValueOrDefault(md5)));
                 continue;
             }
 
@@ -567,6 +567,7 @@ public sealed class DriveUploader(
                     if (child.Md5Checksum is { } md5)
                     {
                         tree.Md5s.Add(md5);
+                        tree.FolderByMd5.TryAdd(md5, current.Path.Replace(PathSeparator, '/')); // as in Organize: "2024/Summer"
                     }
 
                     status?.Report($"Reading the Google Drive folder… {++files:N0} files");

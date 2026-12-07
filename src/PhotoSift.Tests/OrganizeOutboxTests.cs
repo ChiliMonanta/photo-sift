@@ -271,7 +271,8 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Photos/2024/Summer/same-as-beach.jpg")));
         Assert.False(File.Exists(_temp.PathOf("Inbox/Camera/same-as-beach.jpg")));
         Assert.Equal(_summerId, _api.Find("fresh.jpg")!.Parents.Single());
-        Assert.True(File.Exists(Fresh)); // uploaded photos stay on this computer
+        Assert.False(File.Exists(Fresh)); // uploaded: moved to the trash on this computer
+        Assert.Contains(Fresh, _trash.Trashed);
         Assert.StartsWith("Moved 1 photo(s) into their folders. Uploaded 1 photo(s)", vm.StatusText);
         Assert.Equal("The queue is empty", vm.UploadButtonText);
     }
@@ -401,18 +402,18 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.True(vm.IsReviewingUpload);
         Assert.Empty(_api.StartedUploads);
         Assert.Contains(vm.ReviewFolders, f => f.StartsWith("Upload to 2024 / Summer (Google Drive) · 1 photo(s)"));
-        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("On this computer: nothing changes"));
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("On this computer: after the upload, each of the 1 photo(s) Google Drive confirms is moved to the trash"));
 
         await vm.StartUploadCommand.ExecuteAsync(null);
 
         Assert.Equal(_summerId, _api.Find("fresh.jpg")!.Parents.Single());
         Assert.Equal("The queue is empty", vm.UploadButtonText);
         Assert.Equal(0, DriveFolder(vm, "Summer").WaitingCount);
-        Assert.True(File.Exists(Fresh));
+        Assert.False(File.Exists(Fresh)); // in the trash on this computer
 
         await SelectAsync(vm, vm.OutboxFolder!);
-        Assert.Equal("✓ Uploaded", Assert.Single(vm.Photos).StatusMark);
-        Assert.True(vm.HasUploaded);
+        Assert.Empty(vm.Photos);
+        Assert.False(vm.HasUploaded);
 
         await SelectAsync(vm, DriveFolder(vm, "Summer"));
         Assert.Equal(2, vm.Photos.Count(p => p.IsDriveOnly)); // beach and fresh, in Drive now
@@ -461,48 +462,101 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [Fact]
-    public async Task Uploaded_photos_can_be_moved_to_the_trash_after_they_are_checked()
+    public async Task Uploaded_photos_leave_this_computer_to_the_trash_after_they_are_checked()
     {
+        _temp.WriteImage("Inbox/Trip/IMG_9.jpg", seed: 9);
         var vm = await OpenAsync();
         await PlaceFreshAsync(vm, "Summer");
+        var trip = vm.Photos.Single(p => p.FileName == "IMG_9.jpg");
+        await vm.DropAsync(DriveFolder(vm, "Summer"), [trip]);
         await vm.ReviewUploadCommand.ExecuteAsync(null);
-        await vm.StartUploadCommand.ExecuteAsync(null);
-        await SelectAsync(vm, vm.OutboxFolder!);
+        Assert.Contains(vm.ReviewNotes, n => n.Contains("each of the 2 photo(s) Google Drive confirms is moved to the trash")); // said before Run
+        Assert.True(File.Exists(Fresh));
 
-        vm.MoveUploadedToTrashCommand.Execute(null);
-        Assert.True(vm.IsConfirmingTrashUploaded);
-        Assert.True(File.Exists(Fresh)); // asked first
-        await vm.ConfirmTrashUploadedCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
 
         Assert.False(File.Exists(Fresh));
         Assert.Contains(Fresh, _trash.Trashed);
+        Assert.Contains(_temp.PathOf("Inbox/Trip"), _trash.Trashed); // the Inbox folder it left empty
+        Assert.NotNull(_api.Find("fresh.jpg"));
+        Assert.Contains("Moved 2 uploaded photo(s) on this computer to the trash", vm.StatusText);
+        await SelectAsync(vm, vm.OutboxFolder!);
         Assert.Empty(vm.Photos);
-        Assert.StartsWith("Moved 1 uploaded photo(s) to the trash.", vm.StatusText);
+        Assert.False(vm.HasUploaded);
     }
 
     [Fact]
-    public async Task A_changed_uploaded_photo_is_not_moved_to_the_trash()
+    public async Task An_uploaded_photo_changed_since_is_kept_on_this_computer()
     {
+        _temp.WriteImage("Inbox/Camera/next.jpg", seed: 7);
         var vm = await OpenAsync();
         await PlaceFreshAsync(vm, "Summer");
         await vm.ReviewUploadCommand.ExecuteAsync(null);
+        _trash.FailFor.Add(Fresh); // kept the first time
         await vm.StartUploadCommand.ExecuteAsync(null);
+        _trash.FailFor.Clear();
         _temp.WriteImage("Inbox/Camera/fresh.jpg", seed: 99); // edited after the upload
 
-        vm.MoveUploadedToTrashCommand.Execute(null);
-        await vm.ConfirmTrashUploadedCommand.ExecuteAsync(null);
+        // The next run checks the uploaded photos still on this computer again.
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.FileName == "next.jpg")]);
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
 
         Assert.True(File.Exists(Fresh));
-        Assert.Contains(vm.Problems, p => p.Contains("changed since the upload"));
+        Assert.DoesNotContain(Fresh, _trash.Trashed);
+        Assert.Contains(vm.Problems, p => p.Contains("fresh.jpg") && p.Contains("changed since the upload"));
+        Assert.False(File.Exists(_temp.PathOf("Inbox/Camera/next.jpg"))); // the new one left
     }
 
     [Fact]
-    public async Task Clearing_uploaded_photos_keeps_them_and_they_are_in_the_Inbox_again()
+    public async Task An_uploaded_photo_Drive_no_longer_has_is_kept_on_this_computer()
     {
         var vm = await OpenAsync();
         await PlaceFreshAsync(vm, "Summer");
         await vm.ReviewUploadCommand.ExecuteAsync(null);
+        _api.Uploaded = _ => _api.BeforeListing = () =>
+        {
+            if (_api.Find("fresh.jpg") is { } uploaded)
+            {
+                _api.Remove(uploaded.Id); // removed in Drive right after the upload
+            }
+        };
+
         await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.True(File.Exists(Fresh));
+        Assert.Contains(vm.Problems, p => p.Contains("fresh.jpg") && p.Contains("no longer has this photo"));
+    }
+
+    [Fact]
+    public async Task A_photo_Drive_has_already_in_its_folder_counts_as_uploaded_and_leaves_this_computer()
+    {
+        var vm = await OpenAsync();
+        var same = _temp.PathOf("Inbox/Camera/same-as-beach.jpg");
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == same)]); // beach.jpg is there
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("1 photo(s) are skipped: Google Drive already has the same photo."));
+
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.Empty(_api.StartedUploads); // nothing sent
+        Assert.False(File.Exists(same), vm.StatusText + " | " + string.Join(" | ", vm.Problems));
+        Assert.Contains(same, _trash.Trashed);
+        Assert.Equal("The queue is empty", vm.UploadButtonText);
+    }
+
+    [Fact]
+    public async Task Clearing_uploaded_photos_kept_on_this_computer_puts_them_in_the_Inbox_again()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        _trash.FailFor.Add(Fresh); // the trash refuses it
+
+        await vm.StartUploadCommand.ExecuteAsync(null);
+        Assert.Contains(vm.Problems, p => p.Contains("not moved to the trash"));
 
         await vm.ClearUploadedCommand.ExecuteAsync(null);
         await vm.UpdateDriveStatusAsync();
