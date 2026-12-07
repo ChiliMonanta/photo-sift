@@ -3,7 +3,7 @@ using PhotoSift.Core.Scanning;
 namespace PhotoSift.Core.Sources;
 
 /// <summary>
-/// A place image files can be scanned from: the local file system, or a cloud storage
+/// A place photo and video files can be scanned from: the local file system, or a cloud storage
 /// account such as Google Drive.
 /// </summary>
 /// <remarks>
@@ -20,7 +20,7 @@ public interface IFileSource
     bool Owns(string location);
 
     /// <summary>
-    /// Lists the supported image files in <paramref name="folders"/> and their subfolders.
+    /// Lists the supported photo and video files in <paramref name="folders"/> and their subfolders.
     /// Unreadable folders are reported as errors and items deliberately skipped as notices;
     /// both go to <paramref name="sink"/>, and enumeration continues with the other items.
     /// </summary>

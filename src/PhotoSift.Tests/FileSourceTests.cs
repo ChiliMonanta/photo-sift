@@ -84,7 +84,8 @@ public sealed class FileSourceTests : IDisposable
         var report = await new SafeDeleter(_sources).MoveToTrashAsync(scan, [local]);
 
         Assert.Equal(DeletionStatus.MovedToTrash, Assert.Single(report.Outcomes).Status);
-        Assert.Equal([local], _trash.Trashed);
+        Assert.Equal(local, _trash.Trashed.First());
+        Assert.Equal(report.EmptiedFoldersMovedToTrash + 1, _trash.Trashed.Count); // and the folder it left empty
     }
 
     [Fact]

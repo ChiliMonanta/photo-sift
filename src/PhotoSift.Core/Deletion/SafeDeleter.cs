@@ -27,6 +27,12 @@ public sealed class DeletionReport(IReadOnlyList<DeletionOutcome> outcomes)
     public int SkippedCount => Outcomes.Count(o => o.Status == DeletionStatus.Skipped);
 
     public int FailedCount => Outcomes.Count(o => o.Status == DeletionStatus.Failed);
+
+    /// <summary>Folders on this computer left empty by the deletion and moved to the trash too.</summary>
+    public int EmptiedFoldersMovedToTrash { get; init; }
+
+    /// <summary>Empty folders that could not be moved to the trash, with why.</summary>
+    public IReadOnlyList<string> FolderProblems { get; init; } = [];
 }
 
 /// <summary>
@@ -55,11 +61,16 @@ public sealed class SafeDeleter(FileSources sources)
 
     public FileSources Sources => sources;
 
+    /// <param name="keepFolders">
+    /// Folders never moved to the trash when the deletion leaves them empty (e.g. the master folders). The scanned
+    /// folders themselves are never moved either.
+    /// </param>
     public async Task<DeletionReport> MoveToTrashAsync(
         ScanResult scan,
         IEnumerable<string> selectedPaths,
         IProgress<int>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IEnumerable<string>? keepFolders = null)
     {
         if (!scan.IsComplete)
         {
@@ -122,7 +133,29 @@ public sealed class SafeDeleter(FileSources sources)
             }
         }
 
-        return new DeletionReport(outcomes);
+        // Folders on this computer the deletion left empty go to the trash too (also after a cancel, for the files moved).
+        var folderProblems = new List<string>();
+        var emptied = 0;
+        if (sources.Get(LocalFileSource.SourceId) is LocalFileSource local)
+        {
+            var roots = scan.RootFolders.Where(PathUtil.IsLocal).Select(PathUtil.Normalize).Distinct(PathUtil.Comparer).ToList();
+            var keep = (keepFolders ?? []).Where(PathUtil.IsLocal).ToList();
+            var byRoot = outcomes
+                .Where(o => o.Status == DeletionStatus.MovedToTrash && PathUtil.IsLocal(o.Path))
+                .Select(o => (Folder: Path.GetDirectoryName(o.Path)!, Root: roots
+                    .Where(r => PathUtil.IsInFolder(o.Path, r))
+                    .OrderByDescending(r => r.Length)
+                    .FirstOrDefault()))
+                .Where(x => x.Root is not null)
+                .GroupBy(x => x.Root!, PathUtil.Comparer);
+            foreach (var group in byRoot)
+            {
+                emptied += await local.MoveEmptiedFoldersToTrashAsync(
+                    group.Key, group.Select(x => x.Folder), [.. keep, .. roots], folderProblems, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        return new DeletionReport(outcomes) { EmptiedFoldersMovedToTrash = emptied, FolderProblems = folderProblems };
     }
 
     private async Task<DeletionOutcome> TrashFileAsync(ScannedFile file, CancellationToken cancellationToken)

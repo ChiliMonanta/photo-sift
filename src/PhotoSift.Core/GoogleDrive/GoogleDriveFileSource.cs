@@ -7,7 +7,7 @@ using PhotoSift.Core.Sources;
 namespace PhotoSift.Core.GoogleDrive;
 
 /// <summary>
-/// Image files in the signed-in user's My Drive. Hashes come from Drive's <c>md5Checksum</c>
+/// Photo and video files in the signed-in user's My Drive. Hashes come from Drive's <c>md5Checksum</c>
 /// metadata, so no file contents are downloaded. Previews use the small thumbnails Drive generates,
 /// which also exist for formats PhotoSift cannot decode (HEIC, RAW). Duplicates can be moved to the
 /// Drive trash (never deleted permanently) when the sign-in allows changes (the <c>drive</c> scope).
@@ -81,7 +81,6 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                 continue;
             }
 
-            var videos = 0;
             var pending = new Stack<(string Id, string DisplayPath, string[] Ancestors, string[] AncestorPaths)>();
             pending.Push((folderId, DisplayPathOf(chain!), chain!.Select(i => i.Id).ToArray(),
                 chain!.Select((_, i) => DisplayPathOf(chain!.Take(i + 1).ToList())).ToArray()));
@@ -116,11 +115,7 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                     {
                         sink.AddNotice(new ScanNotice(displayPath, "Skipped Google Drive shortcut."));
                     }
-                    else if (MediaFormats.IsVideo(child.Name))
-                    {
-                        videos++;
-                    }
-                    else if (ImageFormats.IsSupported(child.Name))
+                    else if (MediaFormats.IsSupported(child.Name))
                     {
                         if (string.IsNullOrEmpty(child.Md5Checksum))
                         {
@@ -152,11 +147,6 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                             KnownHash: child.Md5Checksum.ToLowerInvariant());
                     }
                 }
-            }
-
-            if (videos > 0)
-            {
-                sink.AddNotice(new ScanNotice(DisplayPathOf(chain!), ScanNotice.VideosSkipped(videos)));
             }
         }
     }
