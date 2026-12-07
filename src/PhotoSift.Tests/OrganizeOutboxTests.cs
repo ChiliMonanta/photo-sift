@@ -278,6 +278,58 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task Running_the_queue_is_a_dialog_from_the_review_to_the_result_with_its_log()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.FileName == "same-as-beach.jpg")]);
+        await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == Fresh)]);
+        Assert.False(vm.IsRunDialogVisible);
+
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        Assert.True(vm.IsRunDialogVisible);
+        Assert.True(vm.IsReviewingUpload);
+
+        var run = vm.StartUploadCommand.ExecuteAsync(null);
+        Assert.True(vm.IsRunningQueue); // the dialog stays open with the progress
+        Assert.True(vm.IsRunDialogVisible);
+        await run;
+
+        Assert.False(vm.IsRunningQueue);
+        Assert.True(vm.IsShowingRunReport);
+        Assert.Equal(vm.StatusText, vm.RunReportSummary);
+        Assert.Contains($"Moved: {_temp.PathOf("Inbox/Camera/same-as-beach.jpg")} → {_temp.PathOf("Photos/2024/Summer/same-as-beach.jpg")}", vm.RunReportLines);
+        Assert.Contains(vm.RunReportLines, l => l.StartsWith($"Uploaded: {Fresh} → "));
+        Assert.Contains($"Moved to the trash on this computer: {Fresh}", vm.RunReportLines);
+
+        vm.CloseRunReportCommand.Execute(null);
+        Assert.False(vm.IsRunDialogVisible);
+    }
+
+    [UiFact]
+    public async Task Stop_while_moving_uploads_nothing_and_keeps_the_photos_queued()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.FileName == "same-as-beach.jpg")]);
+        await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == Fresh)]);
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+
+        var run = vm.StartUploadCommand.ExecuteAsync(null);
+        Assert.Equal("Stop", vm.RunStopText);
+        Assert.True(vm.CancelUploadCommand.CanExecute(null));
+        vm.CancelUploadCommand.Execute(null);
+        await run;
+
+        Assert.Null(_api.Find("fresh.jpg"));
+        Assert.True(File.Exists(Fresh)); // not uploaded, so not moved to the trash either
+        Assert.DoesNotContain(Fresh, _trash.Trashed);
+        Assert.Contains(vm.RunReportLines, l => l.StartsWith("Stopped: 1 photo(s) were not uploaded"));
+        Assert.Contains("Nothing was uploaded.", vm.StatusText);
+        Assert.Contains("upload 1", vm.UploadButtonText);
+    }
+
+    [UiFact]
     public async Task Without_Drive_the_queue_moves_photos_on_this_computer()
     {
         var vm = await OpenAsync(choose: false);
@@ -527,6 +579,7 @@ public sealed class OrganizeOutboxTests : IDisposable
 
         Assert.True(File.Exists(Fresh));
         Assert.Contains(vm.Problems, p => p.Contains("fresh.jpg") && p.Contains("no longer has this photo"));
+        Assert.Contains(vm.RunReportLines, l => l.StartsWith("Problem: ") && l.Contains("no longer has this photo")); // in the result too
     }
 
     [UiFact]

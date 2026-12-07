@@ -102,12 +102,28 @@ public partial class MainWindow : Window
                         // The question's Delete folder button gets the focus, so Enter confirms.
                         Dispatcher.UIThread.Post(() => ConfirmDeleteFolderButton.Focus(), DispatcherPriority.Loaded);
                     }
+                    else if (RunDialogFocus(sort, e.PropertyName) is { } button)
+                    {
+                        // The queue dialog takes the keyboard focus from the photos and folders behind it.
+                        // The review focuses Cancel, so Enter never runs the queue by accident.
+                        Dispatcher.UIThread.Post(() => button.Focus(), DispatcherPriority.Loaded);
+                    }
                 };
             }
         };
     }
 
     private SortViewModel? Sort => (DataContext as MainWindowViewModel)?.Sort;
+
+    /// <summary>The button to focus when a part of the queue dialog opens, or null.</summary>
+    private Button? RunDialogFocus(SortViewModel sort, string? property) => property switch
+    {
+        nameof(SortViewModel.IsPreparingUpload) when sort.IsPreparingUpload => CancelPrepareButton,
+        nameof(SortViewModel.IsReviewingUpload) when sort.IsReviewingUpload => CancelReviewButton,
+        nameof(SortViewModel.IsRunningQueue) when sort.IsRunningQueue => StopRunButton,
+        nameof(SortViewModel.IsShowingRunReport) when sort.IsShowingRunReport => CloseRunReportButton,
+        _ => null,
+    };
 
     /// <summary>Puts the cursor in the name box of the folder being edited, with the name selected.</summary>
     private void FocusFolderName(SortFolderViewModel folder)
@@ -185,7 +201,7 @@ public partial class MainWindow : Window
     /// <summary>On a folder: F2 (Enter on macOS) renames, Delete asks to delete it, Ctrl+Shift+N makes a new folder.</summary>
     private void OnFolderTreeKeyDown(object? sender, KeyEventArgs e)
     {
-        if (Sort is not { IsBusy: false } sort || IsFolderNameBox(e.Source))
+        if (Sort is not { IsBusy: false, IsRunDialogVisible: false } sort || IsFolderNameBox(e.Source))
         {
             return;
         }
@@ -468,7 +484,7 @@ public partial class MainWindow : Window
     /// <summary>Arrow keys, Home and End move the focus; Space toggles; Enter opens; Ctrl+A, Esc and Delete as in file managers.</summary>
     private void OnPhotoKeyDown(object? sender, KeyEventArgs e)
     {
-        if (Sort is not { IsBusy: false } sort)
+        if (Sort is not { IsBusy: false, IsRunDialogVisible: false } sort)
         {
             return;
         }
