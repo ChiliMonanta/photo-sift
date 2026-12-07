@@ -47,7 +47,7 @@ public sealed class OrganizeSourcesTests : IDisposable
 
     private static SortFolderViewModel Root(SortViewModel vm, string name) => vm.Folders.Single(f => f.Parent is null && f.Name == name);
 
-    [Fact]
+    [UiFact]
     public async Task The_photo_folder_of_the_version_with_one_is_the_first_photo_folder_and_keeps_its_favorites()
     {
         _settings.Values["sort.library"] = _temp.PathOf("Photos");
@@ -61,7 +61,7 @@ public sealed class OrganizeSourcesTests : IDisposable
         Assert.Equal(Folder(vm, "Photos/2024"), vm.Favorites.Single().Folder);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Nothing_added_says_how_to_start()
     {
         _importDestination = null;
@@ -73,7 +73,7 @@ public sealed class OrganizeSourcesTests : IDisposable
         Assert.Contains("+ Add", vm.StatusText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Several_photo_folders_are_shown_each_with_its_folders_and_photos_are_moved_into_either()
     {
         var vm = await OpenAsync();
@@ -97,7 +97,7 @@ public sealed class OrganizeSourcesTests : IDisposable
         Assert.Equal([_temp.PathOf("Photos"), _temp.PathOf("Archive")], again.PhotoFolders);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_folder_inside_a_photo_folder_or_holding_one_is_not_added()
     {
         var vm = await OpenAsync();
@@ -114,7 +114,7 @@ public sealed class OrganizeSourcesTests : IDisposable
         Assert.Single(vm.PhotoFolders);
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_Inbox_can_be_removed_and_added_again_without_changing_a_file()
     {
         var vm = await OpenAsync();
@@ -133,7 +133,7 @@ public sealed class OrganizeSourcesTests : IDisposable
         Assert.Equal(2, vm.Inbox!.PhotoCount);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_removed_photo_folder_leaves_its_files_and_its_favorites_come_back_with_it()
     {
         var vm = await OpenAsync();
@@ -153,7 +153,7 @@ public sealed class OrganizeSourcesTests : IDisposable
         Assert.Equal(Folder(vm, "Archive/Travel"), vm.Favorites.Single().Folder);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_photo_folder_can_be_changed_to_another_folder()
     {
         var vm = await OpenAsync();
