@@ -7,7 +7,7 @@ using PhotoSift.Core.Scanning;
 namespace PhotoSift.Core.Sources;
 
 /// <summary>
-/// Image files on the local file system. Locations are absolute paths. Every file is read and hashed on every scan:
+/// Photo and video files on the local file system. Locations are absolute paths. Every file is read and hashed on every scan:
 /// no hash is cached or taken from an earlier scan.
 /// </summary>
 /// <param name="trash">Moves files to the OS trash; without it, files from this source cannot be deleted.</param>
@@ -38,7 +38,6 @@ public sealed class LocalFileSource(IFileHasher hasher, ITrashService? trash = n
                 continue;
             }
 
-            var videos = 0;
             var pending = new Stack<string>();
             pending.Push(root);
 
@@ -60,7 +59,7 @@ public sealed class LocalFileSource(IFileHasher hasher, ITrashService? trash = n
                     // physical file as its target, so deleting one "copy" would delete both.
                     if (entry.LinkTarget is not null)
                     {
-                        if (entry is DirectoryInfo || ImageFormats.IsSupported(entry.Name))
+                        if (entry is DirectoryInfo || MediaFormats.IsSupported(entry.Name))
                         {
                             sink.AddNotice(new ScanNotice(entry.FullName, "Skipped symbolic link or junction."));
                         }
@@ -74,20 +73,11 @@ public sealed class LocalFileSource(IFileHasher hasher, ITrashService? trash = n
                             pending.Push(subdirectory.FullName);
                             break;
 
-                        case FileInfo file when ImageFormats.IsSupported(file.Name) && seenFiles.Add(file.FullName):
+                        case FileInfo file when MediaFormats.IsSupported(file.Name) && seenFiles.Add(file.FullName):
                             yield return new SourceFile(file.FullName, file.FullName, file.Length, file.LastWriteTimeUtc);
-                            break;
-
-                        case FileInfo file when MediaFormats.IsVideo(file.Name):
-                            videos++;
                             break;
                     }
                 }
-            }
-
-            if (videos > 0)
-            {
-                sink.AddNotice(new ScanNotice(root, ScanNotice.VideosSkipped(videos)));
             }
         }
 
@@ -99,6 +89,17 @@ public sealed class LocalFileSource(IFileHasher hasher, ITrashService? trash = n
         hasher.ComputeHashAsync(file.Location, cancellationToken);
 
     public bool IsInFolder(ScannedFile file, string folder) => PathUtil.IsInFolder(file.Path, folder);
+
+    /// <summary>
+    /// After duplicates were moved to the trash: moves the folders inside <paramref name="top"/> this left empty to the
+    /// trash too, never <paramref name="top"/> itself or a folder in <paramref name="keepFolders"/>. Returns how many.
+    /// </summary>
+    public Task<int> MoveEmptiedFoldersToTrashAsync(
+        string top, IEnumerable<string> foldersOfTrashedFiles, IEnumerable<string> keepFolders, List<string> problems, CancellationToken cancellationToken) =>
+        trash is null
+            ? Task.FromResult(0)
+            : EmptiedFolders.MoveToTrashAsync(trash, top, foldersOfTrashedFiles, includeTop: false, keepFolders, problems,
+                reportNonEmpty: false, cancellationToken);
 
     public IReadOnlyList<SourceFolder> ContainingFolders(ScannedFile file)
     {

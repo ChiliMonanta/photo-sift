@@ -431,8 +431,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ProgressMaximum = Math.Max(1, p.FilesDiscovered);
             ProgressValue = p.FilesProcessed;
             StatusText = p.EnumerationComplete
-                ? $"Hashing… {p.FilesProcessed:N0} of {p.FilesDiscovered:N0} images"
-                : $"Finding images… {p.FilesDiscovered:N0} found, {p.FilesProcessed:N0} hashed";
+                ? $"Hashing… {p.FilesProcessed:N0} of {p.FilesDiscovered:N0} photos and videos"
+                : $"Finding photos and videos… {p.FilesDiscovered:N0} found, {p.FilesProcessed:N0} hashed";
         });
 
         try
@@ -487,14 +487,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>How many images were compared from where: read and hashed on this computer, or by Drive's checksum.</summary>
+    /// <summary>How many photos and videos were compared from where: read and hashed on this computer, or by Drive's checksum.</summary>
     private static string ScannedText(ScanResult result)
     {
         var local = result.FilesBySource.GetValueOrDefault(LocalFileSource.SourceId);
         var drive = result.FilesBySource.GetValueOrDefault(GoogleDriveFileSource.SourceId);
         return drive == 0
-            ? $"{local:N0} images read and hashed"
-            : $"{local:N0} images read and hashed on this computer and {drive:N0} in Google Drive (by Drive's MD5 checksum)";
+            ? $"{local:N0} photos and videos read and hashed"
+            : $"{local:N0} photos and videos read and hashed on this computer and {drive:N0} in Google Drive (by Drive's MD5 checksum)";
     }
 
     // ---- Marking and deletion ------------------------------------------------
@@ -615,7 +615,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try
         {
             var progress = new Progress<int>(done => DeletionDone = done);
-            var report = await Task.Run(() => _deleter.MoveToTrashAsync(scan, entries.Select(e => e.Path), progress, cancellationToken));
+            var report = await Task.Run(() => _deleter.MoveToTrashAsync(scan, entries.Select(e => e.Path), progress, cancellationToken, MasterFolders.ToList()));
             var byPath = entries.ToDictionary(e => e.Path, PathUtil.Comparer);
 
             DeletionReportLines.Clear();
@@ -635,8 +635,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 });
             }
 
+            foreach (var problem in report.FolderProblems)
+            {
+                DeletionReportLines.Add(problem);
+            }
+
             DeletionReportSummary = (cancellationToken.IsCancellationRequested ? "Canceled: " : string.Empty) +
                 $"{report.MovedToTrashCount:N0} moved to trash, {report.SkippedCount:N0} skipped, {report.FailedCount:N0} failed." +
+                (report.EmptiedFoldersMovedToTrash > 0 ? $" {report.EmptiedFoldersMovedToTrash:N0} folder(s) left empty were moved to the trash too." : string.Empty) +
                 (cancellationToken.IsCancellationRequested ? " The files not handled yet were left where they are." : string.Empty);
             StatusText = DeletionReportSummary;
         }

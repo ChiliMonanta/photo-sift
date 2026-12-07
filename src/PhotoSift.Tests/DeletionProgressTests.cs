@@ -28,11 +28,11 @@ public sealed class DeletionProgressTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    private async Task ScanAndMarkCopiesAsync()
+    private async Task ScanAndMarkCopiesAsync(int markedCopies = 4)
     {
         await _vm.ScanCommand.ExecuteAsync(null);
         _vm.SetMaster(_temp.PathOf("Pictures"), true);
-        Assert.Equal(4, _vm.MarkedCount);
+        Assert.Equal(markedCopies, _vm.MarkedCount);
         _vm.ReviewDeletionCommand.Execute(null);
     }
 
@@ -41,7 +41,13 @@ public sealed class DeletionProgressTests : IDisposable
     {
         await ScanAndMarkCopiesAsync();
         var seen = new List<(bool Overlay, bool Deleting, int Total)>();
-        _trash.BeforeTrash = _ => seen.Add((_vm.IsOverlayVisible, _vm.IsDeleting, _vm.DeletionTotal));
+        _trash.BeforeTrash = path =>
+        {
+            if (File.Exists(path))
+            {
+                seen.Add((_vm.IsOverlayVisible, _vm.IsDeleting, _vm.DeletionTotal));
+            }
+        };
 
         await _vm.ConfirmDeletionCommand.ExecuteAsync(null);
 
@@ -70,6 +76,42 @@ public sealed class DeletionProgressTests : IDisposable
         Assert.StartsWith("Canceled: 2 moved to trash, 2 skipped", _vm.DeletionReportSummary);
         Assert.Equal(2, Directory.GetFiles(_temp.PathOf("Copies")).Length);
         Assert.Equal(4, Directory.GetFiles(_temp.PathOf("Pictures")).Length);
+    }
+
+    [Fact]
+    public async Task Folders_left_empty_go_to_the_trash_but_not_scanned_or_master_folders_or_ones_with_other_files()
+    {
+        _temp.WriteImage("Copies/Trip/a.jpg", seed: 10);
+        _temp.WriteImage("Pictures/Trip/a.jpg", seed: 10);
+        _temp.WriteImage("Copies/Notes/b.jpg", seed: 11);
+        _temp.WriteImage("Pictures/b.jpg", seed: 11);
+        _temp.WriteBytes("Copies/Notes/notes.txt", [1]);
+        _temp.WriteBytes("Copies/Trip/Thumbs.db", [1]); // the OS's own file does not keep a folder
+        await ScanAndMarkCopiesAsync(markedCopies: 6);
+
+        await _vm.ConfirmDeletionCommand.ExecuteAsync(null);
+
+        Assert.False(Directory.Exists(_temp.PathOf("Copies/Trip")));
+        Assert.True(Directory.Exists(_temp.PathOf("Copies/Notes"))); // still holds notes.txt
+        Assert.Equal(["Notes"], Directory.GetDirectories(_temp.PathOf("Copies")).Select(Path.GetFileName));
+        Assert.Empty(Directory.GetFiles(_temp.PathOf("Copies")));
+        Assert.True(Directory.Exists(_temp.PathOf("Pictures/Trip"))); // in the master folder: nothing was deleted there
+        Assert.Contains("folder(s) left empty were moved to the trash too", _vm.DeletionReportSummary);
+    }
+
+    [Fact]
+    public async Task A_scanned_folder_left_empty_stays()
+    {
+        _vm.Folders.Clear();
+        _vm.Folders.Add(_temp.PathOf("Pictures"));
+        _vm.Folders.Add(_temp.PathOf("Copies"));
+        await ScanAndMarkCopiesAsync();
+
+        await _vm.ConfirmDeletionCommand.ExecuteAsync(null);
+
+        Assert.Equal(4, _trash.Trashed.Count); // the photos only
+        Assert.True(Directory.Exists(_temp.PathOf("Copies")));
+        Assert.Empty(Directory.GetFileSystemEntries(_temp.PathOf("Copies")));
     }
 
     private sealed class NoPicker : IFolderPicker

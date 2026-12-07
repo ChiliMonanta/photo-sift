@@ -6,7 +6,7 @@ using PhotoSift.Core.Sources;
 namespace PhotoSift.Core.Scanning;
 
 /// <summary>
-/// Scans folders for exact duplicate images. A producer enumerates supported image files from
+/// Scans folders for exact duplicate photos and videos. A producer enumerates supported files from
 /// each folder's source and a pool of consumers hashes them in parallel. Files from different
 /// sources are compared with each other, so a local photo and a cloud copy form one group.
 /// </summary>

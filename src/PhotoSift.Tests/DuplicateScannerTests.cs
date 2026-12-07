@@ -54,12 +54,12 @@ public class DuplicateScannerTests
     }
 
     [Fact]
-    public async Task Non_image_files_are_excluded_even_with_identical_contents()
+    public async Task Files_that_are_not_photos_or_videos_are_excluded_even_with_identical_contents()
     {
         using var temp = new TempFolder();
         var image = temp.WriteImage("a.jpg", seed: 4);
         File.Copy(image, temp.PathOf("a.txt"));
-        File.Copy(image, temp.PathOf("a.mp4"));
+        File.Copy(image, temp.PathOf("a.pdf"));
 
         var result = await CreateScanner().ScanAsync([temp.Root]);
 
@@ -186,19 +186,19 @@ public class DuplicateScannerTests
     }
 
     [Fact]
-    public async Task Videos_are_not_compared_and_a_note_says_how_many()
+    public async Task Videos_are_compared_like_photos()
     {
         using var temp = new TempFolder();
         temp.WriteImage("a.jpg", seed: 1);
-        temp.WriteBytes("trip/clip.mp4", [1, 2, 3]);
-        temp.WriteBytes("trip/copy.mp4", [1, 2, 3]);
+        var clip = temp.WriteBytes("trip/clip.mp4", [1, 2, 3]);
+        var copy = temp.WriteBytes("backup/clip copy.MOV", [1, 2, 3]);
+        temp.WriteBytes("trip/other.mp4", [1, 2, 4]);
 
         var result = await CreateScanner().ScanAsync([temp.Root]);
 
-        Assert.Empty(result.Groups);
-        Assert.Equal(1, result.FilesBySource["local"]);
-        var note = Assert.Single(result.Notices);
-        Assert.Contains("2 video(s)", note.Message);
+        Assert.Equal([clip, copy], Assert.Single(result.Groups).Files.Select(f => f.Path).OrderByDescending(p => p.Contains("trip")));
+        Assert.Equal(4, result.FilesBySource["local"]);
+        Assert.Empty(result.Notices);
         Assert.True(result.IsComplete);
     }
 

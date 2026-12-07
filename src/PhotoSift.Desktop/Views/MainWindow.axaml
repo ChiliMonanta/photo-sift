@@ -883,7 +883,7 @@
             <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,12">
               <TextBlock Classes="heading" Text="Move these files to the trash?" />
               <TextBlock TextWrapping="Wrap"
-                         Text="Each file is checked against its scanned hash first. Changed, missing, or unreadable files are skipped and reported. At least one verified copy of every image is always kept." />
+                         Text="Each file is checked against its scanned hash first. Changed, missing, or unreadable files are skipped and reported. At least one verified copy of every photo and video is always kept. Folders on this computer left empty go to the trash too (never a scanned folder or a master folder)." />
               <TextBlock TextWrapping="Wrap" FontWeight="SemiBold" Text="{Binding PendingDriveText}" IsVisible="{Binding HasPendingDrive}" />
             </StackPanel>
             <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,12,0,0">

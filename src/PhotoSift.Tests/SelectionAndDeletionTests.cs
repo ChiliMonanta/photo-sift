@@ -98,8 +98,10 @@ public class SafeDeleterTests
         var report = await CreateDeleter().MoveToTrashAsync(scan, [dup1, dup2]);
 
         Assert.Equal(2, report.MovedToTrashCount);
-        Assert.Equal([dup1, dup2], _trash.Trashed.Order());
+        Assert.Equal([dup1, dup2, temp.PathOf("sub")], _trash.Trashed); // and the folder dup2 left empty
+        Assert.Equal(1, report.EmptiedFoldersMovedToTrash);
         Assert.True(File.Exists(keep));
+        Assert.True(Directory.Exists(temp.Root)); // the scanned folder stays
     }
 
     [Fact]
