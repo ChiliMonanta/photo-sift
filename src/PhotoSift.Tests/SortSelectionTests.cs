@@ -40,7 +40,7 @@ public sealed class SortSelectionTests : IDisposable
 
     private int[] Selected() => _vm.Photos.Select((p, i) => (p, i)).Where(x => x.p.IsSelected).Select(x => x.i).ToArray();
 
-    [Fact]
+    [UiFact]
     public async Task A_click_selects_only_that_photo_and_Ctrl_click_adds_or_removes()
     {
         await OpenAsync();
@@ -60,7 +60,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.False(Photo(5).IsFocused);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Shift_click_selects_a_range_from_the_last_clicked_photo()
     {
         await OpenAsync();
@@ -79,7 +79,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal([0, 1, 2, 6, 7], Selected());
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_checkbox_adds_or_removes_without_clearing_the_others()
     {
         await OpenAsync();
@@ -93,7 +93,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Same(Photo(4), _vm.FocusedPhoto);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Arrow_keys_move_the_focus_and_the_selection()
     {
         await OpenAsync();
@@ -112,7 +112,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal([0], Selected());
     }
 
-    [Fact]
+    [UiFact]
     public async Task Ctrl_arrows_move_only_the_focus_and_Space_toggles()
     {
         await OpenAsync();
@@ -128,7 +128,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal([0], Selected());
     }
 
-    [Fact]
+    [UiFact]
     public async Task Delete_moves_the_selected_photos_to_the_trash_without_asking()
     {
         await OpenAsync();
@@ -145,7 +145,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal("IMG_4.jpg", _vm.FocusedPhoto?.FileName); // the focus stays at the same place
     }
 
-    [Fact]
+    [UiFact]
     public async Task After_Delete_the_next_photo_is_selected_so_Delete_works_again()
     {
         await OpenAsync();
@@ -167,7 +167,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal([_vm.Photos[^1].FileName], _vm.Photos.Where(p => p.IsSelected).Select(p => p.FileName));
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_photo_changed_since_it_was_shown_is_kept()
     {
         await OpenAsync();
@@ -183,7 +183,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal("Moved \"IMG_2.jpg\" to the trash. You can restore it from the trash. 1 could not be moved; see Problems.", _vm.StatusText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Without_a_trash_photos_cannot_be_deleted()
     {
         var picker = new Picker { Next = [_temp.PathOf("Photos")] };
@@ -200,7 +200,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.False(vm.DeletePhotosCommand.CanExecute(null));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Plus_expands_all_folders_and_minus_collapses_all_but_the_photo_folder()
     {
         Directory.CreateDirectory(_temp.PathOf("Photos/Trips/2024/Rome"));
@@ -220,7 +220,7 @@ public sealed class SortSelectionTests : IDisposable
 
     // ---- New folder and rename, typed in the tree ------------------------------------------
 
-    [Fact]
+    [UiFact]
     public async Task New_folder_adds_a_row_to_type_in_and_Enter_creates_it()
     {
         await OpenAsync();
@@ -249,7 +249,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Contains(rome, _vm.AllFolders);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Esc_removes_the_new_row_and_creates_nothing()
     {
         await OpenAsync();
@@ -264,7 +264,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.True(_vm.NewFolderCommand.CanExecute(null));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Esc_does_not_save_when_hiding_the_name_box_moves_the_focus()
     {
         await OpenAsync();
@@ -292,7 +292,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.False(Directory.Exists(_temp.PathOf("Photos/Typed")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_suggested_name_is_free()
     {
         Directory.CreateDirectory(_temp.PathOf("Photos/Inbox/New folder"));
@@ -304,7 +304,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal("New folder (2)", _vm.EditingFolder!.EditName);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Clicking_elsewhere_creates_the_folder_or_cancels_an_invalid_name()
     {
         await OpenAsync();
@@ -322,7 +322,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Single(Directory.GetDirectories(_temp.PathOf("Photos/Inbox")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Rename_edits_the_name_in_place_and_Esc_keeps_the_old_name()
     {
         await OpenAsync();
@@ -350,7 +350,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal("Photos/Holiday", _vm.SelectedFolder?.DisplayPath);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Selecting_the_new_row_keeps_its_parent_selected()
     {
         await OpenAsync();
@@ -375,7 +375,7 @@ public sealed class SortSelectionTests : IDisposable
         await _vm.ConfirmDeleteCommand.ExecuteAsync(null);
     }
 
-    [Fact]
+    [UiFact]
     public async Task After_deleting_a_folder_the_one_above_it_is_selected_and_open_folders_stay_open()
     {
         Directory.CreateDirectory(_temp.PathOf("Photos/Trips/2024/Rome"));
@@ -399,7 +399,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal(2, focusRequests);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Cancelling_the_delete_question_gives_the_focus_back_to_the_tree()
     {
         await OpenAsync();
@@ -414,7 +414,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Open_folders_stay_open_after_a_rename()
     {
         Directory.CreateDirectory(_temp.PathOf("Photos/Trips/2024/Rome"));
@@ -433,7 +433,7 @@ public sealed class SortSelectionTests : IDisposable
 
     // ---- Dragging folders ---------------------------------------------------------------------
 
-    [Fact]
+    [UiFact]
     public async Task A_dropped_folder_moves_into_the_target_and_stays_selected()
     {
         Directory.CreateDirectory(_temp.PathOf("Photos/Trips/2024"));
@@ -466,7 +466,7 @@ public sealed class SortSelectionTests : IDisposable
         Assert.True(Directory.Exists(_temp.PathOf("Photos/Inbox")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Folders_cannot_be_dropped_into_themselves_and_the_photo_folder_cannot_be_dragged()
     {
         Directory.CreateDirectory(_temp.PathOf("Photos/Inbox/Sub"));

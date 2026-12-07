@@ -51,7 +51,7 @@ public sealed class SortVideoPreviewTests : IDisposable
         return photo.ThumbnailStatus;
     }
 
-    [Fact]
+    [UiFact]
     public async Task Videos_and_formats_PhotoSift_cannot_decode_ask_the_system_for_a_preview()
     {
         await OpenAsync(_system);
@@ -70,7 +70,7 @@ public sealed class SortVideoPreviewTests : IDisposable
         Assert.All(_system.Sizes, size => Assert.Equal(192, size));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Without_system_previews_videos_say_Video_and_other_formats_say_why()
     {
         await OpenAsync(system: null);
@@ -80,7 +80,7 @@ public sealed class SortVideoPreviewTests : IDisposable
         Assert.False(Photo("B.mp4").HasThumbnail);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_failing_system_preview_is_reported_not_hidden()
     {
         var loader = new ThumbnailLoader(system: new FakeSystemThumbnails { Fail = true });
@@ -91,7 +91,7 @@ public sealed class SortVideoPreviewTests : IDisposable
         Assert.Equal("Preview could not be generated: no codec", result.Problem);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Double_click_or_Enter_opens_the_file_in_the_system_app()
     {
         await OpenAsync(_system);
@@ -101,7 +101,7 @@ public sealed class SortVideoPreviewTests : IDisposable
         Assert.Equal([_temp.PathOf("Photos/Inbox/B.mp4")], _launcher.Opened);
     }
 
-    [Fact]
+    [UiFact]
     public async Task When_the_file_cannot_be_opened_the_status_line_says_so()
     {
         await OpenAsync(_system);
@@ -132,7 +132,7 @@ public sealed class SortVideoPreviewTests : IDisposable
         }
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_video_without_a_preview_says_why_when_the_system_tells()
     {
         await OpenAsync(new ReasonThumbnails("the file is only in the cloud, not on this computer"));
@@ -140,7 +140,7 @@ public sealed class SortVideoPreviewTests : IDisposable
         Assert.Equal($"Video{Environment.NewLine}No preview: the file is only in the cloud, not on this computer.", await StatusAsync(Photo("B.mp4")));
     }
 
-    [Fact]
+    [UiFact]
     public void Windows_preview_errors_are_explained()
     {
         Assert.Equal("the file is only in the cloud, not on this computer", PhotoSift.Desktop.Platform.WindowsPreviewErrors.Reason(unchecked((int)0x8004B204)));
@@ -154,7 +154,7 @@ public sealed class SortVideoPreviewTests : IDisposable
             Task.FromException<Bitmap?>(new IOException(reason));
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_video_on_this_computer_has_a_play_button_with_its_length()
     {
         // A generated 10-second movie header (600 units a second).
@@ -178,7 +178,7 @@ public sealed class SortVideoPreviewTests : IDisposable
         Assert.Equal([video.Path], _launcher.Opened);
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_system_launcher_never_starts_anything_but_a_photo_or_video()
     {
         // Programs, scripts and other files are refused before anything is started.

@@ -38,7 +38,7 @@ public sealed class SortInfoTests : IDisposable
         _temp.Dispose();
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_photo_shows_its_size_date_camera_and_place_with_a_map_link()
     {
         var vm = await OpenAsync();
@@ -54,7 +54,7 @@ public sealed class SortInfoTests : IDisposable
         Assert.StartsWith("https://www.openstreetmap.org/?mlat=59.3293", uri.ToString());
     }
 
-    [Fact]
+    [UiFact]
     public async Task Without_metadata_the_date_comes_from_the_name_or_the_modified_date()
     {
         var vm = await OpenAsync();
@@ -70,7 +70,7 @@ public sealed class SortInfoTests : IDisposable
         Assert.EndsWith("(when it was taken is unknown)", vm.InfoText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Several_selected_photos_show_their_count_size_and_dates()
     {
         var vm = await OpenAsync();
@@ -82,7 +82,7 @@ public sealed class SortInfoTests : IDisposable
         Assert.False(vm.HasMap);
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_info_bar_can_be_turned_off_and_stays_off()
     {
         var vm = await OpenAsync();
@@ -95,7 +95,7 @@ public sealed class SortInfoTests : IDisposable
         Assert.False(again.ShowInfo);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_photo_that_cannot_be_read_says_why()
     {
         var vm = await OpenAsync();
@@ -108,7 +108,7 @@ public sealed class SortInfoTests : IDisposable
         Assert.Contains("Details could not be read:", vm.InfoText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_map_that_cannot_be_opened_is_reported()
     {
         var vm = await OpenAsync();
@@ -121,7 +121,7 @@ public sealed class SortInfoTests : IDisposable
         Assert.Equal("The map could not be opened in the web browser.", vm.StatusText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Without_a_selection_the_bar_says_what_to_do()
     {
         var vm = await OpenAsync();
@@ -141,7 +141,7 @@ public sealed class SortInfoTests : IDisposable
         Assert.Equal(expected, SortViewModel.DateRange(DateTime.Parse(first, invariant), DateTime.Parse(last, invariant)));
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_time_taken_follows_the_system_settings()
     {
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
@@ -189,7 +189,7 @@ public sealed class SortInfoTests : IDisposable
         return bytes < 1024 ? $"{bytes} B" : $"{bytes / 1024.0:0.#} KB";
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_time_with_a_known_zone_is_shown_in_this_computers_time_zone()
     {
         // Taken at 22:03 in Sydney (UTC+10:00): the same moment as 14:03 in Stockholm in June.

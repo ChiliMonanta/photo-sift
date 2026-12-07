@@ -24,7 +24,7 @@ public sealed class SortFavoritesTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    [Fact]
+    [UiFact]
     public async Task Folders_are_added_to_favorites_numbered_and_remembered()
     {
         var vm = await OpenAsync();
@@ -45,7 +45,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.All(again.Favorites, f => Assert.False(f.IsMissing));
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_star_in_the_tree_adds_and_removes_a_favorite_without_selecting_the_folder()
     {
         var vm = await OpenAsync();
@@ -69,7 +69,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.True(Directory.Exists(kids.Path));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Stars_stay_filled_after_the_tree_is_read_again_and_follow_the_list()
     {
         var vm = await OpenAsync();
@@ -83,7 +83,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.False(Folder(vm, "Photos/Kids").IsFavorite);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Ctrl_number_moves_the_selected_photos_to_that_favorite_and_can_be_undone()
     {
         var vm = await OpenAsync();
@@ -109,7 +109,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Photos/Inbox/IMG_1.jpg")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Ctrl_number_can_be_pressed_again_for_the_next_photo()
     {
         var vm = await OpenAsync();
@@ -129,7 +129,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_2.jpg")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Ctrl_number_explains_when_nothing_can_be_moved()
     {
         var vm = await OpenAsync();
@@ -148,7 +148,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.Equal(3, vm.Photos.Count);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Dropping_photos_on_a_favorite_moves_them_into_its_folder()
     {
         var vm = await OpenAsync();
@@ -163,7 +163,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_2.jpg")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Removing_a_favorite_leaves_the_folder_alone()
     {
         var vm = await OpenAsync();
@@ -181,7 +181,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.Empty(again.Favorites);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Favorites_with_the_same_name_show_their_parent_folder()
     {
         var vm = await OpenAsync();
@@ -192,7 +192,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.Equal(["2024/Summer", "Kids", "2025/Summer"], vm.Favorites.Select(f => f.Label));
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_favorite_follows_its_folder_when_it_is_renamed_or_moved_in_PhotoSift()
     {
         var vm = await OpenAsync();
@@ -214,7 +214,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.Equal(Folder(again, "Photos/Kids/Summer"), again.Favorites.Single().Folder);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Deleting_a_folder_in_PhotoSift_removes_its_favorites()
     {
         var trash = new FakeTrashService();
@@ -233,7 +233,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.Equal(1, vm.Favorites[0].Number);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_favorite_whose_folder_is_gone_is_shown_as_missing_until_it_is_back()
     {
         var vm = await OpenAsync();
@@ -255,7 +255,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.False(vm.Favorites.Single().IsMissing);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Clicking_a_favorite_shows_its_folder_and_marks_it_current()
     {
         var vm = await OpenAsync();
@@ -269,7 +269,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.True(vm.Favorites[0].IsCurrent);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Favorites_of_another_photo_folder_are_kept_with_it()
     {
         Directory.CreateDirectory(_temp.PathOf("Other/Album"));
@@ -284,7 +284,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.All(vm.Favorites, f => Assert.False(f.IsMissing));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Only_the_first_nine_favorites_have_a_shortcut()
     {
         for (var i = 1; i <= 10; i++)
@@ -302,7 +302,7 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.Equal(string.Empty, vm.Favorites[9].Shortcut);
     }
 
-    [Fact]
+    [UiFact]
     public void A_damaged_favorites_setting_is_ignored()
     {
         _settings.Values["sort.library"] = _temp.PathOf("Photos");

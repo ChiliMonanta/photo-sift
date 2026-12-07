@@ -64,7 +64,7 @@ public sealed class OrganizeInboxTests : IDisposable
         }
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_Inbox_is_at_the_top_with_all_its_photos_except_the_librarys()
     {
         var vm = await OpenAsync();
@@ -77,7 +77,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.DoesNotContain(vm.AllFolders, f => f.IsInbox); // not a "Move to" target
     }
 
-    [Fact]
+    [UiFact]
     public async Task Selecting_the_Inbox_shows_all_its_photos_newest_first()
     {
         var vm = await OpenAsync();
@@ -87,7 +87,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Equal(["IMG_2.jpg", "SHOT_1.png", "IMG_1.jpg", "loose.jpg"], vm.Photos.Select(p => p.FileName));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Sorting_moves_photos_out_of_the_Inbox_and_emptied_folders_go_to_the_trash()
     {
         var vm = await OpenAsync();
@@ -112,7 +112,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Empty(vm.Problems);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Emptying_the_whole_phone_folder_trashes_it_but_never_the_Inbox_or_the_library()
     {
         var vm = await OpenAsync();
@@ -130,7 +130,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.DoesNotContain(_trash.Trashed, p => PathUtil.Comparer.Equals(p, _temp.PathOf("Pictures")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_folder_with_other_files_left_is_kept_without_a_problem()
     {
         File.WriteAllText(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/notes.txt"), "keep me");
@@ -150,7 +150,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Empty(vm.Problems);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Undo_puts_photos_back_in_a_folder_that_went_to_the_trash()
     {
         var vm = await OpenAsync();
@@ -169,7 +169,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Equal(4, vm.Inbox!.PhotoCount);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Moving_Inbox_photos_to_the_trash_also_trashes_emptied_folders()
     {
         var vm = await OpenAsync();
@@ -183,7 +183,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Equal(3, vm.Inbox!.PhotoCount);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Moving_photos_within_the_library_trashes_no_folders()
     {
         var vm = await OpenAsync();
@@ -198,7 +198,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Empty(_trash.Trashed);
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_Inbox_cannot_be_renamed_deleted_made_a_favorite_or_dropped_on()
     {
         var vm = await OpenAsync();
@@ -217,7 +217,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.False(vm.CanDropFolderOn(Folder(vm, "Summer"), vm.Inbox));
     }
 
-    [Fact]
+    [UiFact]
     public async Task An_Inbox_inside_the_library_is_shown_only_as_the_Inbox()
     {
         _temp.WriteImage("Pictures/Photos/Import/Pixel 8/IMG_9.jpg", seed: 9);
@@ -230,7 +230,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.DoesNotContain(vm.AllFolders, f => f.Name == "Pixel 8");
     }
 
-    [Fact]
+    [UiFact]
     public async Task An_Inbox_that_is_the_library_itself_is_not_shown_and_the_tab_says_why()
     {
         _inbox = _temp.PathOf("Pictures/Photos");
@@ -242,7 +242,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Equal("Photos", vm.Folders.Single(f => !f.IsSpecial).Name);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Without_an_import_folder_yet_there_is_no_Inbox_and_no_note()
     {
         _inbox = _temp.PathOf("Not imported yet");
@@ -253,7 +253,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Null(vm.InboxNote);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Showing_the_tab_again_counts_photos_imported_meanwhile()
     {
         var vm = await OpenAsync();
@@ -266,7 +266,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Equal(5, vm.Photos.Count);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Choosing_another_import_folder_shows_that_Inbox_when_the_tab_is_shown()
     {
         var vm = await OpenAsync();
@@ -279,7 +279,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.Equal(1, vm.Inbox.PhotoCount);
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_selected_Inbox_is_selected_again_after_a_restart()
     {
         var vm = await OpenAsync();

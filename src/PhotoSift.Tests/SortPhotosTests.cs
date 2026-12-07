@@ -35,7 +35,7 @@ public sealed class PhotoSorterTests : IDisposable
         }
     }
 
-    [Fact]
+    [UiFact]
     public void Folders_are_created_but_never_replaced()
     {
         var created = _sorter.CreateFolder(_temp.Root, "Rome");
@@ -45,7 +45,7 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.Throws<ArgumentException>(() => _sorter.CreateFolder(_temp.Root, "../escape"));
     }
 
-    [Fact]
+    [UiFact]
     public void Moving_never_overwrites_and_can_be_undone()
     {
         var a = _temp.WriteImage("Inbox/IMG_1.jpg", seed: 1);
@@ -73,7 +73,7 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.False(File.Exists(_temp.PathOf("Rome/IMG_1 (2).jpg")));
     }
 
-    [Fact]
+    [UiFact]
     public void Undo_does_not_replace_a_file_that_took_the_old_place()
     {
         var a = _temp.WriteImage("Inbox/IMG_1.jpg", seed: 1);
@@ -88,7 +88,7 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Rome/IMG_1.jpg")));
     }
 
-    [Fact]
+    [UiFact]
     public void Missing_files_and_files_already_in_the_folder_are_reported()
     {
         var here = _temp.WriteImage("Rome/a.jpg", seed: 1);
@@ -100,7 +100,7 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.True(File.Exists(here));
     }
 
-    [Fact]
+    [UiFact]
     public void Folders_can_be_renamed_but_not_onto_another_folder()
     {
         _temp.WriteImage("Trips/Rome/a.jpg", seed: 1);
@@ -115,7 +115,7 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.True(Directory.Exists(renamed));
     }
 
-    [Fact]
+    [UiFact]
     public void Changing_only_the_case_of_a_folder_name_works()
     {
         _temp.WriteImage("rome/a.jpg", seed: 1);
@@ -126,7 +126,7 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.True(File.Exists(Path.Combine(renamed, "a.jpg")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Folders_are_deleted_by_moving_them_to_the_trash()
     {
         _temp.WriteImage("Old/a.jpg", seed: 1);
@@ -140,7 +140,7 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.False(Directory.Exists(_temp.PathOf("Old")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_folder_that_could_not_be_trashed_is_reported()
     {
         Directory.CreateDirectory(_temp.PathOf("Old"));
@@ -152,7 +152,7 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.True(Directory.Exists(_temp.PathOf("Old")));
     }
 
-    [Fact]
+    [UiFact]
     public void A_folder_moves_with_everything_in_it()
     {
         _temp.WriteImage("Photos/Rome/2024/a.jpg", seed: 1);
@@ -167,7 +167,7 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Photos/Trips/Rome/notes.txt")));
     }
 
-    [Fact]
+    [UiFact]
     public void A_folder_is_not_moved_into_itself_where_it_is_or_onto_a_taken_name()
     {
         Directory.CreateDirectory(_temp.PathOf("Photos/Rome/2024"));
@@ -222,7 +222,7 @@ public sealed class SortViewModelTests : IDisposable
         }
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_library_shows_its_folders_with_photo_counts()
     {
         var vm = await OpenAsync();
@@ -232,7 +232,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.Contains("Photos", _settings.Values["organize.photoFolders"]);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Photos_can_be_moved_into_a_new_folder_and_back()
     {
         var vm = await OpenAsync();
@@ -275,7 +275,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.False(vm.UndoCommand.CanExecute(null));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Invalid_or_existing_folder_names_are_explained()
     {
         var vm = await OpenAsync();
@@ -293,7 +293,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.True(row.IsEditing); // still editable
     }
 
-    [Fact]
+    [UiFact]
     public async Task Moving_to_the_same_folder_is_not_offered()
     {
         var vm = await OpenAsync();
@@ -306,7 +306,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.False(vm.MoveCommand.CanExecute(null));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Dragging_an_unselected_photo_moves_only_it()
     {
         var vm = await OpenAsync();
@@ -319,7 +319,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.Equal([false, true, false], vm.Photos.Select(p => p.IsSelected));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Dragging_a_selected_photo_drops_all_selected_photos_on_the_folder()
     {
         var vm = await OpenAsync();
@@ -342,7 +342,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Photos/Trips/IMG_2.jpg")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Photos_cannot_be_dropped_on_their_own_folder()
     {
         var vm = await OpenAsync();
@@ -359,7 +359,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Photos/Inbox/IMG_1.jpg")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_selected_folder_can_be_renamed_but_not_the_photo_folder()
     {
         var vm = await OpenAsync();
@@ -377,7 +377,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.Equal("Renamed \"Trips\" to \"Other\".", vm.StatusText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Deleting_a_folder_asks_first_and_moves_it_to_the_trash()
     {
         var trash = new FakeTrashService();
@@ -403,7 +403,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.Equal("Moved \"Photos/Inbox\" to the trash.", vm.StatusText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_folder_that_changed_after_the_question_is_asked_about_again()
     {
         var trash = new FakeTrashService();
@@ -422,7 +422,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.StartsWith("The folder changed. Delete the whole folder \"Photos/Trips\", with 1 photo(s)", vm.DeleteConfirmationText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_photo_folder_itself_cannot_be_deleted()
     {
         var vm = await OpenAsync();
@@ -431,7 +431,7 @@ public sealed class SortViewModelTests : IDisposable
         Assert.False(vm.DeleteFolderCommand.CanExecute(null));
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_library_is_remembered()
     {
         await OpenAsync();

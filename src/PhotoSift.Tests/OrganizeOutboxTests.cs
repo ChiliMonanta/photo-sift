@@ -111,7 +111,7 @@ public sealed class OrganizeOutboxTests : IDisposable
 
     // ---- The Drive folder in the tree ------------------------------------------------------
 
-    [Fact]
+    [UiFact]
     public async Task The_Drive_folder_is_shown_in_the_tree_with_its_folders_and_photos()
     {
         var vm = await OpenAsync();
@@ -130,7 +130,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.False(beach.IsSelected); // read-only here
     }
 
-    [Fact]
+    [UiFact]
     public async Task Without_a_Drive_folder_there_is_no_Drive_part_but_the_Outbox_queues_moves()
     {
         var vm = await OpenAsync(choose: false);
@@ -140,7 +140,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.True(vm.HasOutbox);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Inbox_photos_are_not_compared_with_Drive_and_a_Drive_folders_photos_are_read_when_it_is_opened()
     {
         var vm = await OpenAsync();
@@ -165,7 +165,7 @@ public sealed class OrganizeOutboxTests : IDisposable
 
     // ---- Placing photos ----------------------------------------------------------------------
 
-    [Fact]
+    [UiFact]
     public async Task A_photo_dropped_on_a_Drive_folder_leaves_the_Inbox_and_waits_there_as_a_placeholder()
     {
         var vm = await OpenAsync();
@@ -191,7 +191,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.False(vm.DeletePhotosCommand.CanExecute(null)); // a placeholder is taken out with Back to Inbox
     }
 
-    [Fact]
+    [UiFact]
     public async Task Placed_photos_are_remembered()
     {
         var vm = await OpenAsync();
@@ -204,7 +204,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(1, DriveFolder(again, "Summer").WaitingCount);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Back_to_Inbox_takes_a_placed_photo_out_and_Undo_places_it_again()
     {
         var vm = await OpenAsync();
@@ -225,7 +225,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(1, vm.Inbox!.PhotoCount);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_queued_photo_can_be_queued_for_another_folder_in_Drive_or_on_this_computer()
     {
         var vm = await OpenAsync();
@@ -246,7 +246,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.True(File.Exists(Fresh)); // nothing moved yet
     }
 
-    [Fact]
+    [UiFact]
     public async Task One_run_moves_the_queued_photos_and_uploads_the_others()
     {
         var vm = await OpenAsync();
@@ -277,7 +277,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal("The queue is empty", vm.UploadButtonText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Without_Drive_the_queue_moves_photos_on_this_computer()
     {
         var vm = await OpenAsync(choose: false);
@@ -294,7 +294,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.True(File.Exists(Fresh));
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_new_Drive_folder_is_planned_until_upload()
     {
         var vm = await OpenAsync();
@@ -320,7 +320,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.False(DriveFolder(vm, "2025").IsPlanned);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_folder_on_this_computer_dropped_on_a_Drive_folder_places_its_photos_in_a_folder_with_its_name()
     {
         var vm = await OpenAsync();
@@ -338,7 +338,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.All(vm.Photos, p => Assert.Equal("Summer", p.Destination));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Drive_folders_can_be_favorites_and_photos_go_there_with_the_shortcut()
     {
         var vm = await OpenAsync();
@@ -355,7 +355,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Same(DriveFolder(again, "Summer"), Assert.Single(again.Favorites).Folder);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Emptying_the_Outbox_asks_first_then_starts_over_without_touching_any_file()
     {
         var vm = await OpenAsync();
@@ -391,7 +391,7 @@ public sealed class OrganizeOutboxTests : IDisposable
 
     // ---- Uploading -------------------------------------------------------------------------
 
-    [Fact]
+    [UiFact]
     public async Task Upload_shows_a_review_first_then_sends_each_photo_to_its_Drive_folder()
     {
         var vm = await OpenAsync();
@@ -419,7 +419,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(2, vm.Photos.Count(p => p.IsDriveOnly)); // beach and fresh, in Drive now
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_paused_upload_is_resumed_after_a_restart_without_a_new_review_or_sending_anything_twice()
     {
         _temp.WriteImage("Inbox/Camera/big.jpg", seed: 30, length: 3 * Chunk);
@@ -461,7 +461,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal("The queue is empty", again.UploadButtonText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Uploaded_photos_leave_this_computer_to_the_trash_after_they_are_checked()
     {
         _temp.WriteImage("Inbox/Trip/IMG_9.jpg", seed: 9);
@@ -485,7 +485,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.False(vm.HasUploaded);
     }
 
-    [Fact]
+    [UiFact]
     public async Task An_uploaded_photo_changed_since_is_kept_on_this_computer()
     {
         _temp.WriteImage("Inbox/Camera/next.jpg", seed: 7);
@@ -509,7 +509,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.False(File.Exists(_temp.PathOf("Inbox/Camera/next.jpg"))); // the new one left
     }
 
-    [Fact]
+    [UiFact]
     public async Task An_uploaded_photo_Drive_no_longer_has_is_kept_on_this_computer()
     {
         var vm = await OpenAsync();
@@ -529,7 +529,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Contains(vm.Problems, p => p.Contains("fresh.jpg") && p.Contains("no longer has this photo"));
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_photo_Drive_has_already_in_its_folder_counts_as_uploaded_and_leaves_this_computer()
     {
         var vm = await OpenAsync();
@@ -547,7 +547,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal("The queue is empty", vm.UploadButtonText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Clearing_uploaded_photos_kept_on_this_computer_puts_them_in_the_Inbox_again()
     {
         var vm = await OpenAsync();
@@ -567,7 +567,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.False(vm.Photos.Single(p => p.Path == Fresh).HasStatus);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Failed_uploads_stay_in_the_Outbox()
     {
         var vm = await OpenAsync();
@@ -582,7 +582,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(1, DriveFolder(vm, "Summer").WaitingCount);
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_target_that_cannot_be_used_is_named_in_the_review_and_the_others_still_run()
     {
         var vm = await OpenAsync();
@@ -603,7 +603,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(1, vm.OutboxFolder!.PhotoCount); // the upload waits
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_Drive_folder_is_added_with_Add_and_can_be_removed_without_changing_Drive()
     {
         var vm = await OpenAsync(choose: false);
@@ -631,7 +631,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal("↑ 1", DriveFolder(vm, "Summer").DriveBadge);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Upload_needs_permission_to_upload()
     {
         _session.AllowsChanges = false;
@@ -644,7 +644,7 @@ public sealed class OrganizeOutboxTests : IDisposable
 
     // ---- The Inbox folder --------------------------------------------------------------------
 
-    [Fact]
+    [UiFact]
     public async Task The_Inbox_folder_can_be_chosen_apart_from_the_import_destination()
     {
         _temp.WriteImage("Elsewhere/a.jpg", seed: 20);
