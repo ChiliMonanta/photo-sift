@@ -12,7 +12,8 @@ public sealed record DriveFolderTarget(string AccountId, string FolderId, string
 /// <param name="File">Key is the full local path; RelativePath is below the chosen local folder.</param>
 /// <param name="Md5">The file's MD5 when it was checked; Drive's MD5 of the upload must match it.</param>
 /// <param name="Resume">An upload of this file that was interrupted last time, if any.</param>
-public sealed record UploadItem(ImportItem File, string Md5, UploadResume? Resume = null);
+/// <param name="FoundIn">For a photo Drive has already: the folder (below the Drive folder) with its contents.</param>
+public sealed record UploadItem(ImportItem File, string Md5, UploadResume? Resume = null, string? FoundIn = null);
 
 /// <summary>An interrupted upload that can continue where it stopped.</summary>
 public sealed record UploadResume(Uri Session, string DriveName, string ParentId);
@@ -118,6 +119,9 @@ internal sealed class DriveFolderTree(StringComparer folderNames)
     public Dictionary<string, DriveFolderNodeInfo> Folders { get; } = new(folderNames);
 
     public HashSet<string> Md5s { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The folder (path below the Drive folder) each MD5 was first found in, in reading order.</summary>
+    public Dictionary<string, string> FolderByMd5 { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal sealed class DriveFolderNodeInfo(string id)

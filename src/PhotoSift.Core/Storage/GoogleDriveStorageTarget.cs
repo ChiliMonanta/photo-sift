@@ -230,7 +230,7 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
         var items = new Dictionary<UploadItem, TransferItem>();
         TransferItem ItemOf(UploadItem upload)
         {
-            var item = new TransferItem(byKey[upload.File.Key], upload.File.Size, ContentHash.Md5(upload.Md5), upload.Resume);
+            var item = new TransferItem(byKey[upload.File.Key], upload.File.Size, ContentHash.Md5(upload.Md5), upload.Resume, upload.FoundIn);
             items[upload] = item;
             return item;
         }
