@@ -109,3 +109,83 @@ public sealed class TipToggle : Button
 
 
 }
+
+/// <summary>
+/// Says how to get previews of videos the system cannot show (install FFmpeg), with the official download page. Shown
+/// while <see cref="IsShown"/> is true, until closed with ✕ (for the session).
+/// </summary>
+public sealed class VideoPreviewHelpBox : Border
+{
+    public static readonly StyledProperty<bool> IsShownProperty = AvaloniaProperty.Register<VideoPreviewHelpBox, bool>(nameof(IsShown));
+
+    private bool _closed;
+
+    public VideoPreviewHelpBox()
+    {
+        CornerRadius = new CornerRadius(4);
+        Padding = new Thickness(8, 6, 4, 6);
+        Background = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xA5, 0x00));
+        var close = new Button
+        {
+            Content = "✕",
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(6, 0),
+            MinWidth = 0,
+            MinHeight = 0,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(6, 0, 0, 0),
+        };
+        ToolTip.SetTip(close, "Hide this note until PhotoSift is started again");
+        close.Click += (_, _) =>
+        {
+            _closed = true;
+            Update();
+        };
+        DockPanel.SetDock(close, Dock.Right);
+        var link = new HyperlinkButton
+        {
+            Content = VideoPreviewHelp.DownloadPage.ToString(),
+            NavigateUri = VideoPreviewHelp.DownloadPage,
+            Padding = new Thickness(0),
+        };
+        ToolTip.SetTip(link, "FFmpeg's official download page (opens in your web browser)");
+        Child = new DockPanel
+        {
+            Children =
+            {
+                close,
+                new StackPanel
+                {
+                    Spacing = 4,
+                    Children =
+                    {
+                        new TextBlock { Text = VideoPreviewHelp.Heading, FontWeight = FontWeight.SemiBold },
+                        new TextBlock { Text = VideoPreviewHelp.Text, TextWrapping = TextWrapping.Wrap },
+                        link,
+                        new TextBlock { Text = VideoPreviewHelp.AfterInstall, TextWrapping = TextWrapping.Wrap, Opacity = 0.8 },
+                    },
+                },
+            },
+        };
+        IsVisible = false;
+    }
+
+    public bool IsShown
+    {
+        get => GetValue(IsShownProperty);
+        set => SetValue(IsShownProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == IsShownProperty)
+        {
+            Update();
+        }
+    }
+
+    private void Update() => IsVisible = IsShown && !_closed;
+}

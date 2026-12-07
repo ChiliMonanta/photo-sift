@@ -35,6 +35,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _deleter = deleter;
         _folderPicker = folderPicker;
         _thumbnailLoader = thumbnailLoader;
+        VideoPreviewHelp.Watch(thumbnailLoader, () => ShowVideoPreviewHelp = true);
         Drive = drive;
         if (drive is not null)
         {
@@ -82,6 +83,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         Remember(settings);
     }
+
+    /// <summary>Some videos got no preview because FFmpeg is not installed: the window says how to install it.</summary>
+    [ObservableProperty]
+    public partial bool ShowVideoPreviewHelp { get; set; }
 
     /// <summary>Google Drive connection and folder browser; null when the app runs without Drive support.</summary>
     public GoogleDriveViewModel? Drive { get; }

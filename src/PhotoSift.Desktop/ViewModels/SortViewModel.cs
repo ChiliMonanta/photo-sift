@@ -23,6 +23,10 @@ public sealed partial class SortViewModel : ObservableObject
     private readonly PhotoSorter _sorter;
     private readonly IFolderPicker _folderPicker;
     private readonly ThumbnailLoader _thumbnails;
+
+    /// <summary>Some videos got no preview because FFmpeg is not installed: the tab says how to install it.</summary>
+    [ObservableProperty]
+    public partial bool ShowVideoPreviewHelp { get; set; }
     private readonly ISettingsStore? _settings;
     private readonly IFileLauncher? _launcher;
     private MoveReport? _lastMove;
@@ -55,6 +59,7 @@ public sealed partial class SortViewModel : ObservableObject
         _sorter = sorter;
         _folderPicker = folderPicker;
         _thumbnails = thumbnails;
+        VideoPreviewHelp.Watch(thumbnails, () => ShowVideoPreviewHelp = true);
         _settings = settings;
         _openLink = openLink;
         _launcher = launcher;

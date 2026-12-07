@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Avalonia.Media.Imaging;
+using PhotoSift.Core.Import;
 using PhotoSift.Core.Metadata;
 using PhotoSift.Core.Scanning;
 using PhotoSift.Core.Sources;
@@ -13,6 +14,12 @@ public interface ISystemThumbnails
 {
     /// <summary>A preview at most <paramref name="size"/> pixels wide and high, or null when the system has none for this file.</summary>
     Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// True when a video got no preview and the tool that could make one (FFmpeg) is not installed: the app then says
+    /// how to install it (<see cref="VideoPreviewHelp"/>).
+    /// </summary>
+    bool LacksVideoTool => false;
 }
 
 /// <summary>
@@ -43,6 +50,12 @@ public sealed class ThumbnailLoader(
     private readonly SemaphoreSlim _gate = new(maxConcurrency);
     private readonly SemaphoreSlim _remoteGate = new(maxRemoteConcurrency);
     private readonly ConcurrentDictionary<string, Bitmap> _remoteCache = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Raised (from any thread) when a video got no preview because FFmpeg is not installed, so the app can say how to
+    /// install it (<see cref="VideoPreviewHelp"/>).
+    /// </summary>
+    public event Action? VideoToolMissing;
 
     public async Task<ThumbnailResult> LoadAsync(IReadOnlyList<ScannedFile> copies)
     {
@@ -99,6 +112,12 @@ public sealed class ThumbnailLoader(
                     lastProblem = ex is IOException ? $"No preview: {ex.Message}." : $"Preview could not be generated: {ex.Message}";
                 }
             }
+        }
+
+        if (system is { LacksVideoTool: true } && paths.Any(MediaFormats.IsVideo))
+        {
+            VideoToolMissing?.Invoke();
+            lastProblem = "No preview: install FFmpeg for video previews (see the note above)";
         }
 
         return new ThumbnailResult(null, lastProblem ?? (decodable.Count == 0 ? "Preview is not available for this format." : null));
