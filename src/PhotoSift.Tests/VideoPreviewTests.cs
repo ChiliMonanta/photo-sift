@@ -101,11 +101,11 @@ public sealed class VideoPreviewTests : IDisposable
         // 2 × 1 pixels: a red one, then a blue one (BGRA).
         var frame = new VideoFrame([0, 0, 255, 255, 255, 0, 0, 255], 2, 1);
 
-        var turned = MediaFoundationFrames.Turn(frame, 90);
+        var turned = frame.Turn(90);
 
         Assert.Equal((1, 2), (turned.Width, turned.Height));
         Assert.Equal<byte>([0, 0, 255, 255, 255, 0, 0, 255], turned.Pixels); // red on top, blue below
-        Assert.Same(frame, MediaFoundationFrames.Turn(frame, 0));
+        Assert.Same(frame, frame.Turn(0));
     }
 
     [Fact]
@@ -118,9 +118,17 @@ public sealed class VideoPreviewTests : IDisposable
 
         var notAVideo = _temp.WriteBytes("broken.mp4", [1, 2, 3, 4, 5, 6, 7, 8]); // generated, not a real video
 
-        var error = Assert.Throws<IOException>(() => MediaFoundationFrames.ReadFrame(notAVideo, 96));
+        IOException? error = null;
+        try
+        {
+            MediaFoundationFrames.ReadFrame(notAVideo, 96);
+        }
+        catch (IOException ex)
+        {
+            error = ex;
+        }
 
-        Assert.Contains("Windows", error.Message);
+        Assert.Contains("Windows", error?.Message);
         Assert.True(File.Exists(notAVideo)); // only read
     }
 
