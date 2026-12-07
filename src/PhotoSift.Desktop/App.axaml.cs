@@ -48,6 +48,7 @@ public partial class App : Application
             var folderPicker = new FolderPicker(window);
             var (import, importWarning) = OpenImport(folderPicker);
             Tips.Current.Remember(import?.Settings); // closed tips are remembered with the app's other settings
+            VideoPreviewSettings.Remember(import?.Settings); // FFmpeg for video previews (macOS, Linux): off until turned on
             var (uploadJournal, uploadWarning) = OpenUploadJournal();
             var systemThumbnails = SystemThumbnailsFactory.Create();
 
