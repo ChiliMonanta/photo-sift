@@ -111,8 +111,9 @@ public sealed class TipToggle : Button
 }
 
 /// <summary>
-/// Says how to get previews of videos the system cannot show (install FFmpeg), with the official download page. Shown
-/// while <see cref="IsShown"/> is true, until closed with ✕ (for the session).
+/// On macOS and Linux, when videos have no preview: what FFmpeg would be used for (previews only), who builds it and
+/// how to install it (only when it is not installed), and the switch to turn it on (off at first). Shown while
+/// <see cref="IsShown"/> is true, until closed with ✕ (for the session). Never on Windows.
 /// </summary>
 public sealed class VideoPreviewHelpBox : Border
 {
@@ -150,7 +151,11 @@ public sealed class VideoPreviewHelpBox : Border
             NavigateUri = VideoPreviewHelp.DownloadPage,
             Padding = new Thickness(0),
         };
-        ToolTip.SetTip(link, "FFmpeg's official download page (opens in your web browser)");
+        ToolTip.SetTip(link, "FFmpeg's own download page, which says who builds it for each system (opens in your web browser)");
+        _useFfmpeg.Content = VideoPreviewHelp.Switch;
+        _useFfmpeg.IsCheckedChanged += (_, _) => VideoPreviewSettings.UseFfmpeg = _useFfmpeg.IsChecked == true;
+        _install.Children.Add(new TextBlock { Text = VideoPreviewHelp.HowToInstall, TextWrapping = TextWrapping.Wrap });
+        _install.Children.Add(link);
         Child = new DockPanel
         {
             Children =
@@ -162,15 +167,22 @@ public sealed class VideoPreviewHelpBox : Border
                     Children =
                     {
                         new TextBlock { Text = VideoPreviewHelp.Heading, FontWeight = FontWeight.SemiBold },
-                        new TextBlock { Text = VideoPreviewHelp.Text, TextWrapping = TextWrapping.Wrap },
-                        link,
-                        new TextBlock { Text = VideoPreviewHelp.AfterInstall, TextWrapping = TextWrapping.Wrap, Opacity = 0.8 },
+                        new TextBlock { Text = VideoPreviewHelp.Explanation, TextWrapping = TextWrapping.Wrap },
+                        _installed,
+                        _install,
+                        _useFfmpeg,
+                        new TextBlock { Text = VideoPreviewHelp.AfterTurningOn, TextWrapping = TextWrapping.Wrap, Opacity = 0.8 },
                     },
                 },
             },
         };
         IsVisible = false;
     }
+
+    // Whether FFmpeg is installed decides what is said: how to install it, or that it only needs turning on.
+    private readonly TextBlock _installed = new() { Text = VideoPreviewHelp.Installed, TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel _install = new() { Spacing = 4 };
+    private readonly CheckBox _useFfmpeg = new();
 
     public bool IsShown
     {
@@ -187,5 +199,16 @@ public sealed class VideoPreviewHelpBox : Border
         }
     }
 
-    private void Update() => IsVisible = IsShown && !_closed;
+    private void Update()
+    {
+        // Never on Windows: it reads such videos with its own video system, so FFmpeg is never recommended there.
+        IsVisible = IsShown && !_closed && !OperatingSystem.IsWindows();
+        if (IsVisible)
+        {
+            var installed = Platform.FfmpegLocator.Find() is not null;
+            _installed.IsVisible = installed;
+            _install.IsVisible = !installed;
+            _useFfmpeg.IsChecked = VideoPreviewSettings.UseFfmpeg;
+        }
+    }
 }

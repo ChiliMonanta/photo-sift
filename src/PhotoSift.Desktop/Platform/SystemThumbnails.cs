@@ -15,10 +15,11 @@ public static class SystemThumbnailsFactory
     /// <summary>The operating system's own previews (videos, and formats PhotoSift cannot decode), or null where there are none.</summary>
     public static ISystemThumbnails? Create()
     {
-        // Videos the system cannot show (e.g. iPhone HDR video on Windows 10) get a frame from FFmpeg, when installed.
+        // Videos the system's previews cannot show (e.g. iPhone HDR video on Windows 10) get a frame another way: from
+        // Windows' own video system on Windows; elsewhere from FFmpeg, when the user installed it and turned it on.
         if (OperatingSystem.IsWindows())
         {
-            return new VideoFallbackThumbnails(new WindowsShellThumbnails(), new FfmpegVideoThumbnails());
+            return new VideoFallbackThumbnails(new WindowsShellThumbnails(), new MediaFoundationVideoThumbnails()); // never FFmpeg
         }
 
         if (OperatingSystem.IsMacOS())
@@ -380,14 +381,18 @@ public sealed class LinuxVideoThumbnails : CommandThumbnails
 /// reads the video and writes a small picture to a temporary folder; the video is never changed.
 /// </summary>
 /// <param name="find">Finds FFmpeg; by default <see cref="FfmpegLocator.Find()"/>.</param>
-public sealed class FfmpegVideoThumbnails(Func<string?>? find = null) : CommandThumbnails
+/// <param name="enabled">Whether the user turned FFmpeg on (off at first); by default <see cref="VideoPreviewSettings.UseFfmpeg"/>.</param>
+public sealed class FfmpegVideoThumbnails(Func<string?>? find = null, Func<bool>? enabled = null) : CommandThumbnails, IVideoFallback
 {
     /// <summary>The installed FFmpeg, or null.</summary>
     public string? Find() => (find ?? FfmpegLocator.Find)();
 
+    /// <summary>Not used: the user has not turned it on, or it is not installed.</summary>
+    public bool IsMissing => !(enabled ?? (() => VideoPreviewSettings.UseFfmpeg))() || Find() is null;
+
     public override async Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default)
     {
-        if (!MediaFormats.IsVideo(path) || Find() is not { } ffmpeg)
+        if (!MediaFormats.IsVideo(path) || IsMissing || Find() is not { } ffmpeg)
         {
             return null;
         }
@@ -402,11 +407,59 @@ public sealed class FfmpegVideoThumbnails(Func<string?>? find = null) : CommandT
     }
 }
 
+/// <summary>A second way to get a frame from a video the system's previews cannot show.</summary>
+public interface IVideoFallback : ISystemThumbnails
+{
+    /// <summary>It cannot be used now (e.g. FFmpeg not installed or not turned on): the app then says how to get it.</summary>
+    bool IsMissing { get; }
+}
+
 /// <summary>
-/// The system's previews, and for videos it cannot show, a frame from FFmpeg. Without FFmpeg such videos have no
-/// preview, and <see cref="LacksVideoTool"/> tells the app to say how to install it.
+/// A frame from a video with Windows' own video system (Media Foundation, <see cref="MediaFoundationFrames"/>): no
+/// tool from anyone else is needed, so it is never missing.
 /// </summary>
-public sealed class VideoFallbackThumbnails(ISystemThumbnails system, FfmpegVideoThumbnails ffmpeg) : ISystemThumbnails
+[SupportedOSPlatform("windows")]
+public sealed class MediaFoundationVideoThumbnails : IVideoFallback
+{
+    private readonly SemaphoreSlim _gate = new(2);
+
+    public bool IsMissing => false;
+
+    public async Task<Bitmap?> GetAsync(string path, int size, CancellationToken cancellationToken = default)
+    {
+        if (!MediaFormats.IsVideo(path))
+        {
+            return null;
+        }
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var frame = await Task.Run(() => MediaFoundationFrames.ReadFrame(path, size), cancellationToken).ConfigureAwait(false);
+            var bitmap = new WriteableBitmap(new PixelSize(frame.Width, frame.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+            using (var buffer = bitmap.Lock())
+            {
+                for (var row = 0; row < frame.Height; row++)
+                {
+                    Marshal.Copy(frame.Pixels, row * frame.Width * 4, buffer.Address + row * buffer.RowBytes, frame.Width * 4);
+                }
+            }
+
+            return bitmap;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+}
+
+/// <summary>
+/// The system's previews, and for videos it cannot show, a frame from a second way (<see cref="IVideoFallback"/>):
+/// Windows' own video system on Windows, FFmpeg elsewhere when the user installed it and turned it on. When that way
+/// is missing, such videos have no preview and <see cref="LacksVideoTool"/> tells the app to say how to get it.
+/// </summary>
+public sealed class VideoFallbackThumbnails(ISystemThumbnails system, IVideoFallback fallback) : ISystemThumbnails
 {
     private volatile bool _lacksVideoTool;
 
@@ -424,7 +477,7 @@ public sealed class VideoFallbackThumbnails(ISystemThumbnails system, FfmpegVide
         }
         catch (Exception ex) when (ex is not OperationCanceledException && MediaFormats.IsVideo(path))
         {
-            systemError = ex; // e.g. Windows cannot read HDR video: try FFmpeg
+            systemError = ex; // e.g. Windows 10's thumbnails cannot read HDR video: try the second way
         }
 
         if (!MediaFormats.IsVideo(path))
@@ -432,16 +485,15 @@ public sealed class VideoFallbackThumbnails(ISystemThumbnails system, FfmpegVide
             return null;
         }
 
-        if (ffmpeg.Find() is null)
+        if (fallback.IsMissing)
         {
             _lacksVideoTool = true;
-        }
-        else if (await ffmpeg.GetAsync(path, size, cancellationToken).ConfigureAwait(false) is { } frame)
-        {
-            return frame;
+            return systemError is null ? null : throw systemError;
         }
 
-        return systemError is null ? null : throw systemError;
+        // The second way's reason (e.g. "no decoder for this video's format") says more than the first's.
+        return await fallback.GetAsync(path, size, cancellationToken).ConfigureAwait(false)
+               ?? (systemError is null ? null : throw systemError);
     }
 }
 

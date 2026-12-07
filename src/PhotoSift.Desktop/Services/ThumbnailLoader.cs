@@ -117,7 +117,7 @@ public sealed class ThumbnailLoader(
         if (system is { LacksVideoTool: true } && paths.Any(MediaFormats.IsVideo))
         {
             VideoToolMissing?.Invoke();
-            lastProblem = "No preview: install FFmpeg for video previews (see the note above)";
+            lastProblem = "No preview: see the note about FFmpeg above";
         }
 
         return new ThumbnailResult(null, lastProblem ?? (decodable.Count == 0 ? "Preview is not available for this format." : null));
