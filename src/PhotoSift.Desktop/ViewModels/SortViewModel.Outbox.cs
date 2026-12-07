@@ -546,8 +546,8 @@ public sealed partial class SortViewModel
 
             if (plan.AlreadyThere.Count > 0)
             {
-                ReviewNotes.Add($"{plan.AlreadyThere.Count:N0} photo(s) are skipped: {target.DisplayName} already has the same photo. " +
-                                "If it is in the folder they were placed in, they are marked Uploaded; otherwise they stay in the Outbox.");
+                ReviewNotes.Add($"{plan.AlreadyThere.Count:N0} photo(s) are skipped: {target.DisplayName} already has the same photo in the folder they were placed in. " +
+                                "They are marked Uploaded.");
             }
 
             if (plan.Identical.Count > 0)

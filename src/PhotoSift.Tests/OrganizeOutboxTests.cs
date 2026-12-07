@@ -590,7 +590,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         await SelectAsync(vm, vm.Inbox!);
         await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == same)]); // beach.jpg is there
         await vm.ReviewUploadCommand.ExecuteAsync(null);
-        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("1 photo(s) are skipped: Google Drive already has the same photo."));
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("1 photo(s) are skipped: Google Drive already has the same photo in the folder they were placed in."));
 
         await vm.StartUploadCommand.ExecuteAsync(null);
 

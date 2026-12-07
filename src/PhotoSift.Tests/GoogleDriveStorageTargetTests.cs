@@ -88,7 +88,7 @@ public sealed class GoogleDriveStorageTargetTests : StorageTargetContractTests
     }
 
     [Fact]
-    public async Task Contents_already_in_Drive_are_not_sent_and_identical_photos_go_once()
+    public async Task Contents_already_in_the_folder_they_go_to_are_not_sent_and_identical_photos_go_once()
     {
         await PutInTargetAsync("2023", "old.jpg", Bytes(5));
         var same = Temp.WriteBytes("Inbox/copy-of-old.jpg", Bytes(5));
@@ -97,7 +97,7 @@ public sealed class GoogleDriveStorageTargetTests : StorageTargetContractTests
 
         var plan = await _target.PlanAsync(_root,
         [
-            new TransferRequest(same, "2024", Approved: false),
+            new TransferRequest(same, "2023", Approved: false),
             new TransferRequest(twin1, "2024", Approved: false),
             new TransferRequest(twin2, "2025", Approved: false),
         ], null, CancellationToken.None);

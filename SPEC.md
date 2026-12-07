@@ -201,7 +201,7 @@ Uploading is done from **Organize** (section 12): photos are placed in Google Dr
 * **Add only:** existing Drive files are never changed or deleted. Local files are only read while uploading; afterwards the uploaded ones go to the OS trash (section 12, **Uploaded photos**). The only exception in Drive is PhotoSift's own upload that fails verification (below), which goes to the Drive trash, where it can be restored.
 * **Folders in Drive:** each photo goes to the Drive folder it was placed in. Folders are created as needed (planned folders, section 12); an existing folder with the same name (ignoring case) is used.
 * **Smart uploading:**
-  * Photos whose contents (MD5) are already anywhere in the Drive folder are skipped, wherever they are and whatever their name, so photos uploaded another way are not uploaded twice. When Drive has them in the folder they were placed in, they count as uploaded; otherwise they stay in the Outbox and the review says so.
+  * Only the Drive folders the photos go to are read (and the folders on the way down to them), never the rest of the Drive folder: a large library would take long to read, and duplicates elsewhere are what Find duplicates is for (the tabs are used in order: import, find duplicates, organize). Photos whose contents (MD5) are already in the folder they go to are skipped, whatever their name, so running the queue again never puts the same photo twice in a folder; they count as uploaded and the review says so.
   * Identical waiting photos are uploaded once.
   * A different file with the same name in the Drive folder is kept, and the upload gets a numbered name (`IMG_1 (2).jpg`).
   * Every local photo is read and hashed for each plan (no hash is kept).

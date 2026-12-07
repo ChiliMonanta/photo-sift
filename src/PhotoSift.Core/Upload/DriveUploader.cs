@@ -73,8 +73,10 @@ public sealed class DriveUploader(
     /// <summary>
     /// Organize: works out uploading the given files of a library into the paired Drive folder, each at its path
     /// below the library (<see cref="ImportItem.RelativePath"/>). Folder names match Drive's ignoring case, as the
-    /// library was compared. Files are planned by contents only: one whose contents are anywhere in the Drive folder
-    /// is skipped, whatever the journal says (the comparison decides what is missing). Sends nothing.
+    /// library was compared. Only the folders the files go to are read (and the folders on the way there), not the
+    /// whole Drive folder: finding duplicates elsewhere is Find duplicates' job, and reading a large library takes
+    /// long. A file whose contents are in the folder it goes to is skipped, whatever the journal says, so a run again
+    /// never puts the same photo twice in a folder. Sends nothing.
     /// </summary>
     public async Task<UploadPlan> PlanFilesAsync(
         IDriveApi api,
@@ -87,8 +89,9 @@ public sealed class DriveUploader(
         var folder = PathUtil.Normalize(library);
         var journalKey = string.Join("|", target.AccountId, target.FolderId, folder);
         var entries = journal.GetEntries(journalKey);
-        status?.Report("Reading the Google Drive folder…");
-        var tree = await ReadTreeAsync(api, target.FolderId, status, cancellationToken).ConfigureAwait(false);
+        status?.Report("Reading the Google Drive folders the photos go to…");
+        var folders = files.Select(f => FolderOf(f.RelativePath)).ToList();
+        var tree = await ReadTreeAsync(api, target.FolderId, folders, status, cancellationToken).ConfigureAwait(false);
         return await BuildPlanAsync(api, target, journalKey, entries, tree, files, status, cancellationToken).ConfigureAwait(false);
     }
 
@@ -528,40 +531,67 @@ public sealed class DriveUploader(
         return node;
     }
 
+    /// <summary>The folder of a path below the Drive folder, as tree keys: "2024/Summer/IMG_1.jpg" → "2024" + separator + "Summer".</summary>
+    private static string FolderOf(string relativePath) =>
+        string.Join(PathSeparator, relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries)[..^1]);
+
+    /// <summary>
+    /// Reads the given folders below the Drive folder: the folders on the way down to them (folders only), and in
+    /// them their files' names and contents (MD5). Nothing else in the Drive folder is read. Folders not there yet
+    /// are created when the upload runs.
+    /// </summary>
     private static async Task<DriveFolderTree> ReadTreeAsync(
-        IDriveApi api, string folderId, IProgress<string>? status, CancellationToken cancellationToken)
+        IDriveApi api, string folderId, IReadOnlyCollection<string> targetFolders, IProgress<string>? status, CancellationToken cancellationToken)
     {
-        var tree = new DriveFolderTree(StringComparer.OrdinalIgnoreCase); // folder names match ignoring case, as Organize compares
+        var names = StringComparer.OrdinalIgnoreCase; // folder names match ignoring case, as Organize compares
+        var tree = new DriveFolderTree(names);
+        var targets = new HashSet<string>(targetFolders, names);
+        var onTheWay = new HashSet<string>(names); // the folders above a target
+        foreach (var target in targets)
+        {
+            var segments = target.Split(PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+            for (var i = 0; i < segments.Length; i++)
+            {
+                onTheWay.Add(string.Join(PathSeparator, segments[..i]));
+            }
+        }
+
         var root = new DriveFolderNodeInfo(folderId);
         tree.Folders[string.Empty] = root;
+        // Path: the folder's path for people (and FolderByMd5); a second folder with the same name has the same one.
         var pending = new Queue<(string Path, DriveFolderNodeInfo Node)>([(string.Empty, root)]);
         var visited = new HashSet<string>(StringComparer.Ordinal) { folderId };
         var files = 0;
         while (pending.TryDequeue(out var current))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (var child in await api.ListChildrenAsync(current.Node.Id, foldersOnly: false, cancellationToken).ConfigureAwait(false))
+            var isTarget = targets.Contains(current.Path);
+            if (!isTarget && !onTheWay.Contains(current.Path))
+            {
+                continue;
+            }
+
+            foreach (var child in await api.ListChildrenAsync(current.Node.Id, foldersOnly: !isTarget, cancellationToken).ConfigureAwait(false))
             {
                 if (child.IsFolder)
                 {
-                    if (!visited.Add(child.Id))
+                    var path = current.Path.Length == 0 ? child.Name : current.Path + PathSeparator + child.Name;
+                    if (!(targets.Contains(path) || onTheWay.Contains(path)) || !visited.Add(child.Id))
                     {
                         continue;
                     }
 
                     // Drive allows two folders with the same name; uploads go into the first one, but
                     // the others are still searched for identical files.
-                    var path = current.Path.Length == 0 ? child.Name : current.Path + PathSeparator + child.Name;
                     var node = new DriveFolderNodeInfo(child.Id);
                     if (!tree.Folders.TryAdd(path, node))
                     {
-                        path += PathSeparator + child.Id;
-                        tree.Folders[path] = node;
+                        tree.Folders[path + PathSeparator + child.Id] = node;
                     }
 
                     pending.Enqueue((path, node));
                 }
-                else if (!child.IsShortcut)
+                else if (isTarget && !child.IsShortcut)
                 {
                     current.Node.FileNames.Add(child.Name);
                     if (child.Md5Checksum is { } md5)
@@ -570,7 +600,7 @@ public sealed class DriveUploader(
                         tree.FolderByMd5.TryAdd(md5, current.Path.Replace(PathSeparator, '/')); // as in Organize: "2024/Summer"
                     }
 
-                    status?.Report($"Reading the Google Drive folder… {++files:N0} files");
+                    status?.Report($"Reading the Google Drive folders the photos go to… {++files:N0} files");
                 }
             }
         }
