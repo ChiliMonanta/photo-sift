@@ -57,34 +57,39 @@ public sealed class ThumbnailLoader(
     /// </summary>
     public event Action? VideoToolMissing;
 
-    public async Task<ThumbnailResult> LoadAsync(IReadOnlyList<ScannedFile> copies)
+    /// <param name="cancellationToken">
+    /// Canceled when the thumbnail is no longer wanted (e.g. another folder was opened): a thumbnail still waiting for
+    /// its turn gives it up, and a download stops, so the ones wanted now come first. Throws <see cref="OperationCanceledException"/>.
+    /// </param>
+    public async Task<ThumbnailResult> LoadAsync(IReadOnlyList<ScannedFile> copies, CancellationToken cancellationToken = default)
     {
-        var local = await LoadLocalAsync(copies.Where(f => f.IsLocal).Select(f => f.Path).ToList()).ConfigureAwait(false);
+        var local = await LoadLocalAsync(copies.Where(f => f.IsLocal).Select(f => f.Path).ToList(), cancellationToken).ConfigureAwait(false);
         if (local.Bitmap is not null)
         {
             return local;
         }
 
-        var remote = await LoadRemoteAsync(copies.Where(f => !f.IsLocal).ToList()).ConfigureAwait(false);
+        var remote = await LoadRemoteAsync(copies.Where(f => !f.IsLocal).ToList(), cancellationToken).ConfigureAwait(false);
         return remote ?? local;
     }
 
-    /// <summary>A thumbnail of one local file.</summary>
-    public Task<ThumbnailResult> LoadFileAsync(string path) => LoadLocalAsync([path]);
+    /// <summary>A thumbnail of one local file; see <see cref="LoadAsync"/> for <paramref name="cancellationToken"/>.</summary>
+    public Task<ThumbnailResult> LoadFileAsync(string path, CancellationToken cancellationToken = default) => LoadLocalAsync([path], cancellationToken);
 
-    private async Task<ThumbnailResult> LoadLocalAsync(IReadOnlyList<string> paths)
+    private async Task<ThumbnailResult> LoadLocalAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
     {
         var decodable = paths.Where(p => DecodableExtensions.Contains(Path.GetExtension(p))).ToList();
         string? lastProblem = null;
         foreach (var path in decodable)
         {
-            await _gate.WaitAsync().ConfigureAwait(false);
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                cancellationToken.ThrowIfCancellationRequested(); // canceled while a slot was freed for it
                 var bitmap = await Task.Run(() => DecodeTurned(path, width)).ConfigureAwait(false);
                 return new ThumbnailResult(bitmap, null);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Try the next copy; the files are identical but one may be inaccessible.
                 lastProblem = $"Preview could not be generated: {ex.Message}";
@@ -102,12 +107,12 @@ public sealed class ThumbnailLoader(
             {
                 try
                 {
-                    if (await system.GetAsync(path, width).ConfigureAwait(false) is { } bitmap)
+                    if (await system.GetAsync(path, width, cancellationToken).ConfigureAwait(false) is { } bitmap)
                     {
                         return new ThumbnailResult(bitmap, null);
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     lastProblem = ex is IOException ? $"No preview: {ex.Message}." : $"Preview could not be generated: {ex.Message}";
                 }
@@ -148,7 +153,7 @@ public sealed class ThumbnailLoader(
     }
 
     /// <summary>Returns null when no copy comes from a source that provides previews.</summary>
-    private async Task<ThumbnailResult?> LoadRemoteAsync(IReadOnlyList<ScannedFile> copies)
+    private async Task<ThumbnailResult?> LoadRemoteAsync(IReadOnlyList<ScannedFile> copies, CancellationToken cancellationToken)
     {
         var withProvider = copies
             .Select(f => (File: f, Provider: sources?.Get(f.SourceId) as IThumbnailProvider))
@@ -167,10 +172,11 @@ public sealed class ThumbnailLoader(
         string? lastProblem = null;
         foreach (var (file, provider) in withProvider)
         {
-            await _remoteGate.WaitAsync().ConfigureAwait(false);
+            await _remoteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var data = await provider!.GetThumbnailAsync(file, width, CancellationToken.None).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested(); // canceled while a slot was freed for it
+                var data = await provider!.GetThumbnailAsync(file, width, cancellationToken).ConfigureAwait(false);
                 if (data.Bytes is not { } bytes)
                 {
                     lastProblem = data.Problem;
@@ -189,7 +195,7 @@ public sealed class ThumbnailLoader(
 
                 return new ThumbnailResult(bitmap, null);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Try the next copy.
                 lastProblem = $"The Google Drive preview could not be shown: {ex.Message}";

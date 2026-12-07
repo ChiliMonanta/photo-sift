@@ -33,6 +33,9 @@ public sealed partial class SortViewModel : ObservableObject
     private FolderContents? _contentsToDelete;
     private int _photoLoad;
 
+    // Canceled when another folder's photos are loaded: the previews still loading for the photos shown until then stop.
+    private CancellationTokenSource _previews = new();
+
     // Where a Shift selection starts: the photo last clicked or toggled.
     private SortPhotoViewModel? _anchor;
 
@@ -1137,6 +1140,9 @@ public sealed partial class SortViewModel : ObservableObject
     private async Task LoadPhotosAsync(SortFolderViewModel? folder)
     {
         var load = ++_photoLoad;
+        // The previews of the photos shown until now are no longer wanted: the ones of this folder come first.
+        _previews.Cancel();
+        _previews = new CancellationTokenSource();
         FocusedPhoto = null;
         _anchor = null;
         _folderPhotos = [];
@@ -1190,6 +1196,7 @@ public sealed partial class SortViewModel : ObservableObject
     {
         var photo = new SortPhotoViewModel(path, _thumbnails)
         {
+            PreviewCanceled = _previews.Token,
             Size = size,
             LastWriteUtc = lastWriteUtc,
             DriveFile = driveFile,
@@ -1425,6 +1432,9 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     public string Path { get; } = path;
 
+    /// <summary>Canceled when the photo is no longer shown (another folder was opened): its preview stops loading.</summary>
+    public CancellationToken PreviewCanceled { get; init; }
+
     public string FileName { get; init; } = System.IO.Path.GetFileName(path);
 
     /// <summary>A video, shown with a play symbol; double-click plays it in the system's player.</summary>
@@ -1562,7 +1572,19 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     {
         // Videos get a frame from the operating system's preview, as in its file manager, when it has one.
         // Photos in Google Drive get Drive's preview.
-        var result = DriveFile is { } driveFile ? await thumbnails.LoadAsync([driveFile]) : await thumbnails.LoadFileAsync(Path);
+        ThumbnailResult result;
+        try
+        {
+            result = DriveFile is { } driveFile
+                ? await thumbnails.LoadAsync([driveFile], PreviewCanceled)
+                : await thumbnails.LoadFileAsync(Path, PreviewCanceled);
+        }
+        catch (OperationCanceledException) when (PreviewCanceled.IsCancellationRequested)
+        {
+            _loadStarted = false; // no longer shown; loaded again if it is
+            return;
+        }
+
         // Without a preview, a video says so, with Windows' reason when there is one (e.g. the file is only in the cloud).
         ThumbnailStatus = result.Bitmap is not null ? string.Empty
             : IsVideo ? (result.Problem is { } why && why.StartsWith("No preview:", StringComparison.Ordinal)
