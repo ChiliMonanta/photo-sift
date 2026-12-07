@@ -135,6 +135,9 @@ public sealed class FakeDriveApi : IDriveApi
     /// <summary>How many listings asked for files too (not folders only).</summary>
     public int FileListings { get; private set; }
 
+    /// <summary>Called with each folder whose children are listed.</summary>
+    public Action<string>? Listed { get; set; }
+
     public Task<IReadOnlyList<DriveItem>> ListChildrenAsync(string folderId, bool foldersOnly, CancellationToken cancellationToken)
     {
         if (!foldersOnly)
@@ -143,6 +146,7 @@ public sealed class FakeDriveApi : IDriveApi
         }
 
         BeforeListing?.Invoke();
+        Listed?.Invoke(folderId);
 
         if (FailListingFor.Contains(folderId))
         {

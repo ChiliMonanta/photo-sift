@@ -85,11 +85,11 @@ public sealed class DriveUploadTests : IDisposable
     }
 
     [Fact]
-    public async Task Files_already_anywhere_in_the_Drive_folder_are_skipped_also_once_uploaded()
+    public async Task Files_already_in_the_folder_they_go_to_are_skipped_also_once_uploaded()
     {
         var a = _temp.WriteImage("Pixel 8/a.jpg", seed: 1);
         _temp.WriteImage("Pixel 8/b.jpg", seed: 2);
-        _drive.AddFile("renamed.jpg", _drive.AddFolder("2024", _photos), Md5Of(a));
+        _drive.AddFile("renamed.jpg", _drive.AddFolder("Pixel 8", _photos), Md5Of(a));
 
         var first = await PlanAsync();
         Assert.Single(first.AlreadyOnDriveItems);
@@ -99,6 +99,23 @@ public sealed class DriveUploadTests : IDisposable
         var second = await PlanAsync();
         Assert.Empty(second.ToUpload);
         Assert.Equal(2, second.AlreadyOnDriveItems.Count);
+    }
+
+    [Fact]
+    public async Task Only_the_folders_the_files_go_to_are_read_not_the_rest_of_the_Drive_folder()
+    {
+        var a = _temp.WriteImage("Pixel 8/a.jpg", seed: 1);
+        var archive = _drive.AddFolder("Archive", _photos);
+        _drive.AddFile("a.jpg", _drive.AddFolder("2019", archive), Md5Of(a)); // a duplicate elsewhere: Find duplicates' job
+        var listed = new List<string>();
+        _drive.Listed = listed.Add;
+
+        var plan = await PlanAsync();
+
+        Assert.Empty(plan.AlreadyOnDriveItems);
+        Assert.Equal(["Pixel 8/a.jpg"], plan.ToUpload.Select(i => i.File.RelativePath));
+        Assert.DoesNotContain(archive, listed); // not read at all
+        Assert.Equal([_photos], listed); // only the Drive folder itself, where "Pixel 8" would be
     }
 
     [Fact]

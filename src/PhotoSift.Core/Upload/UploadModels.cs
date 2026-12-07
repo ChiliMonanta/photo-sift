@@ -67,7 +67,7 @@ public sealed class UploadPlan
     }
 
     /// <summary>
-    /// Whether Drive has a file with these contents in the Drive folder (or its subfolders): read
+    /// Whether Drive has a file with these contents in one of the folders the plan uploads to: read
     /// before uploading, plus the uploads of this plan that Drive confirmed by MD5.
     /// </summary>
     public bool IsInDrive(string md5) => Tree.Md5s.Contains(md5);
@@ -112,7 +112,7 @@ public sealed class UploadReport(IReadOnlyList<UploadOutcome> outcomes, bool was
     public int FailedCount => Outcomes.Count(o => o.Status == UploadOutcomeStatus.Failed);
 }
 
-/// <summary>The folders and file contents (MD5) in the Drive folder, read before uploading.</summary>
+/// <summary>The folders the files go to (and the folders on the way), and the contents (MD5) of the files in them, read before uploading.</summary>
 internal sealed class DriveFolderTree(StringComparer folderNames)
 {
     /// <summary>Folders by their path below the Drive folder ("" is the Drive folder itself, "a/b" below it).</summary>
