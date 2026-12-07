@@ -1233,6 +1233,10 @@ public sealed partial class SortViewModel : ObservableObject
     {
         Problems.Add(problem);
         OnPropertyChanged(nameof(HasProblems));
+        if (_logRun)
+        {
+            RunReportLines.Add($"Problem: {problem}");
+        }
     }
 
     private void RebuildAllFolders()

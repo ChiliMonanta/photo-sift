@@ -402,12 +402,17 @@ public sealed partial class SortViewModel
 
     partial void OnIsUploadingChanged(bool value) => OnPropertyChanged(nameof(IsUploadRunning));
 
-    partial void OnIsPreparingUploadChanged(bool value) => OnPropertyChanged(nameof(IsUploadRunning));
+    partial void OnIsPreparingUploadChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsUploadRunning));
+        OnPropertyChanged(nameof(IsRunDialogVisible));
+    }
 
     partial void OnIsReviewingUploadChanged(bool value)
     {
         CancelUploadCommand.NotifyCanExecuteChanged();
         NotifyOutboxCommands();
+        OnPropertyChanged(nameof(IsRunDialogVisible));
     }
 
     /// <summary>
@@ -469,6 +474,8 @@ public sealed partial class SortViewModel
         catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException)
         {
             StatusText = $"The queue could not be prepared: {ex.Message}";
+            RunReportLines.Clear();
+            ShowRunReport(StatusText);
         }
         finally
         {
@@ -591,37 +598,63 @@ public sealed partial class SortViewModel
     {
         var plans = _reviewPlans.ToList();
         _reviewPlans.Clear();
-        IsReviewingUpload = false;
         Problems.Clear();
         OnPropertyChanged(nameof(HasProblems));
-        var moved = await RunMovesAsync(plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Move).ToList());
-        var copies = plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Copy && p.Plan.ToSend.Count > 0).ToList();
-        if (copies.Count == 0)
+        StartRun();
+        IsReviewingUpload = false; // after StartRun: the dialog stays open, now with the progress
+        try
         {
-            // Nothing to send: photos Drive has already (in the folder they were placed in) are done, and leave this computer.
-            foreach (var (_, plan) in plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Copy))
+            var moved = await RunMovesAsync(plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Move).ToList());
+            var copies = plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Copy && p.Plan.ToSend.Count > 0).ToList();
+            if (_runStopped)
             {
-                MarkAlreadyThere(plan);
+                // Stopped while moving: nothing is uploaded and nothing more leaves this computer.
+                if (copies.Count > 0)
+                {
+                    StatusText = moved + " Nothing was uploaded.";
+                    RunReportLines.Add($"Stopped: {copies.Sum(c => c.Plan.ToSend.Count):N0} photo(s) were not uploaded; they stay in the Outbox.");
+                }
+
+                OutboxChanged();
+                ShowRunStep("Reading the folders again", stoppable: false);
+                await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true);
+                await PhotosTask;
+                await DriveTask;
+                return;
             }
 
-            IsBusy = true;
-            if (await TrashUploadedAsync() is { Length: > 0 } trashed)
+            if (copies.Count == 0)
             {
-                StatusText = (moved.Length > 0 ? moved + " " : string.Empty) + trashed;
+                // Nothing to send: photos Drive has already (in the folder they were placed in) are done, and leave this computer.
+                foreach (var (_, plan) in plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Copy))
+                {
+                    MarkAlreadyThere(plan);
+                }
+
+                IsBusy = true;
+                if (await TrashUploadedAsync() is { Length: > 0 } trashed)
+                {
+                    StatusText = (moved.Length > 0 ? moved + " " : string.Empty) + trashed;
+                }
+
+                IsBusy = false;
+                OutboxChanged();
+                ShowRunStep("Reading the folders again", stoppable: false);
+                await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true);
+                await PhotosTask;
+                await DriveTask;
+                return;
             }
 
-            IsBusy = false;
-            OutboxChanged();
-            await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true);
-            await PhotosTask;
-            await DriveTask;
-            return;
+            foreach (var (target, plan) in copies)
+            {
+                await RunCopyAsync(target, plan, moved);
+                moved = StatusText;
+            }
         }
-
-        foreach (var (target, plan) in copies)
+        finally
         {
-            await RunCopyAsync(target, plan, moved);
-            moved = StatusText;
+            FinishRun();
         }
     }
 
@@ -634,15 +667,42 @@ public sealed partial class SortViewModel
         }
 
         IsBusy = true;
+        var run = new CancellationTokenSource();
+        _uploadRun = run;
+        var total = plans.Sum(p => p.Plan.ToSend.Count);
+        ShowRunStep($"Moving {total:N0} photo(s) into their folders on this computer", stoppable: true, total: total);
         var moved = new List<MovedFile>();
         var problems = new List<MoveProblem>();
+        var notMoved = 0;
+        var before = 0;
+        var moving = true;
         foreach (var (target, plan) in plans)
         {
             problems.AddRange(plan.Problems.Select(p => new MoveProblem(p.Request.LocalPath, p.Reason)));
-            var report = await target.RunAsync(plan, null, CancellationToken.None);
+            var offset = before;
+            var progress = new Progress<TransferProgress>(p =>
+            {
+                if (moving)
+                {
+                    ShowRunProgress(offset + p.DoneFiles + p.FailedFiles, total, p.CurrentFile);
+                }
+            });
+            var report = await target.RunAsync(plan, progress, run.Token);
             var done = LocalStorageTarget.ToMoveReport(report);
             moved.AddRange(done.Moved);
             problems.AddRange(done.Problems);
+            notMoved += report.NotStarted;
+            before += plan.ToSend.Count;
+            foreach (var file in done.Moved)
+            {
+                RunReportLines.Add($"Moved: {file.From} → {file.To}");
+            }
+        }
+
+        moving = false;
+        if (run.IsCancellationRequested)
+        {
+            RunReportLines.Add($"Stopped: {notMoved:N0} photo(s) were not moved; they stay in the Outbox.");
         }
 
         outbox.Remove(moved.Select(m => m.From));
@@ -659,7 +719,8 @@ public sealed partial class SortViewModel
         }
 
         var text = $"Moved {moved.Count:N0} photo(s) into their folders." +
-                   (problems.Count > 0 ? $" {problems.Count:N0} could not be moved and stay in the Outbox; see Problems." : string.Empty);
+                   (problems.Count > 0 ? $" {problems.Count:N0} could not be moved and stay in the Outbox; see Problems." : string.Empty) +
+                   (notMoved > 0 ? $" Stopped: {notMoved:N0} were not moved and stay in the Outbox." : string.Empty);
         StatusText = text;
         return text;
     }
@@ -684,6 +745,7 @@ public sealed partial class SortViewModel
         IsBusy = true;
         IsUploading = true;
         _drive?.SetBusy?.Invoke(true);
+        ShowRunStep($"Uploading {plan.ToSend.Count:N0} photo(s) to {plan.Root.DisplayPath}", stoppable: true, pause: true);
         UploadProgressMaximum = Math.Max(1, plan.BytesToSend);
         UploadProgressValue = 0;
         UploadProgressText = $"Uploading {plan.ToSend.Count:N0} photo(s)…";
@@ -699,8 +761,27 @@ public sealed partial class SortViewModel
             // Copied, and identical waiting photos with them: their contents are in the target now.
             var copied = report.Outcomes.Where(o => o is { Status: TransferStatus.Done, Hash: not null }).ToList();
             var hashes = copied.Select(o => o.Hash!.Value).ToHashSet();
+            var identical = plan.Identical.Where(i => i.Hash is { } h && hashes.Contains(h)).ToList();
             outbox.MarkDone(copied.Select(o => (o.Item.Request.LocalPath, o.Hash!.Value))
-                .Concat(plan.Identical.Where(i => i.Hash is { } h && hashes.Contains(h)).Select(i => (i.Request.LocalPath, i.Hash!.Value))));
+                .Concat(identical.Select(i => (i.Request.LocalPath, i.Hash!.Value))));
+            foreach (var outcome in copied)
+            {
+                RunReportLines.Add($"Uploaded: {outcome.Item.Request.LocalPath} → {outcome.Destination ?? DriveFolderName(outcome.Item.Request.RelativeFolder)}");
+            }
+
+            foreach (var item in identical)
+            {
+                RunReportLines.Add($"Not uploaded again (identical to an uploaded photo): {item.Request.LocalPath}");
+            }
+
+            if (report.WasCanceled)
+            {
+                RunReportLines.Add($"Paused: {report.NotStarted:N0} photo(s) are not uploaded yet. Resume upload continues them.");
+            }
+            else if (report.StopReason is { } stopped)
+            {
+                RunReportLines.Add($"Stopped: {stopped}");
+            }
             if (!report.WasCanceled && report.StopReason is null)
             {
                 outbox.ClearApproved(); // ran to its end: nothing to resume
@@ -716,6 +797,7 @@ public sealed partial class SortViewModel
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             StatusText = $"The upload failed: {ex.Message}";
+            RunReportLines.Add(StatusText);
         }
         finally
         {
@@ -740,6 +822,7 @@ public sealed partial class SortViewModel
             IsBusy = false;
         }
 
+        ShowRunStep("Reading the folders again", stoppable: false);
         await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true, readDrive: true); // the moved photos, and what the target has now
         await DriveTask;
         OutboxChanged();
@@ -756,9 +839,14 @@ public sealed partial class SortViewModel
     /// </summary>
     private void MarkAlreadyThere(TransferPlan plan)
     {
-        _outbox?.MarkDone(plan.AlreadyThere
+        var there = plan.AlreadyThere
             .Where(i => i.Hash is not null && string.Equals(i.FoundIn, i.Request.RelativeFolder, StringComparison.OrdinalIgnoreCase))
-            .Select(i => (i.Request.LocalPath, i.Hash!.Value)));
+            .ToList();
+        _outbox?.MarkDone(there.Select(i => (i.Request.LocalPath, i.Hash!.Value)));
+        foreach (var item in there)
+        {
+            RunReportLines.Add($"Already in {plan.Root.DisplayPath}, in its folder (not uploaded again): {item.Request.LocalPath}");
+        }
     }
 
     // ---- Pausing and resuming --------------------------------------------------------------
@@ -787,6 +875,10 @@ public sealed partial class SortViewModel
         var run = new CancellationTokenSource();
         _uploadRun = run;
         IsBusy = true;
+        Problems.Clear();
+        OnPropertyChanged(nameof(HasProblems));
+        RunReportLines.Clear();
+        _logRun = true; // problems found while preparing are in the result too
         IsPreparingUpload = true;
         UploadProgressText = "Preparing to resume the upload…";
         TransferPlan plan;
@@ -808,22 +900,35 @@ public sealed partial class SortViewModel
         catch (OperationCanceledException) when (run.IsCancellationRequested)
         {
             StatusText = "The upload is still paused.";
+            _logRun = false;
             IsBusy = false;
+            IsPreparingUpload = false;
             return;
         }
         catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException)
         {
             StatusText = $"The upload could not be resumed: {ex.Message}";
+            _logRun = false;
             IsBusy = false;
+            ShowRunReport(StatusText); // before the preparing ends, so the dialog stays open
+            IsPreparingUpload = false;
             return;
         }
         finally
         {
-            IsPreparingUpload = false;
             UploadProgressText = string.Empty;
         }
 
-        await RunCopyAsync(target, plan);
+        StartRun();
+        IsPreparingUpload = false;
+        try
+        {
+            await RunCopyAsync(target, plan);
+        }
+        finally
+        {
+            FinishRun();
+        }
     }
 
     private bool CanResumeUpload() => !IsBusy && !IsReadingDrive && !IsReviewingUpload && HasPausedUpload && CanSendUploads;
@@ -844,9 +949,120 @@ public sealed partial class SortViewModel
         }
 
         _uploadRun?.Cancel();
+        if (IsRunningQueue)
+        {
+            _runStopped |= !IsUploading; // Stop ends the run; Pause only pauses the upload
+            IsRunStoppable = false;
+            RunStepText += IsUploading ? " · pausing…" : " · stopping after the current photo…";
+        }
     }
 
-    private bool CanCancelUpload() => IsReviewingUpload || IsUploading || IsPreparingUpload;
+    private bool CanCancelUpload() => IsReviewingUpload || IsUploading || IsPreparingUpload || IsRunningQueue && IsRunStoppable;
+
+    // ---- The run dialog --------------------------------------------------------------------
+
+    /// <summary>
+    /// The queue runs after Run in the review (or Resume upload): the moves on this computer, the uploads, then the
+    /// uploaded photos to the trash. The dialog shows each step with its progress and Stop (Pause while uploading).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRunDialogVisible))]
+    [NotifyCanExecuteChangedFor(nameof(CancelUploadCommand))]
+    public partial bool IsRunningQueue { get; private set; }
+
+    /// <summary>"Uploading 12 photo(s) to Google Drive / Photos".</summary>
+    [ObservableProperty]
+    public partial string RunStepText { get; private set; } = string.Empty;
+
+    /// <summary>The step can be stopped now (Stop, or Pause while uploading).</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelUploadCommand))]
+    public partial bool IsRunStoppable { get; private set; }
+
+    /// <summary>"Stop", or "Pause" while uploading (Resume upload continues).</summary>
+    [ObservableProperty]
+    public partial string RunStopText { get; private set; } = "Stop";
+
+    /// <summary>The step's progress, in photos (bytes while uploading: see <see cref="UploadProgressValue"/>).</summary>
+    [ObservableProperty]
+    public partial bool IsRunProgressIndeterminate { get; private set; }
+
+    /// <summary>The result of the run: the summary and the log; Close closes it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRunDialogVisible))]
+    public partial bool IsShowingRunReport { get; private set; }
+
+    [ObservableProperty]
+    public partial string RunReportSummary { get; private set; } = string.Empty;
+
+    /// <summary>What the run did, photo by photo, and the problems, in the order they happened.</summary>
+    public ObservableCollection<string> RunReportLines { get; } = [];
+
+    /// <summary>The dialog over the window: preparing, the review, the run, or its result.</summary>
+    public bool IsRunDialogVisible => IsPreparingUpload || IsReviewingUpload || IsRunningQueue || IsShowingRunReport;
+
+    // Problems found during the run are in its log too.
+    private bool _logRun;
+
+    // Stop was clicked (not Pause): the steps after are not started.
+    private bool _runStopped;
+
+    private void StartRun()
+    {
+        if (!_logRun)
+        {
+            RunReportLines.Clear();
+        }
+
+        _logRun = true;
+        _runStopped = false;
+        IsShowingRunReport = false;
+        IsRunningQueue = true;
+    }
+
+    private void FinishRun()
+    {
+        _logRun = false;
+        ShowRunReport(StatusText);
+        IsRunningQueue = false;
+    }
+
+    private void ShowRunReport(string summary)
+    {
+        RunReportSummary = summary;
+        if (RunReportLines.Count == 0)
+        {
+            RunReportLines.Add("Nothing was moved, uploaded or moved to the trash.");
+        }
+
+        IsShowingRunReport = true;
+    }
+
+    /// <summary>Shows a step of the run; with <paramref name="total"/>, its progress in photos, else (or while uploading) set by the step.</summary>
+    private void ShowRunStep(string text, bool stoppable, int? total = null, bool pause = false)
+    {
+        RunStepText = text;
+        RunStopText = pause ? "Pause" : "Stop";
+        IsRunStoppable = stoppable;
+        UploadCurrentFile = string.Empty;
+        UploadProgressText = string.Empty;
+        IsRunProgressIndeterminate = !pause && total is null;
+        if (total is { } count)
+        {
+            ShowRunProgress(0, count, null);
+        }
+    }
+
+    private void ShowRunProgress(int done, int total, string? currentFile)
+    {
+        UploadProgressMaximum = Math.Max(1, total);
+        UploadProgressValue = done;
+        UploadProgressText = $"{done:N0} of {total:N0} photo(s)";
+        UploadCurrentFile = currentFile ?? string.Empty;
+    }
+
+    [RelayCommand]
+    private void CloseRunReport() => IsShowingRunReport = false;
 
     private void ShowUploadProgress(TransferProgress p)
     {
@@ -884,11 +1100,23 @@ public sealed partial class SortViewModel
         }
 
         var kept = 0;
+        var run = new CancellationTokenSource();
+        _uploadRun = run;
+        var items = UploadedItems.ToList();
+        ShowRunStep($"Moving {items.Count:N0} uploaded photo(s) on this computer to the trash", stoppable: true, total: items.Count);
+        var stopped = 0;
         try
         {
             var verified = new List<ShownFile>();
-            foreach (var item in UploadedItems)
+            foreach (var (item, index) in items.Select((item, index) => (item, index)))
             {
+                if (run.IsCancellationRequested)
+                {
+                    stopped = items.Count - index; // kept, marked Uploaded: nothing is lost
+                    break;
+                }
+
+                ShowRunProgress(index, items.Count, item.LocalPath);
                 var file = new FileInfo(item.LocalPath);
                 if (!file.Exists)
                 {
@@ -927,6 +1155,15 @@ public sealed partial class SortViewModel
 
             var report = await _sorter.MoveFilesToTrashAsync(verified);
             outbox.Remove(report.Trashed);
+            foreach (var path in report.Trashed)
+            {
+                RunReportLines.Add($"Moved to the trash on this computer: {path}");
+            }
+
+            if (stopped > 0)
+            {
+                RunReportLines.Add($"Stopped: {stopped:N0} uploaded photo(s) were not checked and stay on this computer (in the Outbox, as Uploaded).");
+            }
             foreach (var problem in report.Problems)
             {
                 AddProblem($"{problem.Path}: uploaded, but not moved to the trash: {problem.Reason}");
@@ -939,11 +1176,14 @@ public sealed partial class SortViewModel
             }
 
             return $"Moved {report.Trashed.Count:N0} uploaded photo(s) on this computer to the trash (they can be restored from there)." +
-                   (kept > 0 ? $" {kept:N0} were kept on this computer; see Problems." : string.Empty);
+                   (kept > 0 ? $" {kept:N0} were kept on this computer; see Problems." : string.Empty) +
+                   (stopped > 0 ? $" Stopped: {stopped:N0} were not checked and stay on this computer." : string.Empty);
         }
         catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
-            return $"The uploaded photos could not be moved to the trash, so they are kept on this computer: {ex.Message}";
+            var text = $"The uploaded photos could not be moved to the trash, so they are kept on this computer: {ex.Message}";
+            RunReportLines.Add(text);
+            return text;
         }
     }
 
