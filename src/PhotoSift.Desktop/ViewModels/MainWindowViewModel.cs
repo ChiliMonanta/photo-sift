@@ -507,11 +507,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public string MarkedSummary => $"{MarkedCount:N0} file(s) marked for deletion";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanReviewDeletion))]
+    [NotifyPropertyChangedFor(nameof(CanReviewDeletion), nameof(IsOverlayVisible))]
     [NotifyCanExecuteChangedFor(nameof(ReviewDeletionCommand), nameof(ConfirmDeletionCommand), nameof(ScanCommand),
         nameof(AddFoldersCommand), nameof(RemoveFolderCommand), nameof(ToggleMasterCommand), nameof(ApplyMasterFoldersCommand),
         nameof(SelectNoneCommand))]
     public partial bool IsDeleting { get; private set; }
+
+    /// <summary>While moving to the trash: files done so far, of <see cref="DeletionTotal"/>.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeletionProgressText))]
+    public partial int DeletionDone { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeletionProgressText))]
+    public partial int DeletionTotal { get; private set; }
+
+    /// <summary>"Checking and moving to the trash… 12 of 40".</summary>
+    public string DeletionProgressText => $"Checking each file and moving it to the trash… {DeletionDone:N0} of {DeletionTotal:N0}";
 
     partial void OnIsDeletingChanged(bool value) => Drive?.SetAppBusy(!IsIdle());
 
@@ -523,7 +535,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsOverlayVisible))]
     public partial bool IsShowingDeletionReport { get; private set; }
 
-    public bool IsOverlayVisible => IsConfirmingDeletion || IsShowingDeletionReport;
+    /// <summary>The overlay covers the window while asking, while moving files to the trash (the window is locked), and for the result.</summary>
+    public bool IsOverlayVisible => IsConfirmingDeletion || IsDeleting || IsShowingDeletionReport;
 
     [ObservableProperty]
     public partial string DeletionReportSummary { get; private set; } = string.Empty;
@@ -578,8 +591,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         PendingDeletion.Clear();
     }
 
-    [RelayCommand(CanExecute = nameof(CanConfirmDeletion))]
-    private async Task ConfirmDeletionAsync()
+    /// <summary>
+    /// Moves the confirmed files to the trash, showing progress over a locked window. Cancel stops after the file being
+    /// handled: files moved already stay in the trash, the rest are reported as not moved.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanConfirmDeletion), IncludeCancelCommand = true)]
+    private async Task ConfirmDeletionAsync(CancellationToken cancellationToken)
     {
         if (CurrentScan is not { IsComplete: true } scan)
         {
@@ -589,13 +606,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         var entries = PendingDeletion.ToList();
-        IsConfirmingDeletion = false;
+        DeletionDone = 0;
+        DeletionTotal = entries.Count;
         IsDeleting = true;
+        IsConfirmingDeletion = false;
         StatusText = $"Verifying and moving {entries.Count:N0} file(s) to the trash…";
 
         try
         {
-            var report = await _deleter.MoveToTrashAsync(scan, entries.Select(e => e.Path));
+            var progress = new Progress<int>(done => DeletionDone = done);
+            var report = await Task.Run(() => _deleter.MoveToTrashAsync(scan, entries.Select(e => e.Path), progress, cancellationToken));
             var byPath = entries.ToDictionary(e => e.Path, PathUtil.Comparer);
 
             DeletionReportLines.Clear();
@@ -615,8 +635,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 });
             }
 
-            DeletionReportSummary =
-                $"{report.MovedToTrashCount:N0} moved to trash, {report.SkippedCount:N0} skipped, {report.FailedCount:N0} failed.";
+            DeletionReportSummary = (cancellationToken.IsCancellationRequested ? "Canceled: " : string.Empty) +
+                $"{report.MovedToTrashCount:N0} moved to trash, {report.SkippedCount:N0} skipped, {report.FailedCount:N0} failed." +
+                (cancellationToken.IsCancellationRequested ? " The files not handled yet were left where they are." : string.Empty);
             StatusText = DeletionReportSummary;
         }
         catch (Exception ex)

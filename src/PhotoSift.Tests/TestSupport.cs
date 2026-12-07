@@ -78,8 +78,12 @@ public sealed class FakeTrashService : ITrashService
 
     public HashSet<string> FailFor { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Called before each file is moved to the trash (e.g. to cancel meanwhile).</summary>
+    public Action<string>? BeforeTrash { get; set; }
+
     public Task MoveToTrashAsync(string path, CancellationToken cancellationToken = default)
     {
+        BeforeTrash?.Invoke(path);
         if (FailFor.Contains(path))
         {
             throw new IOException("Trash is not available (simulated).");
