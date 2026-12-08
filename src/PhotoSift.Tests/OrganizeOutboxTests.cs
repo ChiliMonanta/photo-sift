@@ -733,6 +733,114 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Contains("permission to upload", vm.UploadNote);
     }
 
+    // ---- Sort by date into… -------------------------------------------------------------------
+
+    /// <summary>Photos in the Inbox whose capture dates are in their names (taken 2024-06, 2024-06, 2025-01).</summary>
+    private void AddDatedInboxPhotos()
+    {
+        _temp.WriteImage("Inbox/Camera/PXL_20240610_101500000.jpg", seed: 31);
+        _temp.WriteImage("Inbox/Camera/PXL_20240615_090000000.jpg", seed: 32);
+        _temp.WriteImage("Inbox/WhatsApp/IMG-20250102-WA0001.jpg", seed: 33);
+    }
+
+    private static SortByDateTarget ByDateTarget(SortViewModel vm, string label) => vm.SortByDateTargets.Single(t => t.Label == label);
+
+    [UiFact]
+    public async Task Sort_by_date_queues_Inbox_photos_for_a_folder_per_month_and_leaves_undated_ones()
+    {
+        AddDatedInboxPhotos();
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        Assert.True(vm.CanSortByDateShown);
+        Assert.Equal(["Photos (this computer)", "Photos (Google Drive)"], vm.SortByDateTargets.Select(t => t.Label));
+
+        await ByDateTarget(vm, "Photos (this computer)").Command.ExecuteAsync(null);
+
+        Assert.StartsWith("Queued 3 photo(s) into 2 month folder(s) in \"Photos\". Nothing is moved until you run the queue. " +
+                          "2 photo(s) have no capture date and stay in the Inbox", vm.StatusText);
+        Assert.Equal(["fresh.jpg", "same-as-beach.jpg"], vm.Photos.Select(p => p.FileName).Order()); // no date: still here
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/2024/202406"))); // folders on this computer are made at once
+        Assert.True(File.Exists(_temp.PathOf("Inbox/Camera/PXL_20240610_101500000.jpg"))); // the photos only when run
+
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.True(File.Exists(_temp.PathOf("Photos/2024/202406/PXL_20240610_101500000.jpg")));
+        Assert.True(File.Exists(_temp.PathOf("Photos/2024/202406/PXL_20240615_090000000.jpg")));
+        Assert.True(File.Exists(_temp.PathOf("Photos/2025/202501/IMG-20250102-WA0001.jpg")));
+    }
+
+    [UiFact]
+    public async Task Sort_by_date_uses_the_month_folders_that_are_there_and_never_makes_a_second_one()
+    {
+        AddDatedInboxPhotos();
+        Directory.CreateDirectory(_temp.PathOf("Photos/2024/202406"));
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+
+        await ByDateTarget(vm, "Photos (this computer)").Command.ExecuteAsync(null);
+        _temp.WriteImage("Inbox/Camera/PXL_20240620_120000000.jpg", seed: 34);
+        await vm.RefreshInboxAsync(); // imported meanwhile
+        await vm.PhotosTask;
+        await ByDateTarget(vm, "Photos (this computer)").Command.ExecuteAsync(null); // again, later
+
+        Assert.Single(Directory.GetDirectories(_temp.PathOf("Photos/2024")), d => Path.GetFileName(d) == "202406");
+        Assert.Single(Directory.GetDirectories(_temp.PathOf("Photos")), d => Path.GetFileName(d) == "2024");
+        await SelectAsync(vm, LocalFolder(vm, "202406"));
+        Assert.Equal(3, vm.Photos.Count); // all three June photos wait to move there
+    }
+
+    [UiFact]
+    public async Task Sort_by_date_into_Drive_plans_only_the_missing_folders_and_uploads_into_the_existing_year()
+    {
+        AddDatedInboxPhotos(); // Drive has Photos/2024 already (with Summer in it)
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+
+        await ByDateTarget(vm, "Photos (Google Drive)").Command.ExecuteAsync(null);
+
+        Assert.False(DriveFolderAt(vm, "2024").IsPlanned);
+        Assert.True(DriveFolderAt(vm, "2024/202406").IsPlanned);
+        Assert.True(DriveFolderAt(vm, "2025/202501").IsPlanned);
+        Assert.Equal(2, DriveFolderAt(vm, "2024/202406").WaitingCount);
+
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.Equal("My Drive/Photos/2024/202406/PXL_20240610_101500000.jpg", _api.PathOf(_api.Find("PXL_20240610_101500000.jpg")!.Id));
+        Assert.Equal("My Drive/Photos/2025/202501/IMG-20250102-WA0001.jpg", _api.PathOf(_api.Find("IMG-20250102-WA0001.jpg")!.Id));
+        Assert.Single(_api.Items, i => i.IsFolder && !i.Trashed && i.Name == "2024");
+        Assert.Single(_api.Items, i => i.IsFolder && !i.Trashed && i.Name == "202406");
+    }
+
+    [UiFact]
+    public async Task Sort_by_date_takes_only_the_selected_photos_and_Undo_puts_them_back()
+    {
+        AddDatedInboxPhotos();
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        vm.Photos.Single(p => p.FileName == "IMG-20250102-WA0001.jpg").IsSelected = true;
+
+        await ByDateTarget(vm, "Photos (Google Drive)").Command.ExecuteAsync(null);
+
+        Assert.Equal(1, DriveFolderAt(vm, "2025/202501").WaitingCount);
+        Assert.DoesNotContain(vm.Photos, p => p.FileName == "IMG-20250102-WA0001.jpg");
+        Assert.Contains(vm.Photos, p => p.FileName == "PXL_20240610_101500000.jpg");
+
+        await vm.UndoCommand.ExecuteAsync(null);
+        await vm.PhotosTask;
+
+        Assert.Contains(vm.Photos, p => p.FileName == "IMG-20250102-WA0001.jpg");
+        Assert.Equal(0, DriveFolderAt(vm, "2025/202501").WaitingCount);
+    }
+
+    [Fact]
+    public void The_month_folder_is_the_year_then_year_and_month()
+    {
+        Assert.Equal("2024/202406", SortViewModel.DateFolder(new DateTime(2024, 6, 30, 23, 59, 59)));
+        Assert.Equal("2025/202501", SortViewModel.DateFolder(new DateTime(2025, 1, 1)));
+    }
+
     // ---- The Inbox folder --------------------------------------------------------------------
 
     [UiFact]

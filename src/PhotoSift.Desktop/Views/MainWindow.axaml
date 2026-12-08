@@ -737,6 +737,19 @@
                             ToolTip.Tip="Takes the uploaded photos kept on this computer (see Problems for why) out of the Outbox. They stay on this computer." />
                     <Button Content="Empty Outbox…" Command="{Binding EmptyOutboxCommand}" IsVisible="{Binding CanEmptyOutboxShown}"
                             ToolTip.Tip="Starts over: takes every photo out of the Outbox and forgets planned Drive folders. No file is changed. You are asked first." />
+                    <Button Content="Sort by date into ▾" IsVisible="{Binding CanSortByDateShown}" IsEnabled="{Binding !IsBusy}"
+                            ToolTip.Tip="Queues the selected photos (or all in the Inbox) for a folder per month, such as 2024 / 202406, by when each was taken. Folders that are there are used; missing ones are created (in Google Drive: on upload). Photos without a capture date stay in the Inbox. Nothing is moved or uploaded until you run the queue.">
+                      <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight" ItemsSource="{Binding SortByDateTargets}">
+                          <MenuFlyout.ItemContainerTheme>
+                            <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="vm:SortByDateTarget">
+                              <Setter Property="Header" Value="{Binding Label}" />
+                              <Setter Property="Command" Value="{Binding Command}" />
+                            </ControlTheme>
+                          </MenuFlyout.ItemContainerTheme>
+                        </MenuFlyout>
+                      </Button.Flyout>
+                    </Button>
                     <Button Content="Back to Inbox" Command="{Binding BackToInboxCommand}" IsVisible="{Binding Inbox, Converter={x:Static ObjectConverters.IsNotNull}}"
                             ToolTip.Tip="Queued photos: takes them out of the Outbox. Other photos in a folder on this computer: moves them back to the Inbox folder." />
                     <Button Content="Select all" Command="{Binding SelectAllCommand}" />
