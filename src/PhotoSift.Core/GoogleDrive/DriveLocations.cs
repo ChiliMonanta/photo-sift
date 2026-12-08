@@ -18,6 +18,22 @@ public static class DriveLocations
 
     public static bool IsDrive(string location) => location.StartsWith(Scheme, StringComparison.Ordinal);
 
+    /// <summary>
+    /// The file's own page on drive.google.com, for the web browser: photos shown large, videos played (also formats
+    /// this computer cannot decode). With <paramref name="email"/>, the browser uses that Google account when it is
+    /// signed in to several. Null when <paramref name="location"/> is not a Drive file.
+    /// </summary>
+    public static Uri? WebPage(string location, string? email = null)
+    {
+        if (!TryParse(location, out _, out var isFolder, out var id) || isFolder)
+        {
+            return null;
+        }
+
+        var link = $"https://drive.google.com/file/d/{Uri.EscapeDataString(id)}/view";
+        return new Uri(string.IsNullOrEmpty(email) ? link : $"{link}?authuser={Uri.EscapeDataString(email)}");
+    }
+
     public static bool TryParse(string location, out string permissionId, out bool isFolder, out string id)
     {
         permissionId = id = string.Empty;
