@@ -799,6 +799,8 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.StartsWith("Queued 3 photo(s) into 2 month folder(s) in \"Photos\". Nothing is moved until you run the queue. " +
                           "2 photo(s) have no capture date and stay in the Inbox", vm.StatusText);
         Assert.Equal(["fresh.jpg", "same-as-beach.jpg"], vm.Photos.Select(p => p.FileName).Order()); // no date: still here
+        Assert.All(vm.Photos, p => Assert.True(p.IsSelected)); // and selected, so it is plain which ones
+        Assert.Contains(vm.Problems, p => p.StartsWith("fresh.jpg: no capture date in the file or in its name"));
         Assert.True(Directory.Exists(_temp.PathOf("Photos/2024/202406"))); // folders on this computer are made at once
         Assert.True(File.Exists(_temp.PathOf("Inbox/Camera/PXL_20240610_101500000.jpg"))); // the photos only when run
 
@@ -872,6 +874,31 @@ public sealed class OrganizeOutboxTests : IDisposable
 
         Assert.Contains(vm.Photos, p => p.FileName == "IMG-20250102-WA0001.jpg");
         Assert.Equal(0, DriveFolderAt(vm, "2025/202501").WaitingCount);
+    }
+
+    [UiFact]
+    public async Task Sort_by_date_with_Select_all_queues_every_dated_photo_also_the_last()
+    {
+        File.Delete(Fresh);
+        File.Delete(_temp.PathOf("Inbox/Camera/same-as-beach.jpg"));
+        for (var day = 1; day <= 6; day++)
+        {
+            _temp.WriteImage($"Inbox/Camera/PXL_202406{day:00}_120000000.jpg", seed: 40 + day);
+        }
+
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        vm.SelectAllCommand.Execute(null);
+        Assert.Equal(6, vm.SelectedCount);
+
+        await ByDateTarget(vm, "Photos (this computer)").Command.ExecuteAsync(null);
+
+        Assert.StartsWith("Queued 6 photo(s)", vm.StatusText);
+        Assert.Empty(vm.Photos);
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
+        Assert.Equal(6, Directory.GetFiles(_temp.PathOf("Photos/2024/202406")).Length);
+        Assert.Empty(Directory.GetFiles(_temp.PathOf("Inbox"), "*", SearchOption.AllDirectories));
     }
 
     [Fact]

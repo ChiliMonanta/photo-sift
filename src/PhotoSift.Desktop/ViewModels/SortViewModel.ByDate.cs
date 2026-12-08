@@ -67,10 +67,16 @@ public sealed partial class SortViewModel
             StatusText = $"Reading when {photos.Count:N0} photo(s) were taken…";
             var taken = await Task.Run(() => photos.Select(p => (Photo: p, Folder: DateFolderOf(p.Path))).ToList());
             var dated = taken.Where(t => t.Folder is not null).ToList();
-            var undated = taken.Count - dated.Count;
+            var undatedPaths = taken.Where(t => t.Folder is null).Select(t => t.Photo.Path).ToHashSet(PathUtil.Comparer);
+            var undated = undatedPaths.Count;
+            foreach (var path in undatedPaths)
+            {
+                AddProblem($"{Path.GetFileName(path)}: no capture date in the file or in its name, so it stays in the Inbox. Sort it by hand.");
+            }
+
             if (dated.Count == 0)
             {
-                StatusText = $"None of the {photos.Count:N0} photo(s) has a capture date, so they stay in the Inbox. Sort them by hand.";
+                StatusText = $"None of the {photos.Count:N0} photo(s) has a capture date, so they stay in the Inbox (see Problems). Sort them by hand.";
                 return;
             }
 
@@ -132,11 +138,25 @@ public sealed partial class SortViewModel
                 await PhotosTask;
             }
 
+            // The photos left behind stay selected, so it is plain which ones they are.
+            _bulkSelecting = true;
+            try
+            {
+                foreach (var photo in Photos)
+                {
+                    photo.IsSelected = undatedPaths.Contains(photo.Path);
+                }
+            }
+            finally
+            {
+                _bulkSelecting = false;
+            }
+
             var queued = placement.Count;
             var where = root.IsDrive ? $"\"{DriveFolderName(root.DriveRelative)}\" in Google Drive" : $"\"{root.Name}\"";
             StatusText = $"Queued {queued:N0} photo(s) into {months.Count:N0} month folder(s) in {where}. " +
                          (root.IsDrive ? "Nothing is uploaded until you run the queue." : "Nothing is moved until you run the queue.") +
-                         (undated > 0 ? $" {undated:N0} photo(s) have no capture date and stay in the Inbox; sort them by hand." : string.Empty) +
+                         (undated > 0 ? $" {undated:N0} photo(s) have no capture date and stay in the Inbox, selected (see Problems); sort them by hand." : string.Empty) +
                          (problems.Count > 0 ? " Some month folders could not be created; see Problems." : string.Empty);
         }
         finally
