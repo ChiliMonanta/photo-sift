@@ -214,8 +214,8 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.Equal("Import finished: 3 copied, 3 deleted from Pixel 8.", vm.StatusText);
         Assert.True(File.Exists(Copy("IMG_1.jpg")));
         Assert.Empty(_phone.Paths);
-        Assert.All(vm.Files, f => Assert.Equal("Removed from source", f.StateText)); // still listed, marked
-        Assert.All(vm.Files, f => Assert.False(f.CanSelect));
+        Assert.Empty(vm.Files); // gone from the phone, so gone from the list
+        Assert.EndsWith("· 3 removed from the source", vm.SummaryText);
     }
 
     [Fact]
@@ -236,7 +236,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.StartsWith("Import finished: 1 copied, 1 deleted from Pixel 8. 3 other file(s) on the source are already in the destination folder; " +
                           "to remove them too, click Select in destination, then Remove selected.", vm.StatusText);
         Assert.Equal(["DCIM/Camera/IMG_1.jpg", "DCIM/Camera/IMG_2.jpg", "DCIM/Camera/IMG_4.jpg", "DCIM/Camera/VID_3.mp4"], _phone.Paths);
-        Assert.Equal(ImportFileState.Removed, vm.Files.Single(f => f.FileName == "IMG_5.jpg").State);
+        Assert.DoesNotContain(vm.Files, f => f.FileName == "IMG_5.jpg");
         Assert.Equal(ImportFileState.InDestination, vm.Files.Single(f => f.FileName == "IMG_1.jpg").State);
     }
 
@@ -367,7 +367,8 @@ public sealed class CopiedFilesRemoverTests : IDisposable
 
         Assert.Equal("3 file(s) deleted from Pixel 8.", vm.StatusText);
         Assert.Equal(["DCIM/Camera/IMG_4.jpg"], _phone.Paths);
-        Assert.Equal(3, vm.Files.Count(f => f.State == ImportFileState.Removed));
+        Assert.Equal(["IMG_4.jpg"], vm.Files.Select(f => f.FileName)); // the removed ones left the list
+        Assert.EndsWith("· 3 removed from the source", vm.SummaryText);
         Assert.True(File.Exists(Copy("IMG_1.jpg")));
     }
 

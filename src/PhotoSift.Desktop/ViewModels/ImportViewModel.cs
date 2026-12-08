@@ -32,6 +32,9 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     // The last copy run on the listed source: its verified copies need not be read from the source again.
     private ImportReport? _lastReport;
 
+    // Files removed from the source since it was read: their rows leave the list, the summary counts them.
+    private int _removedFromSource;
+
     // Progress callbacks are posted to the UI thread and can arrive after a step finished; they are
     // ignored then, so they cannot overwrite the final status.
     private int _step;
@@ -524,6 +527,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     private void ShowFiles(ImportPlan plan)
     {
         Files.Clear();
+        _removedFromSource = 0;
         foreach (var item in plan.Files.OrderByDescending(i => i.ModifiedUtc ?? DateTime.MinValue).ThenBy(i => i.RelativePath, StringComparer.Ordinal))
         {
             Files.Add(new ImportFileViewModel(item, plan.InDestination.Contains(item.RelativePath), OnSelectionChanged));
@@ -536,10 +540,10 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     /// <summary>"120 files on Pixel 8 (2.1 GB) · 100 in the destination folder · 20 not copied", from the rows' states.</summary>
     private void UpdateSummary()
     {
-        var onSource = Files.Where(f => f.State != ImportFileState.Removed).ToList();
+        var onSource = Files.ToList();
         var done = onSource.Count(f => f.IsDone);
         var notCopied = onSource.Where(f => !f.IsDone).ToList();
-        var removed = Files.Count - onSource.Count;
+        var removed = _removedFromSource;
         SummaryText = $"{onSource.Count:N0} files on the source ({Formatting.FileSize(onSource.Sum(f => f.Item.Size))}) · " +
                       $"{done:N0} in the destination folder · " +
                       $"{notCopied.Count:N0} not copied ({Formatting.FileSize(notCopied.Sum(f => f.Item.Size))})" +
@@ -648,15 +652,31 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (outcome.RemovedFromSource)
+        {
+            RemoveRow(row); // gone from the phone: it leaves the list (the summary counts it)
+            return;
+        }
+
         row.State = outcome switch
         {
-            { RemovedFromSource: true } => ImportFileState.Removed,
             { Status: ImportStatus.Copied } => ImportFileState.Copied,
             { Status: ImportStatus.AlreadyThere } => ImportFileState.InDestination,
             _ => ImportFileState.Failed,
         };
         row.FailReason = outcome.Reason;
         row.IsSelected = outcome.Status == ImportStatus.Failed; // failed files stay selected, to try again
+    }
+
+    /// <summary>A file removed from the source leaves the list; the summary counts it as removed.</summary>
+    private void RemoveRow(ImportFileViewModel row)
+    {
+        row.IsSelected = false;
+        if (Files.Remove(row))
+        {
+            _removedFromSource++;
+            OnFilesChanged();
+        }
     }
 
     /// <param name="removedFrom">The source files were removed from as they were copied; null when none were to be.</param>
@@ -771,10 +791,9 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         }
 
         var removedPaths = report.RemovedPaths.ToHashSet(StringComparer.Ordinal);
-        foreach (var row in Files.Where(f => removedPaths.Contains(f.Item.RelativePath)))
+        foreach (var row in Files.Where(f => removedPaths.Contains(f.Item.RelativePath)).ToList())
         {
-            row.State = ImportFileState.Removed;
-            row.IsSelected = false;
+            RemoveRow(row);
         }
 
         UpdateSummary();
