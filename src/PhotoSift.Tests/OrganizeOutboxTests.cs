@@ -569,6 +569,46 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task A_photo_folder_moved_to_Drive_leaves_its_emptied_folders_in_the_trash_but_never_the_photo_folder()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, LocalFolder(vm, "Photos"));
+        await vm.DropFolderAsync(LocalFolder(vm, "2024"), DriveRoot(vm));
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.Contains(_temp.PathOf("Photos/2024/Summer/new.jpg"), _trash.Trashed);
+        Assert.Contains(_temp.PathOf("Photos/2024"), _trash.Trashed); // emptied, with Summer inside it
+        Assert.False(Directory.Exists(_temp.PathOf("Photos/2024")));
+        Assert.True(Directory.Exists(_temp.PathOf("Photos"))); // the photo folder itself stays
+        Assert.DoesNotContain(_temp.PathOf("Photos"), _trash.Trashed);
+        Assert.Empty(vm.Problems);
+    }
+
+    [UiFact]
+    public async Task Emptied_folders_that_are_favorites_or_wait_for_moves_stay()
+    {
+        _temp.WriteImage("Photos/2025/Trips/ski.jpg", seed: 21);
+        var vm = await OpenAsync();
+        vm.ToggleFavorite(LocalFolder(vm, "Summer"));
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(LocalFolder(vm, "Trips"), [vm.Photos.Single(p => p.Path == Fresh)]); // queued to move later
+        await SelectAsync(vm, LocalFolder(vm, "Photos"));
+        await vm.DropFolderAsync(LocalFolder(vm, "2024"), DriveRoot(vm));
+        await vm.DropFolderAsync(LocalFolder(vm, "2025"), DriveRoot(vm));
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/2024/Summer"))); // a favorite (and 2024, which holds it)
+        Assert.Empty(Directory.GetFiles(_temp.PathOf("Photos/2024/Summer")));
+        Assert.Contains(_temp.PathOf("Photos/2025/Trips/ski.jpg"), _trash.Trashed); // uploaded and gone
+        Assert.True(Directory.Exists(_temp.PathOf("Photos/2025/Trips"))); // fresh.jpg is still queued to move into it
+        Assert.Empty(vm.Problems);
+    }
+
+    [UiFact]
     public async Task An_uploaded_photo_changed_since_is_kept_on_this_computer()
     {
         _temp.WriteImage("Inbox/Camera/next.jpg", seed: 7);

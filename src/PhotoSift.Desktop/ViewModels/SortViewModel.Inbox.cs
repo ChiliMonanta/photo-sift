@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PhotoSift.Core;
 using PhotoSift.Core.Import;
+using PhotoSift.Core.Organize;
 
 namespace PhotoSift.Desktop.ViewModels;
 
@@ -171,6 +172,43 @@ public sealed partial class SortViewModel
         return files;
     }
 
+    /// <summary>
+    /// After uploaded photos left photo folders (moved to the trash on this computer), moves the folders inside them
+    /// this left empty to the trash too: never a photo folder itself, the Inbox, a favorite, or a folder photos are
+    /// still queued to move into. Folders that still hold anything are kept.
+    /// </summary>
+    private async Task TrashEmptiedPhotoFolderFoldersAsync(IEnumerable<string> trashedFiles)
+    {
+        var keep = PhotoFolders
+            .Concat(Moves.Select(Outbox.LocalFolderOf))
+            .Concat(Favorites.Where(f => !f.IsDrive).Select(f => f.Path))
+            .Append(Inbox?.Path)
+            .OfType<string>()
+            .ToList();
+        var byPhotoFolder = trashedFiles
+            .Select(file => (Folder: Path.GetDirectoryName(file), Root: PhotoFolderOf(Path.GetDirectoryName(file) ?? file)))
+            .Where(f => f is { Folder: not null, Root: not null })
+            .GroupBy(f => f.Root!, PathUtil.Comparer);
+        foreach (var group in byPhotoFolder)
+        {
+            try
+            {
+                var folders = group.Select(f => f.Folder!).Distinct(PathUtil.Comparer).ToList();
+                foreach (var problem in await _sorter.MoveEmptiedFoldersToTrashAsync(group.Key, folders, keep))
+                {
+                    AddProblem(problem);
+                    var parts = problem.Split(" (folder): ", 2);
+                    _run?.Problem(EmptyFoldersKept, parts.Length == 2 ? parts[0] : null, parts[^1]);
+                }
+            }
+            catch (Exception ex)
+            {
+                AddProblem($"Emptied folders in {group.Key} could not be moved to the trash: {ex.Message}");
+                _run?.Problem(EmptyFoldersKept, null, ex.Message);
+            }
+        }
+    }
+
     /// <summary>After photos left the Inbox (moved or to the trash), moves the Inbox folders this emptied to the trash.</summary>
     private async Task TrashEmptiedInboxFoldersAsync(SortFolderViewModel source, IEnumerable<string> removedFiles)
     {
@@ -191,13 +229,13 @@ public sealed partial class SortViewModel
             {
                 AddProblem(problem);
                 var parts = problem.Split(" (folder): ", 2); // "Camera (folder): it is empty but …"
-                _run?.Problem(InboxFoldersKept, parts.Length == 2 ? parts[0] : null, parts[^1]);
+                _run?.Problem(EmptyFoldersKept, parts.Length == 2 ? parts[0] : null, parts[^1]);
             }
         }
         catch (Exception ex)
         {
             AddProblem($"Emptied folders in the Inbox could not be moved to the trash: {ex.Message}");
-            _run?.Problem(InboxFoldersKept, null, ex.Message);
+            _run?.Problem(EmptyFoldersKept, null, ex.Message);
         }
     }
 }

@@ -1035,8 +1035,8 @@ public sealed partial class SortViewModel
     private static readonly ProblemKind KeptOnComputer = new(n => $"{n:N0} uploaded photo(s) were kept on this computer",
         "They are in the Outbox as ✓ Uploaded. The next run checks them again; Clear uploaded keeps them on this computer.");
 
-    private static readonly ProblemKind InboxFoldersKept = new(n => $"{n:N0} Inbox folder(s) left empty were not moved to the trash",
-        "They are still in the Inbox, empty. No photo is affected.");
+    private static readonly ProblemKind EmptyFoldersKept = new(n => $"{n:N0} folder(s) left empty were not moved to the trash",
+        "They are still there, empty. No photo is affected.");
 
     /// <summary>A problem in the Problems list, and in the run's result by its kind.</summary>
     private void ReportProblem(ProblemKind kind, string? path, string reason, string problemsText)
@@ -1240,6 +1240,8 @@ public sealed partial class SortViewModel
             {
                 await TrashEmptiedInboxFoldersAsync(inbox, report.Trashed.Where(IsInInboxOnly));
             }
+
+            await TrashEmptiedPhotoFolderFoldersAsync(report.Trashed.Where(f => !IsInInboxOnly(f)));
 
             return $"Moved {report.Trashed.Count:N0} uploaded photo(s) on this computer to the trash (they can be restored from there)." +
                    (kept > 0 ? $" {kept:N0} were kept on this computer; see Problems." : string.Empty) +
