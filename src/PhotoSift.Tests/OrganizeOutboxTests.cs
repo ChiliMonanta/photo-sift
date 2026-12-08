@@ -320,10 +320,13 @@ public sealed class OrganizeOutboxTests : IDisposable
 
         Assert.False(vm.IsRunningQueue);
         Assert.True(vm.IsShowingRunReport);
-        Assert.Equal(vm.StatusText, vm.RunReportSummary);
-        Assert.Contains($"Moved: {_temp.PathOf("Inbox/Camera/same-as-beach.jpg")} → {_temp.PathOf("Photos/2024/Summer/same-as-beach.jpg")}", vm.RunReportLines);
-        Assert.Contains(vm.RunReportLines, l => l.StartsWith($"Uploaded: {Fresh} → "));
-        Assert.Contains($"Moved to the trash on this computer: {Fresh}", vm.RunReportLines);
+        Assert.Equal("Moved 1 · Uploaded 1 · Moved to the trash 1", vm.RunReportSummary); // the key results, no file names
+        Assert.Empty(vm.RunReportProblems);
+        Assert.False(vm.CanShowOutboxFromReport); // nothing left in the Outbox to show
+        // Copy log: file by file, with full paths
+        Assert.Contains($"Moved: {_temp.PathOf("Inbox/Camera/same-as-beach.jpg")} → {_temp.PathOf("Photos/2024/Summer/same-as-beach.jpg")}", vm.RunReportLog);
+        Assert.Contains($"Uploaded: {Fresh} → ", vm.RunReportLog);
+        Assert.Contains($"Moved to the trash on this computer: {Fresh}", vm.RunReportLog);
 
         vm.CloseRunReportCommand.Execute(null);
         Assert.False(vm.IsRunDialogVisible);
@@ -347,7 +350,11 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Null(_api.Find("fresh.jpg"));
         Assert.True(File.Exists(Fresh)); // not uploaded, so not moved to the trash either
         Assert.DoesNotContain(Fresh, _trash.Trashed);
-        Assert.Contains(vm.RunReportLines, l => l.StartsWith("Stopped: 1 photo(s) were not uploaded"));
+        Assert.Contains(vm.RunReportNotes, n => n.StartsWith("Stopped: 1 photo(s) were not uploaded; they are still waiting in the Outbox."));
+        Assert.True(vm.CanShowOutboxFromReport);
+        vm.ShowOutboxFromReportCommand.Execute(null);
+        Assert.False(vm.IsRunDialogVisible);
+        Assert.Same(vm.OutboxFolder, vm.SelectedFolder);
         Assert.Contains("Nothing was uploaded.", vm.StatusText);
         Assert.Contains("upload 1", vm.UploadButtonText);
     }
@@ -602,7 +609,14 @@ public sealed class OrganizeOutboxTests : IDisposable
 
         Assert.True(File.Exists(Fresh));
         Assert.Contains(vm.Problems, p => p.Contains("fresh.jpg") && p.Contains("no longer has this photo"));
-        Assert.Contains(vm.RunReportLines, l => l.StartsWith("Problem: ") && l.Contains("no longer has this photo")); // in the result too
+        // In the result by its kind, with why and where the photo is now; the file itself only in Copy log.
+        var kept = Assert.Single(vm.RunReportProblems);
+        Assert.Equal("1 uploaded photo(s) were kept on this computer", kept.Title);
+        Assert.Contains("no longer has this photo", kept.Why);
+        Assert.DoesNotContain("fresh.jpg", kept.Why);
+        Assert.StartsWith("They are in the Outbox as ✓ Uploaded.", kept.WhereNow);
+        Assert.Contains($"{Fresh}: ", vm.RunReportLog);
+        Assert.EndsWith("Problems 1", vm.RunReportSummary);
     }
 
     [UiFact]

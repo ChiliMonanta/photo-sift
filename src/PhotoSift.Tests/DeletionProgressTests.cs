@@ -74,6 +74,10 @@ public sealed class DeletionProgressTests : IDisposable
 
         Assert.Equal(2, _trash.Trashed.Count); // the second was being handled when Cancel was clicked
         Assert.StartsWith("Canceled: 2 moved to trash, 2 skipped", _vm.DeletionReportSummary);
+        var skipped = Assert.Single(_vm.DeletionReportProblems); // by kind, not file by file
+        Assert.Equal("2 file(s) were skipped and left where they are", skipped.Title);
+        Assert.StartsWith("Why: ", skipped.Why);
+        Assert.Contains("Moved to trash: ", _vm.DeletionReportLog); // Copy log: every file
         Assert.Equal(2, Directory.GetFiles(_temp.PathOf("Copies")).Length);
         Assert.Equal(4, Directory.GetFiles(_temp.PathOf("Pictures")).Length);
     }

@@ -176,6 +176,19 @@
     </Style>
   </Window.Styles>
 
+  <Window.Resources>
+    <!-- A kind of problem in a result window: how many and what, why (the most common reasons), where they are now -->
+    <DataTemplate x:Key="ProblemGroupTemplate" x:DataType="vm:ProblemGroup">
+      <Border Background="#22FFA500" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+        <StackPanel Spacing="3">
+          <TextBlock Text="{Binding Title, StringFormat='⚠ {0}'}" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Why}" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding WhereNow}" TextWrapping="Wrap" Classes="muted" />
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+  </Window.Resources>
+
   <Panel>
     <!-- Top right, beside the tabs: the Google Drive account (for every tab), and bringing back closed tips -->
     <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,16,0" ZIndex="1" Orientation="Horizontal" Spacing="8">
@@ -867,14 +880,20 @@
             </ListBox>
           </DockPanel>
 
-          <DockPanel IsVisible="{Binding IsShowingDeletionReport}">
+          <!-- The result: the key results and the problems by kind; every file only in Copy log -->
+          <DockPanel IsVisible="{Binding IsShowingDeletionReport}" MinWidth="480">
             <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,12">
               <TextBlock Classes="heading" Text="Deletion result" />
-              <TextBlock Text="{Binding DeletionReportSummary}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding DeletionReportSummary}" TextWrapping="Wrap" FontWeight="SemiBold" />
             </StackPanel>
-            <Button DockPanel.Dock="Bottom" Content="Close" Command="{Binding CloseDeletionReportCommand}"
-                    HorizontalAlignment="Right" Margin="0,12,0,0" />
-            <ListBox Classes="compact" ItemsSource="{Binding DeletionReportLines}" MaxHeight="420" />
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">
+              <Button Content="Copy log" Tag="deletionLog" Click="OnCopyLogClick"
+                      ToolTip.Tip="Copies every file, with its full path and what happened to it, to the clipboard" />
+              <Button Content="Close" Command="{Binding CloseDeletionReportCommand}" />
+            </StackPanel>
+            <ScrollViewer MaxHeight="420">
+              <ItemsControl ItemsSource="{Binding DeletionReportProblems}" ItemTemplate="{StaticResource ProblemGroupTemplate}" />
+            </ScrollViewer>
           </DockPanel>
 
           <!-- While moving to the trash: progress, and Cancel (the rest of the window is locked) -->
@@ -933,14 +952,29 @@
                     ToolTip.Tip="Stop: stops after the current photo; photos not handled stay in the Outbox. Pause (while uploading): Resume upload continues, also after closing PhotoSift." />
           </StackPanel>
 
-          <DockPanel IsVisible="{Binding IsShowingRunReport}">
+          <!-- The result: the key results, notes (paused, stopped) and the problems by kind; every photo only in Copy log -->
+          <DockPanel IsVisible="{Binding IsShowingRunReport}" MinWidth="480">
             <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,12">
               <TextBlock Classes="heading" Text="Queue result" />
-              <TextBlock Text="{Binding RunReportSummary}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding RunReportSummary}" TextWrapping="Wrap" FontWeight="SemiBold" />
+              <ItemsControl ItemsSource="{Binding RunReportNotes}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
             </StackPanel>
-            <Button x:Name="CloseRunReportButton" DockPanel.Dock="Bottom" Content="Close" Command="{Binding CloseRunReportCommand}"
-                    HorizontalAlignment="Right" Margin="0,12,0,0" />
-            <ListBox Classes="compact" ItemsSource="{Binding RunReportLines}" MaxHeight="420" />
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">
+              <Button Content="Show the Outbox" Command="{Binding ShowOutboxFromReportCommand}" IsVisible="{Binding CanShowOutboxFromReport}"
+                      ToolTip.Tip="Closes this and opens the Outbox, where the photos named here are" />
+              <Button Content="Copy log" Tag="runLog" Click="OnCopyLogClick"
+                      ToolTip.Tip="Copies every photo, with its full path and what happened to it, to the clipboard" />
+              <Button x:Name="CloseRunReportButton" Content="Close" Command="{Binding CloseRunReportCommand}" />
+            </StackPanel>
+            <ScrollViewer MaxHeight="420">
+              <ItemsControl ItemsSource="{Binding RunReportProblems}" ItemTemplate="{StaticResource ProblemGroupTemplate}" />
+            </ScrollViewer>
           </DockPanel>
         </Panel>
       </Border>

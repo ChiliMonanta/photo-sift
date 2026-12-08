@@ -183,11 +183,14 @@ public sealed partial class SortViewModel
             foreach (var problem in await _sorter.MoveEmptiedFoldersToTrashAsync(source.Path, folders, [.. PhotoFolders]))
             {
                 AddProblem(problem);
+                var parts = problem.Split(" (folder): ", 2); // "Camera (folder): it is empty but …"
+                _run?.Problem(InboxFoldersKept, parts.Length == 2 ? parts[0] : null, parts[^1]);
             }
         }
         catch (Exception ex)
         {
             AddProblem($"Emptied folders in the Inbox could not be moved to the trash: {ex.Message}");
+            _run?.Problem(InboxFoldersKept, null, ex.Message);
         }
     }
 }
