@@ -299,9 +299,16 @@
             </StackPanel>
           </StackPanel>
 
-          <Expander DockPanel.Dock="Bottom" Header="Problems" HorizontalAlignment="Stretch" Margin="0,12,0,0"
-                    IsVisible="{Binding HasProblems}" IsExpanded="True">
-            <ListBox ItemsSource="{Binding Problems}" MaxHeight="160" />
+          <Expander DockPanel.Dock="Bottom" Margin="0,12,0,0" Classes="problems" HorizontalAlignment="Stretch" IsVisible="{Binding HasProblems}" IsExpanded="False"
+                    ToolTip.Tip="What could not be done, and why. Click to show; Clear empties the list.">
+            <Expander.Header>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Clear" Command="{Binding ClearProblemsCommand}" Padding="8,0" Margin="8,0,0,0"
+                        ToolTip.Tip="Empties the list. Nothing else changes." />
+                <TextBlock Text="{Binding ProblemsHeader}" VerticalAlignment="Center" Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}" />
+              </DockPanel>
+            </Expander.Header>
+            <ListBox Classes="compact" ItemsSource="{Binding Problems}" MaxHeight="160" />
           </Expander>
 
           <!-- The new files found by Check; only the selected ones are copied -->
@@ -562,8 +569,16 @@
               </DockPanel>
             </Border>
             <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
-            <Expander Header="Problems" HorizontalAlignment="Stretch" IsVisible="{Binding HasProblems}" IsExpanded="True">
-              <ListBox ItemsSource="{Binding Problems}" MaxHeight="160" />
+            <Expander Classes="problems" HorizontalAlignment="Stretch" IsVisible="{Binding HasProblems}" IsExpanded="False"
+                      ToolTip.Tip="What could not be done, and why. Click to show; Clear empties the list.">
+              <Expander.Header>
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="Clear" Command="{Binding ClearProblemsCommand}" Padding="8,0" Margin="8,0,0,0"
+                          ToolTip.Tip="Empties the list. Nothing else changes." />
+                  <TextBlock Text="{Binding ProblemsHeader}" VerticalAlignment="Center" Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}" />
+                </DockPanel>
+              </Expander.Header>
+              <ListBox Classes="compact" ItemsSource="{Binding Problems}" MaxHeight="160" />
             </Expander>
           </StackPanel>
 

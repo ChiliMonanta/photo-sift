@@ -264,6 +264,22 @@ public sealed class OrganizeInboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task Problems_show_as_one_line_with_their_count_and_Clear_empties_them()
+    {
+        var vm = await OpenAsync();
+        Assert.False(vm.HasProblems); // hidden when there are none
+
+        vm.Problems.Add("a.png: no capture date");
+        vm.Problems.Add("b.png: no capture date");
+        Assert.True(vm.HasProblems);
+        Assert.Equal("⚠ Problems (2)", vm.ProblemsHeader);
+
+        vm.ClearProblemsCommand.Execute(null);
+        Assert.False(vm.HasProblems);
+        Assert.Equal("⚠ Problems (0)", vm.ProblemsHeader);
+    }
+
+    [UiFact]
     public async Task An_Inbox_inside_the_library_is_shown_only_as_the_Inbox()
     {
         _temp.WriteImage("Pictures/Photos/Import/Pixel 8/IMG_9.jpg", seed: 9);
