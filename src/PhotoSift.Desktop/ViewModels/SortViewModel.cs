@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using PhotoSift.Core;
 using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Import;
+using PhotoSift.Core.Metadata;
 using PhotoSift.Core.Organize;
 using PhotoSift.Core.Scanning;
 using PhotoSift.Core.Sorting;
@@ -1201,8 +1202,8 @@ public sealed partial class SortViewModel : ObservableObject
         try
         {
             var files = await Task.Run(() => (folder.IsInbox
-                    // The Inbox: all its photos, also in subfolders, newest first (a phone import keeps the file dates).
-                    ? UnplacedInboxFiles(folder.Path).OrderByDescending(f => f.LastWriteTimeUtc)
+                    // The Inbox: all its photos, also in subfolders, newest taken first.
+                    ? NewestTakenFirst(UnplacedInboxFiles(folder.Path), () => load != _photoLoad)
                     : new DirectoryInfo(folder.Path).EnumerateFiles()
                         .Where(f => f.LinkTarget is null && !f.Attributes.HasFlag(FileAttributes.Hidden) && MediaFormats.IsSupported(f.Name))
                         .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -1223,6 +1224,42 @@ public sealed partial class SortViewModel : ObservableObject
         }
 
         UpdateSelection();
+    }
+
+    /// <summary>
+    /// Photos and videos by when they were taken, newest first: from their contents (EXIF, a video's creation time),
+    /// else a date in the file name, else the modified date (which is often when a file was copied or edited, so
+    /// ordering by it alone mixes photos up). Taken at the same time: by file name. Read each time, never cached.
+    /// </summary>
+    /// <param name="stale">True once another folder is shown: the rest is not read (the order no longer matters).</param>
+    private static IEnumerable<FileInfo> NewestTakenFirst(IEnumerable<FileInfo> files, Func<bool>? stale = null)
+    {
+        var taken = new List<(FileInfo File, DateTime Taken)>();
+        foreach (var file in files)
+        {
+            DateTime when;
+            if (stale?.Invoke() == true)
+            {
+                when = file.LastWriteTime;
+            }
+            else
+            {
+                try
+                {
+                    when = MediaMetadataReader.GetCaptureTime(file.FullName).DateTime;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    when = file.LastWriteTime; // unreadable now: shown by its modified date; opening it says why
+                }
+            }
+
+            taken.Add((file, when));
+        }
+
+        return taken.OrderByDescending(t => t.Taken)
+            .ThenBy(t => t.File.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(t => t.File);
     }
 
     /// <param name="driveFile">For a photo in Google Drive: its Drive file (read-only, with Drive's preview).</param>
