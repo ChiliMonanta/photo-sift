@@ -12,6 +12,7 @@ using PhotoSift.Core.Scanning;
 using PhotoSift.Core.Sorting;
 using PhotoSift.Core.Sources;
 using PhotoSift.Core.Storage;
+using PhotoSift.Core.Updates;
 using PhotoSift.Core.Upload;
 using PhotoSift.Desktop.Platform;
 using PhotoSift.Desktop.Services;
@@ -79,6 +80,9 @@ public partial class App : Application
             };
             _ = sort.InitializeAsync();
 
+            // A new version on GitHub: told in a bar, never downloaded or installed; About has the links.
+            var updates = new UpdatesViewModel(new UpdateChecker(http, AppInfo.Version), AppInfo.Version, import?.Settings,
+                uri => window.Launcher.LaunchUriAsync(uri));
             window.DataContext = new MainWindowViewModel(
                 new DuplicateScanner(sources),
                 new SafeDeleter(sources),
@@ -88,7 +92,9 @@ public partial class App : Application
                 driveViewModel,
                 import,
                 sort,
-                import?.Settings);
+                import?.Settings,
+                updates);
+            _ = updates.StartAsync(); // in the background; nothing waits for it, and a failure shows nothing
 
             window.RememberPlacement(import?.Settings);
             desktop.MainWindow = window;

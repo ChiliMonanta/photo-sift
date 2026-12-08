@@ -18,6 +18,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly IFolderPicker _folderPicker;
     private readonly ThumbnailLoader _thumbnailLoader;
 
+    /// <summary>A new version is out (the bar at the top), and About PhotoSift.</summary>
+    public UpdatesViewModel? Updates { get; }
+
     public MainWindowViewModel(
         DuplicateScanner scanner,
         SafeDeleter deleter,
@@ -27,9 +30,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         GoogleDriveViewModel? drive = null,
         ImportViewModel? import = null,
         SortViewModel? sort = null,
-        ISettingsStore? settings = null)
+        ISettingsStore? settings = null,
+        UpdatesViewModel? updates = null)
     {
         Sort = sort;
+        Updates = updates;
         Import = import;
         _scanner = scanner;
         _deleter = deleter;
