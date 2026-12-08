@@ -88,6 +88,26 @@ public sealed class OrganizeInboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task The_Inbox_is_ordered_by_when_photos_were_taken_not_when_the_files_were_changed()
+    {
+        // Taken (from the names) 2023, 2025, 2024; changed (copied, edited) in the opposite order.
+        _temp.WriteImage("Pictures/WhatsApp/IMG-20230105-WA0001.jpg", seed: 11);
+        _temp.WriteImage("Pictures/Pixel 8/DCIM/Camera/PXL_20250610_101500000.jpg", seed: 12);
+        _temp.WriteImage("Pictures/Pixel 8/DCIM/Camera/PXL_20240610_101500000.jpg", seed: 13);
+        File.SetLastWriteTimeUtc(_temp.PathOf("Pictures/WhatsApp/IMG-20230105-WA0001.jpg"), new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/PXL_20250610_101500000.jpg"), new DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/PXL_20240610_101500000.jpg"), new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+        var vm = await OpenAsync();
+
+        await SelectInboxAsync(vm);
+
+        // Photos with no date in their contents or name go by their modified date (IMG_2: 2025-03, IMG_1: 2025-01).
+        Assert.Equal(
+            ["PXL_20250610_101500000.jpg", "IMG_2.jpg", "SHOT_1.png", "IMG_1.jpg", "PXL_20240610_101500000.jpg", "loose.jpg", "IMG-20230105-WA0001.jpg"],
+            vm.Photos.Select(p => p.FileName));
+    }
+
+    [UiFact]
     public async Task Sorting_moves_photos_out_of_the_Inbox_and_emptied_folders_go_to_the_trash()
     {
         var vm = await OpenAsync();
