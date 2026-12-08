@@ -237,16 +237,19 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanStart))]
     private async Task StartAsync(CancellationToken cancellationToken)
     {
-        // Removing from the source afterwards is asked for on every Start copy.
+        // Removing from the source is asked for on every Start copy. Only the selected files are removed, each one
+        // right after its own copy is verified.
         if (RemoveAfterCopy && !_copyConfirmed)
         {
-            var name = SelectedSource!.Phone?.Name ?? SelectedSource.Label;
-            CopyConfirmationText = SelectedSource.Phone is not null
-                ? $"After copying, the files on {name} whose copies in the destination folder are verified are deleted from the phone, " +
-                  "including files copied earlier (they are read again and compared with their copies). " +
-                  "Files deleted from a phone cannot be restored. Continue?"
-                : $"After copying, the files in {SelectedSource.Folder} whose copies in the destination folder are verified are moved to the trash, " +
-                  "including files copied earlier (they are read again and compared with their copies). Continue?";
+            var selectedFiles = Files.Where(f => f.IsSelected && f.CanSelect).ToList();
+            var files = selectedFiles.Count > 0
+                ? $"the {selectedFiles.Count:N0} selected file(s) ({Formatting.FileSize(selectedFiles.Sum(f => f.Item.Size))})"
+                : "the selected files";
+            CopyConfirmationText = SelectedSource!.Phone is { } phone
+                ? $"Copy {files} and delete each one from {phone.Name} as soon as its copy is verified? " +
+                  "Files that are not selected stay on the phone. Files deleted from a phone cannot be restored."
+                : $"Copy {files} and move each one in {SelectedSource.Folder} to the trash as soon as its copy is verified? " +
+                  "Files that are not selected are left as they are.";
             IsConfirmingCopy = true;
             StatusText = "Nothing is copied or removed until you click Copy and remove.";
             return;
@@ -284,6 +287,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            // Removing needs a source that can remove files; otherwise the files are only copied, and the user is told why.
+            var removable = plan.Source as IRemovableImportSource;
+            var notRemovedBecause = !RemoveAfterCopy ? null
+                : removable is null ? "files cannot be removed from this source."
+                : removable.RemoveUnavailableReason;
+            var removeFromSource = RemoveAfterCopy && notRemovedBecause is null;
+
             IsCopying = true;
             IsProgressIndeterminate = false;
             ProgressMaximum = Math.Max(1, plan.BytesToCopy);
@@ -298,10 +308,19 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                 }
             });
 
+            var fileDone = new Progress<ImportOutcome>(outcome =>
+            {
+                if (step == _step)
+                {
+                    ShowOutcome(outcome); // each row as soon as its file is done (copied and, if asked for, removed)
+                    UpdateSummary();
+                }
+            });
+
             ImportReport report;
             try
             {
-                report = await _importer.RunAsync(plan, progress, cancellationToken);
+                report = await _importer.RunAsync(plan, progress, cancellationToken, removeFromSource, fileDone);
             }
             finally
             {
@@ -309,11 +328,10 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             }
 
             _lastReport = report;
-            ShowReport(report);
-            if (RemoveAfterCopy && !report.WasCanceled && report.StopReason is null)
+            ShowReport(report, removeFromSource ? plan.Source : null);
+            if (notRemovedBecause is not null)
             {
-                // Also after failed files: only files with verified copies are removed.
-                await RemoveCopiedAfterCopyAsync(plan.Source, StatusText, report, cancellationToken);
+                StatusText += $" No files were removed: {notRemovedBecause}";
             }
         }
         catch (Exception ex)
@@ -617,37 +635,60 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                         (p.BytesPerSecond > 0
                             ? $" · {Formatting.FileSize((long)p.BytesPerSecond)}/s · {Formatting.TimeLeft((p.TotalBytes - p.CopiedBytes) / p.BytesPerSecond)}"
                             : string.Empty) +
-                        (p.FailedFiles > 0 ? $" · {p.FailedFiles:N0} failed" : string.Empty);
+                        (p.FailedFiles > 0 ? $" · {p.FailedFiles:N0} failed" : string.Empty) +
+                        (p.RemovedFiles > 0 ? $" · {p.RemovedFiles:N0} removed from the source" : string.Empty);
         CurrentFileText = p.CurrentFile ?? string.Empty;
     }
 
-    private void ShowReport(ImportReport report)
+    /// <summary>A file's row after it was copied (or failed), and removed from the source when it was.</summary>
+    private void ShowOutcome(ImportOutcome outcome)
     {
-        var rows = Files.ToDictionary(f => f.Item.RelativePath, StringComparer.Ordinal);
+        if (Files.FirstOrDefault(f => string.Equals(f.Item.RelativePath, outcome.Item.RelativePath, StringComparison.Ordinal)) is not { } row)
+        {
+            return;
+        }
+
+        row.State = outcome switch
+        {
+            { RemovedFromSource: true } => ImportFileState.Removed,
+            { Status: ImportStatus.Copied } => ImportFileState.Copied,
+            { Status: ImportStatus.AlreadyThere } => ImportFileState.InDestination,
+            _ => ImportFileState.Failed,
+        };
+        row.FailReason = outcome.Reason;
+        row.IsSelected = outcome.Status == ImportStatus.Failed; // failed files stay selected, to try again
+    }
+
+    /// <param name="removedFrom">The source files were removed from as they were copied; null when none were to be.</param>
+    private void ShowReport(ImportReport report, IImportSource? removedFrom = null)
+    {
         foreach (var outcome in report.Outcomes)
         {
-            if (rows.TryGetValue(outcome.Item.RelativePath, out var row))
-            {
-                row.State = outcome.Status switch
-                {
-                    ImportStatus.Copied => ImportFileState.Copied,
-                    ImportStatus.AlreadyThere => ImportFileState.InDestination,
-                    _ => ImportFileState.Failed,
-                };
-                row.FailReason = outcome.Reason;
-                row.IsSelected = outcome.Status == ImportStatus.Failed; // failed files stay selected, to try again
-            }
+            ShowOutcome(outcome);
         }
 
         UpdateSummary();
+        OnSelectionChanged(null);
 
         foreach (var failed in report.Outcomes.Where(o => o.Status == ImportStatus.Failed))
         {
             AddProblem($"{failed.Item.RelativePath}: {failed.Reason}");
         }
 
+        foreach (var kept in report.Outcomes.Where(o => o.RemoveProblem is not null))
+        {
+            AddProblem($"{kept.Item.RelativePath}: {kept.RemoveProblem}");
+        }
+
+        var removed = removedFrom is null ? string.Empty
+            : $", {report.RemovedCount:N0} " + (removedFrom is IRemovableImportSource { RemovesPermanently: false }
+                ? "moved to the trash"
+                : $"deleted from {removedFrom.DisplayName}");
+        var notRemoved = report.Outcomes.Count(o => o.RemoveProblem is not null);
         var done = $"{report.CopiedCount:N0} copied" +
                    (report.AlreadyThereCount > 0 ? $", {report.AlreadyThereCount:N0} were already on the computer" : string.Empty) +
+                   removed +
+                   (notRemoved > 0 ? $", {notRemoved:N0} kept on the source (see Problems)" : string.Empty) +
                    (report.FailedCount > 0 ? $", {report.FailedCount:N0} failed" : string.Empty) + ".";
         var left = report.NotStarted + report.FailedCount;
         StatusText = report switch
@@ -657,6 +698,15 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             _ when report.FailedCount > 0 => $"Import finished: {done} Click Start copy to try the failed files again.",
             _ => $"Import finished: {done}",
         };
+
+        // Other files the destination has stay on the source; say how to free them, so nothing is removed unseen.
+        var others = Files.Count(f => f.IsDone);
+        if (removedFrom is not null && others > 0)
+        {
+            StatusText += $" {others:N0} other file(s) on the source are already in the destination folder; " +
+                          "to remove them too, click Select in destination, then Remove selected.";
+        }
+
         CurrentFileText = string.Empty;
     }
 
@@ -740,63 +790,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         };
     }
 
-    /// <summary>
-    /// After a copy with "Remove from the phone after copying": removes every file whose copy in the destination
-    /// folder is verified (copied now, or read again and compared). Files without a copy are kept.
-    /// </summary>
-    private async Task RemoveCopiedAfterCopyAsync(IImportSource source, string copyResult, ImportReport? report,
-        CancellationToken cancellationToken)
-    {
-        if (source is not IRemovableImportSource removable || removable.RemoveUnavailableReason is { } unavailable)
-        {
-            StatusText = $"{copyResult} The files were not removed: " +
-                         ((source as IRemovableImportSource)?.RemoveUnavailableReason ?? "files cannot be removed from this source.");
-            return;
-        }
-
-        try
-        {
-            IsProgressIndeterminate = true;
-            var step = ++_step;
-            var status = new Progress<string>(text =>
-            {
-                if (step == _step)
-                {
-                    StatusText = text;
-                }
-            });
-            RemovalPlan plan;
-            try
-            {
-                plan = await _remover.PlanAsync(removable, DestinationFolder, report, status, cancellationToken);
-            }
-            finally
-            {
-                _step++;
-                IsProgressIndeterminate = false;
-            }
-
-            foreach (var reason in plan.Kept)
-            {
-                AddProblem(reason);
-            }
-
-            var removed = plan.ToRemove.Count == 0
-                ? "No copied files to remove."
-                : await RunRemovalAsync(plan, cancellationToken);
-            StatusText = $"{copyResult} {removed}";
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            StatusText = $"{copyResult} Removing the copied files was canceled.";
-        }
-        catch (Exception ex)
-        {
-            StatusText = $"{copyResult} Removing the copied files failed: {ex.Message}";
-        }
-    }
-
-    /// <summary>After copying, remove the files whose copies are verified from the source; remembered.</summary>
+    /// <summary>Start copy removes each selected file from the source as soon as its copy is verified; remembered.</summary>
     [ObservableProperty]
     public partial bool RemoveAfterCopy { get; set; }
 
