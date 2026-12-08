@@ -45,7 +45,14 @@ public sealed partial class SortViewModel
 
     /// <summary>The Inbox row at the top of the tree; null when there is no import folder, or it is the library itself.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanAddInbox))]
     public partial SortFolderViewModel? Inbox { get; private set; }
+
+    /// <summary>
+    /// + Add → Inbox… is offered whenever no Inbox is shown: also when one is set but its folder does not exist (e.g.
+    /// the import folder before the first import) or is a photo folder, so another folder can always be chosen.
+    /// </summary>
+    public bool CanAddInbox => Inbox is null;
 
     /// <summary>Why the Inbox is not shown, when the user should know; null otherwise.</summary>
     [ObservableProperty]

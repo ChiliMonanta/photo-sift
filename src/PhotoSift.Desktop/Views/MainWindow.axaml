@@ -587,7 +587,7 @@
                             ToolTip.Tip="Add an Inbox (the photos to sort), a photo folder on this computer or a Google Drive folder (to sort photos into)">
                       <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
-                          <MenuItem Header="Inbox…" Command="{Binding AddInboxCommand}" IsVisible="{Binding !HasInboxFolder}"
+                          <MenuItem Header="Inbox…" Command="{Binding AddInboxCommand}" IsVisible="{Binding CanAddInbox}"
                                     ToolTip.Tip="The folder with the photos to sort, shown as one list of all its photos (also in its subfolders)" />
                           <MenuItem Header="Photo folder…" Command="{Binding AddPhotoFolderCommand}"
                                     ToolTip.Tip="A folder on this computer, shown with its subfolders, to sort photos into" />
