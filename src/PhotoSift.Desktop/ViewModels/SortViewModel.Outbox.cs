@@ -575,12 +575,14 @@ public sealed partial class SortViewModel
         var sending = copies.Where(p => p.Plan.ToSend.Count > 0).ToList();
         var leaving = copies.Sum(p => p.Plan.ToSend.Count + p.Plan.Identical.Count +
                                       p.Plan.AlreadyThere.Count(i => string.Equals(i.FoundIn, i.Request.RelativeFolder, StringComparison.OrdinalIgnoreCase)));
-        ReviewNotes.Add((moveCount > 0 ? "On this computer: the photos to move are moved into their folders first. " : "On this computer: ") +
-                        (leaving > 0
-                            ? $"after the upload, each of the {leaving:N0} photo(s) {string.Join(" or ", copies.Select(c => c.Target.DisplayName))} confirms is moved to the trash " +
-                              "(not deleted: it can be restored from the trash), together with Inbox folders this leaves empty. A photo that changed since, " +
-                              "or that cannot be confirmed, is kept."
-                            : moveCount > 0 ? "nothing is deleted." : "nothing changes."));
+        var afterwards = leaving > 0
+            ? $"after the upload, each of the {leaving:N0} photo(s) {string.Join(" or ", copies.Select(c => c.Target.DisplayName))} confirms is moved to the trash " +
+              "(not deleted: it can be restored from the trash), together with Inbox folders this leaves empty. A photo that changed since, " +
+              "or that cannot be confirmed, is kept."
+            : moveCount > 0 ? "nothing is deleted." : "nothing changes.";
+        ReviewNotes.Add(moveCount > 0
+            ? "On this computer: the photos to move are moved into their folders first. " + char.ToUpperInvariant(afterwards[0]) + afterwards[1..] // a new sentence
+            : "On this computer: " + afterwards);
 
         var uploads = string.Join(", and ", copies.Select(p => p.Plan.ToSend.Count == 0
             ? $"nothing to upload to {p.Plan.Root.DisplayPath}"

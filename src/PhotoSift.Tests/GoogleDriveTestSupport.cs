@@ -41,6 +41,9 @@ public sealed class FakeDriveApi : IDriveApi
 
     public static byte[] ThumbnailBytesFor(string id) => [1, 2, (byte)id.Length];
 
+    /// <summary>Drive's preview of a file added with contents is the file itself (for screenshots: a real picture).</summary>
+    public bool ContentsAsThumbnails { get; set; }
+
     public string AddFolder(string name, string parentId = RootId) =>
         Add(new DriveItem(NewId(), name, DriveItem.FolderMimeType, null, null, DateTime.UnixEpoch, [parentId]));
 
@@ -126,7 +129,7 @@ public sealed class FakeDriveApi : IDriveApi
             i.ThumbnailLink is { } link && DriveThumbnails.WithSize(link, 0) == DriveThumbnails.WithSize(thumbnailLink, 0));
         return RefuseThumbnails || current is null
             ? throw new DriveApiException(403, "Forbidden (simulated).")
-            : Task.FromResult(ThumbnailBytesFor(current.Id));
+            : Task.FromResult(ContentsAsThumbnails && _contents.TryGetValue(current.Id, out var contents) ? contents : ThumbnailBytesFor(current.Id));
     }
 
     /// <summary>Called before each listing (e.g. to change Drive right before it is asked).</summary>

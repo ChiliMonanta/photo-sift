@@ -1,53 +1,52 @@
 # PhotoSift
 
-**Get your photo library in order — safely.** PhotoSift copies photos and videos off your phone, finds and removes duplicate copies, helps you sort everything into folders, and backs it up to Google Drive. It never deletes a photo for good: anything you remove goes to the trash, where you can get it back.
+**Get every photo off your phone, rid of duplicates, sorted into folders and backed up to Google Drive — without ever losing one.**
 
-![Sorting photos into folders, with favorite folders and the selected photo's date, camera and place](docs/images/sort-photos.png)
+PhotoSift is a free desktop app that does it in three steps: **import** from your phone, **find duplicates**, and **organize** into folders on your computer and in Google Drive. It checks every file before it touches it, and nothing is ever deleted for good: what you remove goes to the trash.
+
+**[Download PhotoSift](https://github.com/ChiliMonanta/photo-sift/releases/latest)** for Windows, macOS or Linux — free and open source.
+
+![Organize: the Inbox, your folders and Google Drive side by side, with photos waiting to be moved and uploaded](docs/images/organize.png)
 
 _All screenshots show generated demo pictures._
 
-## What it does
+## How it works
 
-### 📱 Import from your phone
+### 1 · Import from your phone
 
-Plug in your Android phone or iPhone with a USB cable and copy its photos and videos to your computer. PhotoSift remembers what it has already copied, so the next import only takes what is new, and an interrupted copy simply continues. You can pick just some files, or a share of them spread over time. To free space on the phone, PhotoSift can remove the files it has copied — but only after checking that the copy on your computer is complete and identical.
+Plug in your Android phone or iPhone and copy its photos and videos. PhotoSift only takes what is new, picks up where an interrupted copy stopped, and can free up the phone afterwards — only for files whose copy is verified.
 
 ![Importing new photos from a phone](docs/images/import-from-phone.png)
 
-### 🔍 Find and remove duplicates
+### 2 · Find duplicates
 
-The same photo often ends up in several places: an old laptop, a phone backup, a download folder. PhotoSift scans your folders (and Google Drive) and finds files that are exactly the same, whatever their name. Tell it which folders hold your "real" library, and it marks the copies elsewhere for you — or right-click a photo to keep it and mark the rest. Nothing is deleted until you have reviewed the list, and at least one copy of every photo is always kept.
+PhotoSift finds files that are exactly the same, whatever their name, across your folders and Google Drive. Mark the folders that hold your real library, and it marks the copies elsewhere for you. You review the list before anything is moved to the trash, and one copy of every photo is always kept.
 
-![Groups of identical photos, with the copies outside the master folder marked for deletion](docs/images/find-duplicates.png)
+![Groups of identical photos, with the copies outside the master folder marked](docs/images/find-duplicates.png)
 
-### 🗂️ Sort into folders
+### 3 · Organize and back up
 
-Browse your photos as thumbnails and drag them into folders, or select them and press **Ctrl+1 … 9** to send them to your favorite folders. It works like File Explorer: click, Ctrl+click and Shift+click to select, arrow keys to move, Delete to send photos to the trash, and **Undo** if you moved something by mistake. Videos show a preview frame, and double-clicking a photo or video opens it in your usual app. An info bar shows when and where each photo was taken, with which camera, and opens the place on a map. Create, rename and move folders right in the folder tree.
+Drag photos from the Inbox onto folders on your computer or in Google Drive, or send them to a favorite with **Ctrl+1…9**. They wait in the **Outbox** until you run the queue: one review, then everything is moved and uploaded, each upload checked against the original. Uploaded photos can leave your computer to free space.
 
-### ☁️ Back up to Google Drive
-
-Your Google Drive folder sits right in the folder tree, next to the folders on your computer. Drag photos from the Inbox onto a Drive folder and they wait there in the **Outbox**, marked as not uploaded yet, until you click **Upload** — after a review of exactly what will be sent. Photos that are already in Drive are skipped — even if they have another name or sit in another folder — so nothing ends up there twice. Uploads are fast (several files at a time) and can be stopped and resumed at any time. Every uploaded file is checked against the original. Once your photos are safely in Drive, PhotoSift can move them off your computer to free space.
+![The review before anything is moved or uploaded](docs/images/organize-run-queue.png)
 
 ## Safe by design
 
-- **Nothing is deleted for good.** Removed photos go to your computer's trash or the Google Drive trash, and you can restore them. (The one exception is removing photos from a phone after copying them, since phones have no trash over USB; PhotoSift checks the copy first and always asks.)
-- **You decide.** PhotoSift suggests; nothing is removed until you confirm.
-- **It double-checks.** A file is compared by its contents right before it is removed, and anything that changed is left alone. Every upload is verified against the original.
-- **Interruptions are fine.** Copies and uploads continue where they stopped, without leaving broken or duplicate files behind.
-- **Your photos stay yours.** Photos leave your computer only when you upload them to your own Google Drive.
+- **Nothing is deleted for good** — removed files go to the trash or the Google Drive trash. (Freeing up a phone is the one exception, since phones have no trash; PhotoSift verifies the copy first and always asks.)
+- **You decide** — nothing is moved, uploaded or removed until you have reviewed it.
+- **It double-checks** — files are compared by their contents right before anything happens to them; changed files are left alone.
+- **Your photos stay yours** — they only leave your computer when you upload them to your own Google Drive.
 
 ## Download
 
-Get PhotoSift for **Windows**, **macOS** or **Linux** from the [Releases page](https://github.com/ChiliMonanta/photo-sift/releases). The apps are not code-signed yet, so your system may warn you the first time you open one; each release explains how to open it.
+Get the latest version from the **[Releases page](https://github.com/ChiliMonanta/photo-sift/releases/latest)**. No installation is needed: unzip and run. The apps are not code-signed yet, so your system may warn you the first time; the release page explains how to open it. PhotoSift tells you when a new version is out.
 
-Importing directly from a phone and Google Drive currently work on **Windows**. On macOS and Linux you can import from a folder or a memory card, and find duplicates and sort photos as usual.
+Importing straight from a phone and Google Drive currently work on **Windows**. On macOS and Linux you can import from a folder or memory card, find duplicates and organize as usual.
 
-PhotoSift is under active development. Feedback and bug reports are welcome on the [Issues page](https://github.com/ChiliMonanta/photo-sift/issues).
+Questions, bugs and ideas are welcome on the [Issues page](https://github.com/ChiliMonanta/photo-sift/issues).
 
 ## License
 
-PhotoSift is free and open source under the [MIT License](LICENSE).
+Free and open source under the [MIT License](LICENSE).
 
----
-
-**Developers:** see [docs/development.md](docs/development.md) for building, testing, releasing and setting up Google Drive access.
+<sub>Building PhotoSift yourself? See the [developer docs](docs/development.md).</sub>
