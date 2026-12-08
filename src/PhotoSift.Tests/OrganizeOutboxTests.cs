@@ -287,6 +287,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         await vm.ReviewUploadCommand.ExecuteAsync(null);
         Assert.Contains(vm.ReviewFolders, f => f.StartsWith("Move to Photos/2024/Summer (this computer) · 1 photo(s)"));
         Assert.Contains(vm.ReviewFolders, f => f.StartsWith("Upload to 2024 / Summer (Google Drive) · 1 photo(s)"));
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("On this computer: the photos to move are moved into their folders first. After the upload, each of"));
         Assert.True(File.Exists(_temp.PathOf("Inbox/Camera/same-as-beach.jpg"))); // nothing before Run
 
         await vm.StartUploadCommand.ExecuteAsync(null);

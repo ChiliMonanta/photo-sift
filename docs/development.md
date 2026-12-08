@@ -59,3 +59,11 @@ To try the packaging without releasing, run the Release workflow manually from t
 ## Screenshots
 
 The screenshots in [docs/images](images) are made with Avalonia's headless renderer from generated pictures, a demo drive letter (`P:`, a `subst` of an empty temporary folder) and a simulated Google account (`user@example.com`), so they never contain personal paths or photos.
+
+They are made by `ReadmeScreenshots` in the test project, which renders the real window. It runs only on Windows and only when `PHOTOSIFT_SCREENSHOTS` names the folder to write to (`P:` must be free); in other test runs it does nothing. To make them again, from the repository root in PowerShell:
+
+```powershell
+$env:PHOTOSIFT_SCREENSHOTS = "$PWD\docs\images"
+dotnet test src/PhotoSift.Tests --filter ReadmeScreenshots
+Remove-Item Env:PHOTOSIFT_SCREENSHOTS
+```
