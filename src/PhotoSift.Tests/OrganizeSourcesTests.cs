@@ -134,6 +134,35 @@ public sealed class OrganizeSourcesTests : IDisposable
     }
 
     [UiFact]
+    public async Task An_Inbox_that_is_set_but_not_shown_can_still_be_chosen_with_Add()
+    {
+        _importDestination = _temp.PathOf("Not imported yet"); // the import folder before the first import
+        var vm = await OpenAsync();
+        Assert.Null(vm.Inbox);
+        Assert.True(vm.CanAddInbox);
+
+        _picker.Next = [_temp.PathOf("Inbox")];
+        await vm.AddInboxCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, vm.Inbox!.PhotoCount);
+        Assert.False(vm.CanAddInbox);
+    }
+
+    [UiFact]
+    public async Task An_Inbox_that_is_a_photo_folder_can_be_changed_with_Add()
+    {
+        var vm = await OpenAsync();
+        await AddPhotoFolderAsync(vm, _picker, _temp.PathOf("Inbox"));
+        Assert.Null(vm.Inbox);
+        Assert.True(vm.CanAddInbox);
+
+        _picker.Next = [_temp.PathOf("Archive")];
+        await vm.AddInboxCommand.ExecuteAsync(null);
+
+        Assert.NotNull(vm.Inbox);
+    }
+
+    [UiFact]
     public async Task A_removed_photo_folder_leaves_its_files_and_its_favorites_come_back_with_it()
     {
         var vm = await OpenAsync();
