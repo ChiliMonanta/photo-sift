@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -114,6 +115,37 @@ public partial class MainWindow : Window
     }
 
     private SortViewModel? Sort => (DataContext as MainWindowViewModel)?.Sort;
+
+    /// <summary>Copy log in a result window: the whole log, file by file with full paths, to the clipboard.</summary>
+    private async void OnCopyLogClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button)
+        {
+            return;
+        }
+
+        var log = Equals(button.Tag, "runLog") ? Sort?.RunReportLog : (DataContext as MainWindowViewModel)?.DeletionReportLog;
+        try
+        {
+            if (string.IsNullOrEmpty(log) || Clipboard is not { } clipboard)
+            {
+                button.Content = "Nothing to copy";
+            }
+            else
+            {
+                await clipboard.SetTextAsync(log);
+                button.Content = "Copied ✓";
+            }
+        }
+        catch (Exception ex)
+        {
+            button.Content = "Could not copy";
+            ToolTip.SetTip(button, ex.Message);
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        button.Content = "Copy log";
+    }
 
     /// <summary>The button to focus when a part of the queue dialog opens, or null.</summary>
     private Button? RunDialogFocus(SortViewModel sort, string? property) => property switch

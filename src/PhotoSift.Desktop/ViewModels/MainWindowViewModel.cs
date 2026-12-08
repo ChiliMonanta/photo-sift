@@ -556,7 +556,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnPendingDriveTextChanged(string value) => OnPropertyChanged(nameof(HasPendingDrive));
 
-    public ObservableCollection<string> DeletionReportLines { get; } = [];
+    /// <summary>The result's problems by kind (not file by file): how many, why, where they are now.</summary>
+    public ObservableCollection<ProblemGroup> DeletionReportProblems { get; } = [];
+
+    /// <summary>The result file by file, with full paths: what Copy log copies.</summary>
+    [ObservableProperty]
+    public partial string DeletionReportLog { get; private set; } = string.Empty;
+
+    private static readonly ProblemKind SkippedFiles = new(n => $"{n:N0} file(s) were skipped and left where they are",
+        "Scan again to see them as they are now.");
+
+    private static readonly ProblemKind FailedFiles = new(n => $"{n:N0} file(s) could not be moved to the trash",
+        "They are left where they are. Scan again and try again.");
+
+    private static readonly ProblemKind KeptFolders = new(n => $"{n:N0} folder(s) left empty were not moved to the trash",
+        "They are still there. No file is affected.");
 
     public bool CanReviewDeletion => CurrentScan is { IsComplete: true } && MarkedCount > 0 && IsIdle();
 
@@ -623,7 +637,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var report = await Task.Run(() => _deleter.MoveToTrashAsync(scan, entries.Select(e => e.Path), progress, cancellationToken, MasterFolders.ToList()));
             var byPath = entries.ToDictionary(e => e.Path, PathUtil.Comparer);
 
-            DeletionReportLines.Clear();
+            var log = new ResultLog();
             foreach (var outcome in report.Outcomes)
             {
                 if (outcome.Status == DeletionStatus.MovedToTrash && byPath.TryGetValue(outcome.Path, out var entry))
@@ -632,18 +646,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     entry.IsTrashed = true;
                 }
 
-                DeletionReportLines.Add(outcome.Status switch
+                switch (outcome.Status)
                 {
-                    DeletionStatus.MovedToTrash => $"Moved to trash: {outcome.DisplayPath}",
-                    DeletionStatus.Skipped => $"Skipped: {outcome.DisplayPath} — {outcome.Reason}",
-                    _ => $"Failed: {outcome.DisplayPath} — {outcome.Reason}",
-                });
+                    case DeletionStatus.MovedToTrash:
+                        log.Count("Moved to trash", $"Moved to trash: {outcome.DisplayPath}");
+                        break;
+                    case DeletionStatus.Skipped:
+                        log.Problem(SkippedFiles, outcome.DisplayPath, outcome.Reason ?? "Unknown reason");
+                        break;
+                    default:
+                        log.Problem(FailedFiles, outcome.DisplayPath, outcome.Reason ?? "Unknown reason");
+                        break;
+                }
             }
 
             foreach (var problem in report.FolderProblems)
             {
-                DeletionReportLines.Add(problem);
+                var parts = problem.Split(" (folder): ", 2); // "Camera (folder): kept, because …"
+                log.Problem(KeptFolders, parts.Length == 2 ? parts[0] : null, parts[^1]);
             }
+
+            ShowDeletionProblems(log);
 
             DeletionReportSummary = (cancellationToken.IsCancellationRequested ? "Canceled: " : string.Empty) +
                 $"{report.MovedToTrashCount:N0} moved to trash, {report.SkippedCount:N0} skipped, {report.FailedCount:N0} failed." +
@@ -653,9 +676,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            DeletionReportLines.Clear();
-            DeletionReportLines.Add(ex.Message);
-            DeletionReportSummary = "Deletion failed. No further files were processed.";
+            var log = new ResultLog();
+            log.Note(ex.Message);
+            ShowDeletionProblems(log);
+            DeletionReportSummary = $"Deletion failed: {ex.Message} No further files were processed.";
             StatusText = DeletionReportSummary;
         }
         finally
@@ -670,6 +694,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [RelayCommand]
     private void CloseDeletionReport() => IsShowingDeletionReport = false;
+
+    private void ShowDeletionProblems(ResultLog log)
+    {
+        DeletionReportProblems.Clear();
+        foreach (var group in log.Groups())
+        {
+            DeletionReportProblems.Add(group);
+        }
+
+        DeletionReportLog = log.LogText;
+    }
 
     // ---- Helpers -------------------------------------------------------------
 

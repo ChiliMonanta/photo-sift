@@ -474,8 +474,9 @@ public sealed partial class SortViewModel
         catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException)
         {
             StatusText = $"The queue could not be prepared: {ex.Message}";
-            RunReportLines.Clear();
-            ShowRunReport(StatusText);
+            var failed = new ResultLog();
+            failed.Note(StatusText);
+            ShowRunReport(failed);
         }
         finally
         {
@@ -602,6 +603,15 @@ public sealed partial class SortViewModel
         OnPropertyChanged(nameof(HasProblems));
         StartRun();
         IsReviewingUpload = false; // after StartRun: the dialog stays open, now with the progress
+        foreach (var (target, plan) in plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Copy))
+        {
+            foreach (var problem in plan.Problems) // shown in the review; in the result too
+            {
+                ReportProblem(NotUploaded, problem.Request.LocalPath, problem.Reason,
+                    $"{problem.Request.LocalPath}: not {Verb(target, past: true)}: {problem.Reason}");
+            }
+        }
+
         try
         {
             var moved = await RunMovesAsync(plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Move).ToList());
@@ -612,7 +622,7 @@ public sealed partial class SortViewModel
                 if (copies.Count > 0)
                 {
                     StatusText = moved + " Nothing was uploaded.";
-                    RunReportLines.Add($"Stopped: {copies.Sum(c => c.Plan.ToSend.Count):N0} photo(s) were not uploaded; they stay in the Outbox.");
+                    _run?.Note($"Stopped: {copies.Sum(c => c.Plan.ToSend.Count):N0} photo(s) were not uploaded; they are still waiting in the Outbox.");
                 }
 
                 OutboxChanged();
@@ -695,14 +705,14 @@ public sealed partial class SortViewModel
             before += plan.ToSend.Count;
             foreach (var file in done.Moved)
             {
-                RunReportLines.Add($"Moved: {file.From} → {file.To}");
+                _run?.Count("Moved", $"Moved: {file.From} → {file.To}");
             }
         }
 
         moving = false;
         if (run.IsCancellationRequested)
         {
-            RunReportLines.Add($"Stopped: {notMoved:N0} photo(s) were not moved; they stay in the Outbox.");
+            _run?.Note($"Stopped: {notMoved:N0} photo(s) were not moved; they are still waiting in the Outbox.");
         }
 
         outbox.Remove(moved.Select(m => m.From));
@@ -710,7 +720,7 @@ public sealed partial class SortViewModel
         _lastPlacement = null;
         foreach (var problem in problems)
         {
-            AddProblem($"{problem.Path}: {problem.Reason}");
+            ReportProblem(NotMoved, problem.Path, problem.Reason, $"{problem.Path}: {problem.Reason}");
         }
 
         if (Inbox is { } inbox)
@@ -755,7 +765,8 @@ public sealed partial class SortViewModel
             var report = await Task.Run(() => target.RunAsync(plan, progress, run.Token));
             foreach (var failed in report.Outcomes.Where(o => o.Status == TransferStatus.Failed))
             {
-                AddProblem($"{failed.Item.Request.LocalPath}: not {Verb(target, past: true)}: {failed.Reason}");
+                ReportProblem(NotUploaded, failed.Item.Request.LocalPath, failed.Reason ?? "Unknown reason",
+                    $"{failed.Item.Request.LocalPath}: not {Verb(target, past: true)}: {failed.Reason}");
             }
 
             // Copied, and identical waiting photos with them: their contents are in the target now.
@@ -766,21 +777,21 @@ public sealed partial class SortViewModel
                 .Concat(identical.Select(i => (i.Request.LocalPath, i.Hash!.Value))));
             foreach (var outcome in copied)
             {
-                RunReportLines.Add($"Uploaded: {outcome.Item.Request.LocalPath} → {outcome.Destination ?? DriveFolderName(outcome.Item.Request.RelativeFolder)}");
+                _run?.Count("Uploaded", $"Uploaded: {outcome.Item.Request.LocalPath} → {outcome.Destination ?? DriveFolderName(outcome.Item.Request.RelativeFolder)}");
             }
 
             foreach (var item in identical)
             {
-                RunReportLines.Add($"Not uploaded again (identical to an uploaded photo): {item.Request.LocalPath}");
+                _run?.Count("Already in Google Drive", $"Not uploaded again (identical to an uploaded photo): {item.Request.LocalPath}");
             }
 
             if (report.WasCanceled)
             {
-                RunReportLines.Add($"Paused: {report.NotStarted:N0} photo(s) are not uploaded yet. Resume upload continues them.");
+                _run?.Note($"Paused: {report.NotStarted:N0} photo(s) are not uploaded yet. Resume upload continues them, also after restarting PhotoSift.");
             }
             else if (report.StopReason is { } stopped)
             {
-                RunReportLines.Add($"Stopped: {stopped}");
+                _run?.Note($"The upload stopped: {stopped}");
             }
             if (!report.WasCanceled && report.StopReason is null)
             {
@@ -797,7 +808,7 @@ public sealed partial class SortViewModel
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             StatusText = $"The upload failed: {ex.Message}";
-            RunReportLines.Add(StatusText);
+            _run?.Note($"{StatusText} The photos not uploaded are still waiting in the Outbox.");
         }
         finally
         {
@@ -845,7 +856,7 @@ public sealed partial class SortViewModel
         _outbox?.MarkDone(there.Select(i => (i.Request.LocalPath, i.Hash!.Value)));
         foreach (var item in there)
         {
-            RunReportLines.Add($"Already in {plan.Root.DisplayPath}, in its folder (not uploaded again): {item.Request.LocalPath}");
+            _run?.Count("Already in Google Drive", $"Already in {plan.Root.DisplayPath}, in its folder (not uploaded again): {item.Request.LocalPath}");
         }
     }
 
@@ -877,8 +888,7 @@ public sealed partial class SortViewModel
         IsBusy = true;
         Problems.Clear();
         OnPropertyChanged(nameof(HasProblems));
-        RunReportLines.Clear();
-        _logRun = true; // problems found while preparing are in the result too
+        _run = new ResultLog(); // problems found while preparing are in the result too
         IsPreparingUpload = true;
         UploadProgressText = "Preparing to resume the upload…";
         TransferPlan plan;
@@ -894,13 +904,13 @@ public sealed partial class SortViewModel
             plan = await Task.Run(() => target.PlanAsync(root, requests, status, run.Token), run.Token);
             foreach (var problem in plan.Problems)
             {
-                AddProblem($"{problem.Request.LocalPath}: {problem.Reason}");
+                ReportProblem(NotUploaded, problem.Request.LocalPath, problem.Reason, $"{problem.Request.LocalPath}: {problem.Reason}");
             }
         }
         catch (OperationCanceledException) when (run.IsCancellationRequested)
         {
             StatusText = "The upload is still paused.";
-            _logRun = false;
+            _run = null;
             IsBusy = false;
             IsPreparingUpload = false;
             return;
@@ -908,9 +918,11 @@ public sealed partial class SortViewModel
         catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException)
         {
             StatusText = $"The upload could not be resumed: {ex.Message}";
-            _logRun = false;
+            var failed = _run ?? new ResultLog();
+            _run = null;
+            failed.Note($"{StatusText} The upload is still paused.");
             IsBusy = false;
-            ShowRunReport(StatusText); // before the preparing ends, so the dialog stays open
+            ShowRunReport(failed); // before the preparing ends, so the dialog stays open
             IsPreparingUpload = false;
             return;
         }
@@ -992,29 +1004,57 @@ public sealed partial class SortViewModel
     [NotifyPropertyChangedFor(nameof(IsRunDialogVisible))]
     public partial bool IsShowingRunReport { get; private set; }
 
+    /// <summary>The key results: "Moved 12 · Uploaded 40 · Moved to the trash 38 · Problems 2".</summary>
     [ObservableProperty]
     public partial string RunReportSummary { get; private set; } = string.Empty;
 
-    /// <summary>What the run did, photo by photo, and the problems, in the order they happened.</summary>
-    public ObservableCollection<string> RunReportLines { get; } = [];
+    /// <summary>What the window says as it is: paused, stopped, failed.</summary>
+    public ObservableCollection<string> RunReportNotes { get; } = [];
+
+    /// <summary>The problems by kind (not file by file): how many, why, where they are now.</summary>
+    public ObservableCollection<ProblemGroup> RunReportProblems { get; } = [];
+
+    /// <summary>The run file by file, with full paths: what Copy log copies.</summary>
+    [ObservableProperty]
+    public partial string RunReportLog { get; private set; } = string.Empty;
+
+    /// <summary>The result names photos still in the Outbox (problems, or a stop): Show the Outbox goes there.</summary>
+    [ObservableProperty]
+    public partial bool CanShowOutboxFromReport { get; private set; }
+
+    // ---- The kinds of problem a run reports (the same text for 1 photo or 3,000) ----------
+
+    private static readonly ProblemKind NotMoved = new(n => $"{n:N0} photo(s) could not be moved",
+        "They are still waiting in the Outbox. Run the queue again to try again.");
+
+    private static readonly ProblemKind NotUploaded = new(n => $"{n:N0} photo(s) could not be uploaded",
+        "They are still waiting in the Outbox. Run the queue again to try again.");
+
+    private static readonly ProblemKind KeptOnComputer = new(n => $"{n:N0} uploaded photo(s) were kept on this computer",
+        "They are in the Outbox as ✓ Uploaded. The next run checks them again; Clear uploaded keeps them on this computer.");
+
+    private static readonly ProblemKind InboxFoldersKept = new(n => $"{n:N0} Inbox folder(s) left empty were not moved to the trash",
+        "They are still in the Inbox, empty. No photo is affected.");
+
+    /// <summary>A problem in the Problems list, and in the run's result by its kind.</summary>
+    private void ReportProblem(ProblemKind kind, string? path, string reason, string problemsText)
+    {
+        AddProblem(problemsText);
+        _run?.Problem(kind, path, reason);
+    }
 
     /// <summary>The dialog over the window: preparing, the review, the run, or its result.</summary>
     public bool IsRunDialogVisible => IsPreparingUpload || IsReviewingUpload || IsRunningQueue || IsShowingRunReport;
 
-    // Problems found during the run are in its log too.
-    private bool _logRun;
+    // What the run did, for its result; problems found while it runs are in it too.
+    private ResultLog? _run;
 
     // Stop was clicked (not Pause): the steps after are not started.
     private bool _runStopped;
 
     private void StartRun()
     {
-        if (!_logRun)
-        {
-            RunReportLines.Clear();
-        }
-
-        _logRun = true;
+        _run ??= new ResultLog(); // a resumed upload keeps what was found while preparing
         _runStopped = false;
         IsShowingRunReport = false;
         IsRunningQueue = true;
@@ -1022,20 +1062,41 @@ public sealed partial class SortViewModel
 
     private void FinishRun()
     {
-        _logRun = false;
-        ShowRunReport(StatusText);
+        var run = _run ?? new ResultLog();
+        _run = null;
+        ShowRunReport(run);
         IsRunningQueue = false;
     }
 
-    private void ShowRunReport(string summary)
+    private void ShowRunReport(ResultLog run)
     {
-        RunReportSummary = summary;
-        if (RunReportLines.Count == 0)
+        RunReportSummary = run.KeyResults("Nothing was moved, uploaded or moved to the trash.");
+        RunReportNotes.Clear();
+        foreach (var note in run.Notes)
         {
-            RunReportLines.Add("Nothing was moved, uploaded or moved to the trash.");
+            RunReportNotes.Add(note);
         }
 
+        RunReportProblems.Clear();
+        foreach (var group in run.Groups())
+        {
+            RunReportProblems.Add(group);
+        }
+
+        RunReportLog = run.LogText;
+        CanShowOutboxFromReport = OutboxFolder is not null && (run.ProblemCount > 0 || run.Notes.Count > 0);
         IsShowingRunReport = true;
+    }
+
+    /// <summary>Show the Outbox in the result: closes it and opens the Outbox, where the photos it names are.</summary>
+    [RelayCommand]
+    private void ShowOutboxFromReport()
+    {
+        IsShowingRunReport = false;
+        if (OutboxFolder is { } outbox)
+        {
+            SelectedFolder = outbox;
+        }
     }
 
     /// <summary>Shows a step of the run; with <paramref name="total"/>, its progress in photos, else (or while uploading) set by the step.</summary>
@@ -1131,21 +1192,23 @@ public sealed partial class SortViewModel
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    AddProblem($"{file.FullName}: uploaded, but it could not be read again ({ex.Message}), so it is kept on this computer.");
+                    ReportProblem(KeptOnComputer, file.FullName, $"Could not be read again ({ex.Message})",
+                        $"{file.FullName}: uploaded, but it could not be read again ({ex.Message}), so it is kept on this computer.");
                     kept++;
                     continue;
                 }
 
                 if (item.Hash is not { } confirmed || !confirmed.Equals(now))
                 {
-                    AddProblem($"{file.FullName}: uploaded, but it changed since the upload, so it is kept on this computer.");
+                    ReportProblem(KeptOnComputer, file.FullName, "Changed since the upload",
+                        $"{file.FullName}: uploaded, but it changed since the upload, so it is kept on this computer.");
                     kept++;
                     continue;
                 }
 
                 if (await target.VerifyStillThereAsync(root, item.RelativeFolder, now, CancellationToken.None) is { } why)
                 {
-                    AddProblem($"{file.FullName}: {why} It is kept on this computer.");
+                    ReportProblem(KeptOnComputer, file.FullName, why, $"{file.FullName}: {why} It is kept on this computer.");
                     kept++;
                     continue;
                 }
@@ -1157,16 +1220,17 @@ public sealed partial class SortViewModel
             outbox.Remove(report.Trashed);
             foreach (var path in report.Trashed)
             {
-                RunReportLines.Add($"Moved to the trash on this computer: {path}");
+                _run?.Count("Moved to the trash", $"Moved to the trash on this computer: {path}");
             }
 
             if (stopped > 0)
             {
-                RunReportLines.Add($"Stopped: {stopped:N0} uploaded photo(s) were not checked and stay on this computer (in the Outbox, as Uploaded).");
+                _run?.Note($"Stopped: {stopped:N0} uploaded photo(s) were not checked and stay on this computer (in the Outbox, as ✓ Uploaded).");
             }
             foreach (var problem in report.Problems)
             {
-                AddProblem($"{problem.Path}: uploaded, but not moved to the trash: {problem.Reason}");
+                ReportProblem(KeptOnComputer, problem.Path, $"Not moved to the trash: {problem.Reason}",
+                    $"{problem.Path}: uploaded, but not moved to the trash: {problem.Reason}");
                 kept++;
             }
 
@@ -1182,7 +1246,7 @@ public sealed partial class SortViewModel
         catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
             var text = $"The uploaded photos could not be moved to the trash, so they are kept on this computer: {ex.Message}";
-            RunReportLines.Add(text);
+            _run?.Note($"{text} They are in the Outbox as ✓ Uploaded.");
             return text;
         }
     }
