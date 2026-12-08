@@ -34,8 +34,9 @@ public interface IImportSource : IDisposable
 }
 
 /// <summary>
-/// A source that files can be removed from after they were copied (the "Remove copied files" button).
-/// Only <see cref="CopiedFilesRemover"/> uses it, and only for files whose copies it verified.
+/// A source that files can be removed from after they were copied. Only <see cref="PhotoImporter"/> (each selected
+/// file right after its copy is verified) and <see cref="CopiedFilesRemover"/> (Remove selected) use it, and only for
+/// files with a verified copy.
 /// </summary>
 public interface IRemovableImportSource : IImportSource
 {
@@ -116,7 +117,8 @@ public sealed record ImportProgress(
     long TotalBytes,
     long CopiedBytes,
     string? CurrentFile,
-    double BytesPerSecond)
+    double BytesPerSecond,
+    int RemovedFiles = 0)
 {
     public int FilesLeft => TotalFiles - CopiedFiles - FailedFiles;
 }
@@ -138,6 +140,12 @@ public sealed record ImportOutcome(ImportItem Item, ImportStatus Status, string?
 
     /// <summary>The MD5 of the data read from the source, which the copy on disk matched; null when it failed.</summary>
     public string? Md5 { get; init; }
+
+    /// <summary>Removed from the source right after its copy was verified (when the import removes files).</summary>
+    public bool RemovedFromSource { get; init; }
+
+    /// <summary>Copied, but could not be removed from the source: why (it is still there); null otherwise.</summary>
+    public string? RemoveProblem { get; init; }
 }
 
 public sealed class ImportReport(IReadOnlyList<ImportOutcome> outcomes, bool wasCanceled, string? stopReason, int notStarted)
@@ -157,4 +165,7 @@ public sealed class ImportReport(IReadOnlyList<ImportOutcome> outcomes, bool was
     public int AlreadyThereCount => Outcomes.Count(o => o.Status == ImportStatus.AlreadyThere);
 
     public int FailedCount => Outcomes.Count(o => o.Status == ImportStatus.Failed);
+
+    /// <summary>Files removed from the source right after their copies were verified.</summary>
+    public int RemovedCount => Outcomes.Count(o => o.RemovedFromSource);
 }

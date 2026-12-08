@@ -195,9 +195,12 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         using var vm = await PhoneTabAsync();
         vm.RemoveAfterCopy = true;
 
+        await vm.CheckCommand.ExecuteAsync(null);
         await vm.StartCommand.ExecuteAsync(null);
         Assert.True(vm.IsConfirmingCopy);
-        Assert.Contains("deleted from the phone", vm.CopyConfirmationText);
+        Assert.StartsWith("Copy the 3 selected file(s) (", vm.CopyConfirmationText);
+        Assert.Contains("delete each one from Pixel 8 as soon as its copy is verified", vm.CopyConfirmationText);
+        Assert.Contains("Files that are not selected stay on the phone.", vm.CopyConfirmationText);
         Assert.Contains("cannot be restored", vm.CopyConfirmationText);
         Assert.False(File.Exists(Copy("IMG_1.jpg")));
 
@@ -208,7 +211,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         await vm.StartCommand.ExecuteAsync(null);
         await vm.ConfirmCopyCommand.ExecuteAsync(null);
 
-        Assert.Equal("Import finished: 3 copied. 3 file(s) deleted from Pixel 8.", vm.StatusText);
+        Assert.Equal("Import finished: 3 copied, 3 deleted from Pixel 8.", vm.StatusText);
         Assert.True(File.Exists(Copy("IMG_1.jpg")));
         Assert.Empty(_phone.Paths);
         Assert.All(vm.Files, f => Assert.Equal("Removed from source", f.StateText)); // still listed, marked
@@ -216,7 +219,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     }
 
     [Fact]
-    public async Task With_the_option_files_copied_earlier_are_deleted_too_and_new_unselected_files_are_kept()
+    public async Task With_the_option_only_the_selected_files_are_deleted_never_earlier_copies_or_unselected_files()
     {
         await ImportAllAsync();
         _phone.Add("DCIM/Camera/IMG_4.jpg", seed: 4, Taken.AddDays(1));
@@ -227,10 +230,97 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         vm.Files.Single(f => f.FileName == "IMG_4.jpg").IsSelected = false;
 
         await vm.StartCommand.ExecuteAsync(null);
+        Assert.StartsWith("Copy the 1 selected file(s) (", vm.CopyConfirmationText);
         await vm.ConfirmCopyCommand.ExecuteAsync(null);
 
-        Assert.Equal("Import finished: 1 copied. 4 file(s) deleted from Pixel 8.", vm.StatusText);
-        Assert.Equal(["DCIM/Camera/IMG_4.jpg"], _phone.Paths);
+        Assert.StartsWith("Import finished: 1 copied, 1 deleted from Pixel 8. 3 other file(s) on the source are already in the destination folder; " +
+                          "to remove them too, click Select in destination, then Remove selected.", vm.StatusText);
+        Assert.Equal(["DCIM/Camera/IMG_1.jpg", "DCIM/Camera/IMG_2.jpg", "DCIM/Camera/IMG_4.jpg", "DCIM/Camera/VID_3.mp4"], _phone.Paths);
+        Assert.Equal(ImportFileState.Removed, vm.Files.Single(f => f.FileName == "IMG_5.jpg").State);
+        Assert.Equal(ImportFileState.InDestination, vm.Files.Single(f => f.FileName == "IMG_1.jpg").State);
+    }
+
+    // ---- One file at a time --------------------------------------------------------------------
+
+    [Fact]
+    public async Task Each_file_is_removed_right_after_its_copy_is_verified_before_the_next_is_copied()
+    {
+        var plan = await _importer.PlanAsync(_phone, Destination);
+
+        var report = await _importer.RunAsync(plan, removeFromSource: true);
+
+        Assert.Equal(
+            ["read DCIM/Camera/IMG_1.jpg", "remove DCIM/Camera/IMG_1.jpg",
+             "read DCIM/Camera/IMG_2.jpg", "remove DCIM/Camera/IMG_2.jpg",
+             "read DCIM/Camera/VID_3.mp4", "remove DCIM/Camera/VID_3.mp4"],
+            _phone.Events);
+        Assert.Equal(3, report.RemovedCount);
+        Assert.Empty(_phone.Paths);
+        Assert.True(File.Exists(Copy("VID_3.mp4")));
+    }
+
+    [Fact]
+    public async Task Cancel_in_the_middle_leaves_copied_files_removed_and_the_rest_untouched()
+    {
+        using var cancel = new CancellationTokenSource();
+        _phone.OnRemove = _ => cancel.Cancel(); // Cancel is clicked while the first file is being removed
+        var plan = await _importer.PlanAsync(_phone, Destination);
+
+        var report = await _importer.RunAsync(plan, cancellationToken: cancel.Token, removeFromSource: true);
+
+        Assert.True(report.WasCanceled);
+        var removed = Assert.Single(report.Outcomes);
+        Assert.True(removed.RemovedFromSource); // the removal that had started was finished
+        Assert.True(File.Exists(Copy("IMG_1.jpg")));
+        Assert.Equal(["DCIM/Camera/IMG_2.jpg", "DCIM/Camera/VID_3.mp4"], _phone.Paths);
+        Assert.False(File.Exists(Copy("IMG_2.jpg")));
+    }
+
+    [Fact]
+    public async Task Files_that_cannot_be_removed_stay_on_the_phone_and_three_in_a_row_stop_the_import()
+    {
+        _phone.Add("DCIM/Camera/IMG_4.jpg", seed: 4, Taken.AddDays(1));
+        _phone.Disconnected = true; // reading works, removing does not
+        var plan = await _importer.PlanAsync(_phone, Destination);
+
+        var report = await _importer.RunAsync(plan, removeFromSource: true);
+
+        Assert.Equal(3, report.Outcomes.Count);
+        Assert.All(report.Outcomes, o => Assert.Contains("could not be removed from Pixel 8", o.RemoveProblem));
+        Assert.Equal(0, report.RemovedCount);
+        Assert.Contains("could not be removed from Pixel 8, so the import stopped", report.StopReason);
+        Assert.Equal(4, _phone.Paths.Count);
+        Assert.True(File.Exists(Copy("IMG_2.jpg"))); // copied all the same
+    }
+
+    [Fact]
+    public async Task A_failed_removal_is_shown_under_Problems_and_the_file_stays_selectable()
+    {
+        _phone.FailRemoveOf = "DCIM/Camera/IMG_2.jpg";
+        using var vm = await PhoneTabAsync();
+        vm.RemoveAfterCopy = true;
+        await vm.CheckCommand.ExecuteAsync(null);
+
+        await vm.StartCommand.ExecuteAsync(null);
+        await vm.ConfirmCopyCommand.ExecuteAsync(null);
+
+        Assert.StartsWith("Import finished: 3 copied, 2 deleted from Pixel 8, 1 kept on the source (see Problems).", vm.StatusText);
+        Assert.Equal(["DCIM/Camera/IMG_2.jpg"], _phone.Paths);
+        Assert.Contains(vm.Problems, p => p.StartsWith("DCIM/Camera/IMG_2.jpg: copied, but could not be removed from Pixel 8"));
+        Assert.Equal(ImportFileState.Copied, vm.Files.Single(f => f.FileName == "IMG_2.jpg").State);
+    }
+
+    [Fact]
+    public async Task Removing_needs_a_source_that_can_remove_files()
+    {
+        _temp.WriteImage("Card/IMG_1.jpg", seed: 1);
+        using var source = new FolderImportSource(_temp.PathOf("Card")); // no trash
+        var plan = await _importer.PlanAsync(source, Destination);
+        Assert.Null(plan.Problem);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _importer.RunAsync(plan, removeFromSource: true));
+        Assert.Equal(source.RemoveUnavailableReason, refused.Message);
+        Assert.False(File.Exists(_temp.PathOf("Pictures/Card/IMG_1.jpg"))); // nothing was copied either
     }
 
     [Fact]
@@ -342,6 +432,15 @@ public sealed class CopiedFilesRemoverTests : IDisposable
 
         public List<string> Paths => _files.Keys.Order(StringComparer.Ordinal).ToList();
 
+        /// <summary>"read path" and "remove path", in order.</summary>
+        public List<string> Events { get; } = [];
+
+        /// <summary>Called while a file is being removed (e.g. to click Cancel then).</summary>
+        public Action<ImportItem>? OnRemove { get; set; }
+
+        /// <summary>A file that cannot be removed (the phone refuses).</summary>
+        public string? FailRemoveOf { get; set; }
+
         public string? RemoveUnavailableReason => null;
 
         public bool RemovesPermanently => true;
@@ -372,16 +471,19 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         public Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken)
         {
             Reads.Add(item.Key);
+            Events.Add("read " + item.Key);
             return Task.FromResult<Stream>(new MemoryStream(_files[item.Key].Bytes, writable: false));
         }
 
         public Task RemoveAsync(ImportItem item, CancellationToken cancellationToken)
         {
-            if (Disconnected)
+            if (Disconnected || item.Key == FailRemoveOf)
             {
                 throw new IOException("The device is not connected (simulated).");
             }
 
+            OnRemove?.Invoke(item);
+            Events.Add("remove " + item.Key);
             _files.Remove(item.Key);
             return Task.CompletedTask;
         }

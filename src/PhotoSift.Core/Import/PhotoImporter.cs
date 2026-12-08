@@ -9,7 +9,10 @@ namespace PhotoSift.Core.Import;
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
-/// <item>Copy only: nothing on the source is changed or deleted.</item>
+/// <item>Nothing on the source is changed or deleted, unless asked for: then each file is removed from the source
+/// right after its own copy is verified, before the next file is copied. So a cancel, a pulled cable or a full disk
+/// leaves every file either on the source, or verified on the computer and removed; never removed without a copy.
+/// Only the files of the plan (the selected ones) are removed.</item>
 /// <item>Each file is written to a <c>.photosift-partial</c> file first. It gets its real name only after
 /// its size matches the source and the data on disk has the same MD5 as the data read. So an
 /// interrupted copy (cancel, crash, power loss, pulled cable) never leaves a broken file under a real name.</item>
@@ -104,12 +107,28 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
         };
     }
 
+    /// <param name="removeFromSource">
+    /// Remove each copied file from the source as soon as its copy is verified (a phone deletes it for good, a folder
+    /// moves it to the trash). The source must be an <see cref="IRemovableImportSource"/> that can remove files.
+    /// </param>
+    /// <param name="fileDone">Each file's outcome, as soon as it is done (copied and, if asked for, removed).</param>
     public async Task<ImportReport> RunAsync(
-        ImportPlan plan, IProgress<ImportProgress>? progress = null, CancellationToken cancellationToken = default)
+        ImportPlan plan, IProgress<ImportProgress>? progress = null, CancellationToken cancellationToken = default,
+        bool removeFromSource = false, IProgress<ImportOutcome>? fileDone = null)
     {
         if (plan.Problem is not null)
         {
             throw new InvalidOperationException(plan.Problem);
+        }
+
+        IRemovableImportSource? removeFrom = null;
+        if (removeFromSource)
+        {
+            removeFrom = plan.Source as IRemovableImportSource ?? throw new InvalidOperationException("Files cannot be removed from this source.");
+            if (removeFrom.RemoveUnavailableReason is { } unavailable)
+            {
+                throw new InvalidOperationException(unavailable);
+            }
         }
 
         var sourceFolder = Path.Combine(plan.DestinationRoot, SafeName(plan.Source.DisplayName));
@@ -119,6 +138,7 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
         var lastReport = TimeSpan.Zero;
         long finishedBytes = 0;
         var failuresInARow = 0;
+        var removeFailuresInARow = 0;
         var canceled = false;
         string? stopReason = null;
 
@@ -139,7 +159,8 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
                 totalBytes,
                 copied,
                 current,
-                seconds > 0.5 ? copied / seconds : 0));
+                seconds > 0.5 ? copied / seconds : 0,
+                outcomes.Count(o => o.RemovedFromSource)));
         }
 
         foreach (var item in plan.ToCopy)
@@ -164,8 +185,28 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
                 break;
             }
 
+            if (removeFrom is not null && outcome.Status != ImportStatus.Failed)
+            {
+                // The copy is verified: remove this file now, before the next one is copied. A removal that has
+                // started is finished even when Cancel is clicked, so the file's state is always known.
+                outcome = await RemoveCopiedAsync(removeFrom, outcome).ConfigureAwait(false);
+            }
+
             outcomes.Add(outcome);
             finishedBytes += item.Size;
+            fileDone?.Report(outcome);
+
+            if (outcome.RemoveProblem is not null && ++removeFailuresInARow >= MaxFailuresInARow)
+            {
+                stopReason = $"{MaxFailuresInARow} files in a row were copied but could not be removed from {plan.Source.DisplayName}, " +
+                             "so the import stopped. Check that the phone is connected and unlocked, then continue the import.";
+                break;
+            }
+
+            if (outcome.RemovedFromSource)
+            {
+                removeFailuresInARow = 0;
+            }
 
             if (outcome.Status != ImportStatus.Failed)
             {
@@ -189,6 +230,42 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
 
         Report(null, 0, force: true);
         return new ImportReport(outcomes, canceled, stopReason, plan.ToCopy.Count - outcomes.Count);
+    }
+
+    /// <summary>
+    /// Removes a file whose copy was just verified from the source. The copy must still be there with its size; a
+    /// file copied now is first made durable (its new name too), so a power cut right after cannot lose it.
+    /// </summary>
+    private static async Task<ImportOutcome> RemoveCopiedAsync(IRemovableImportSource source, ImportOutcome outcome)
+    {
+        var item = outcome.Item;
+        try
+        {
+            var copy = new FileInfo(outcome.DestinationPath!);
+            if (!copy.Exists || copy.Length != item.Size)
+            {
+                return outcome with { RemoveProblem = $"its copy at {outcome.DestinationPath} changed or is gone, so it is kept on {source.DisplayName}." };
+            }
+
+            if (outcome.Status == ImportStatus.Copied)
+            {
+                MakeDurable(copy.FullName);
+            }
+
+            await source.RemoveAsync(item, CancellationToken.None).ConfigureAwait(false);
+            return outcome with { RemovedFromSource = true };
+        }
+        catch (Exception ex)
+        {
+            return outcome with { RemoveProblem = $"copied, but could not be removed from {source.DisplayName}: {ex.Message}" };
+        }
+    }
+
+    /// <summary>Writes the file and its entry (the rename) to the disk, not only to the OS cache.</summary>
+    private static void MakeDurable(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+        file.Flush(flushToDisk: true);
     }
 
     /// <summary>

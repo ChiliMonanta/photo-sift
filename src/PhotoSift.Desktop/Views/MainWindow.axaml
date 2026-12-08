@@ -269,8 +269,8 @@
                 </StackPanel>
               </DockPanel>
               <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}"
-                        Content="Remove from the phone after copying (only files whose copy in the destination folder is verified)"
-                        ToolTip.Tip="After copying, files whose copies in the destination folder are verified are deleted from the phone (for good: phones have no trash), or moved to the trash for a folder or memory card. Files copied earlier are read again and compared with their copies. You are asked first." />
+                        Content="Remove each selected file from the phone once its copy is verified"
+                        ToolTip.Tip="Start copy deletes each selected file from the phone right after its copy in the destination folder is verified (for good: phones have no trash), or moves it to the trash for a folder or memory card. Files that are not selected are never touched. You are asked first." />
               <!-- Removing the selected files from the phone: asked first, deleted for good -->
               <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingRemoveSelected}">
                 <DockPanel>
