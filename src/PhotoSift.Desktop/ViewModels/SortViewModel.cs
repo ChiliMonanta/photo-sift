@@ -3,6 +3,7 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PhotoSift.Core;
+using PhotoSift.Core.GoogleDrive;
 using PhotoSift.Core.Import;
 using PhotoSift.Core.Organize;
 using PhotoSift.Core.Scanning;
@@ -575,14 +576,19 @@ public sealed partial class SortViewModel : ObservableObject
     /// </summary>
     public async Task OpenPhotoAsync(SortPhotoViewModel? photo)
     {
-        if (photo is null || _launcher is null)
+        if (photo is null)
         {
             return;
         }
 
         if (photo.IsDriveOnly)
         {
-            StatusText = $"\"{photo.FileName}\" is only in Google Drive, so it cannot be opened from here.";
+            await OpenInDriveAsync(photo);
+            return;
+        }
+
+        if (_launcher is null)
+        {
             return;
         }
 
@@ -608,6 +614,34 @@ public sealed partial class SortViewModel : ObservableObject
         {
             StatusText = $"\"{photo.FileName}\" could not be opened" +
                          (problem is null ? ". Is there an app set for this file type?" : $": {problem}");
+        }
+    }
+
+    /// <summary>
+    /// A photo or video only in Google Drive opens on its own page on drive.google.com in the web browser (shown
+    /// large, or played), with the signed-in account. Nothing is downloaded to this computer.
+    /// </summary>
+    private async Task OpenInDriveAsync(SortPhotoViewModel photo)
+    {
+        var account = _drive?.Session.Account;
+        var email = account is not null && DriveLocations.TryParse(photo.Path, out var owner, out _, out _) && owner == account.PermissionId
+            ? account.Email
+            : null; // another account's file: the browser picks the account
+        if (DriveLocations.WebPage(photo.Path, email) is not { } page)
+        {
+            StatusText = $"\"{photo.FileName}\" could not be opened: it is not a file in Google Drive.";
+            return;
+        }
+
+        try
+        {
+            StatusText = _openLink is not null && await _openLink(page)
+                ? $"Opened \"{photo.FileName}\" in Google Drive in the web browser."
+                : $"\"{photo.FileName}\" could not be opened in the web browser.";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"\"{photo.FileName}\" could not be opened in the web browser: {ex.Message}";
         }
     }
 
@@ -1470,11 +1504,13 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
 
     public bool IsDriveOnly => DriveFile is not null;
 
-    /// <summary>A video on this computer: its play button plays it in the system's video player.</summary>
-    public bool CanPlay => IsVideo && !IsDriveOnly;
+    /// <summary>A video: its play button plays it, on this computer in the system's video player, in Google Drive in the web browser.</summary>
+    public bool CanPlay => IsVideo;
 
     /// <summary>The play button's tooltip.</summary>
-    public string PlayToolTip => CanPlay ? "Play in your video player" : "A video in Google Drive: play it there";
+    public string PlayToolTip => !IsVideo ? string.Empty
+        : IsDriveOnly ? "Play in Google Drive (opens in your web browser)"
+        : "Play in your video player";
 
     /// <summary>A video's length on its play button ("0:12"); empty until read, or when it is not known.</summary>
     [ObservableProperty]
@@ -1593,7 +1629,7 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
             : result.Problem ?? "No preview";
         HasThumbnail = result.Bitmap is not null;
         Thumbnail = result.Bitmap;
-        if (CanPlay)
+        if (IsVideo && !IsDriveOnly) // the header is read from the file on this computer
         {
             DurationText = await Task.Run(() => DurationOf(Path));
         }

@@ -59,6 +59,9 @@ public sealed class OrganizeOutboxTests : IDisposable
 
     private string Fresh => _temp.PathOf("Inbox/Camera/fresh.jpg");
 
+    // Links opened in the web browser.
+    private readonly List<Uri> _openedLinks = [];
+
     /// <summary>The upload's request size; small, so a test photo takes a few requests and can be paused halfway.</summary>
     private const int Chunk = 256 * 1024;
 
@@ -67,6 +70,11 @@ public sealed class OrganizeOutboxTests : IDisposable
         _settings.Values["sort.library"] = _temp.PathOf("Photos");
         var choice = new DriveFolderChoice(_api.Account.PermissionId, _photosId, "My Drive/Photos");
         var vm = new SortViewModel(new PhotoSorter(_trash), _picker, new ThumbnailLoader(), _settings,
+            openLink: link =>
+            {
+                _openedLinks.Add(link);
+                return Task.FromResult(true);
+            },
             inboxFolder: () => _temp.PathOf("Inbox"),
             drive: new OrganizeDrive(_session, new Md5FileHasher(), _ => Task.FromResult<DriveFolderChoice?>(choice),
                 new GoogleDriveStorageTarget(_session, new DriveUploader(_journal, chunkSize: Chunk), () => _temp.PathOf("Photos"))));
@@ -128,6 +136,21 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.True(beach.IsDriveOnly);
         beach.IsSelected = true;
         Assert.False(beach.IsSelected); // read-only here
+    }
+
+    [UiFact]
+    public async Task A_photo_or_video_only_in_Drive_opens_on_its_Drive_page_in_the_web_browser()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, DriveFolderAt(vm, "2024/Summer"));
+        var beach = Assert.Single(vm.Photos);
+
+        await vm.OpenPhotoAsync(beach); // double-click
+
+        Assert.True(DriveLocations.TryParse(beach.Path, out _, out _, out var id));
+        var link = Assert.Single(_openedLinks);
+        Assert.Equal($"https://drive.google.com/file/d/{id}/view?authuser=user%40example.com", link.AbsoluteUri);
+        Assert.StartsWith("Opened \"beach.jpg\" in Google Drive", vm.StatusText);
     }
 
     [UiFact]
