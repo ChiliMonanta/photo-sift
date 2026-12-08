@@ -1202,8 +1202,8 @@ public sealed partial class SortViewModel : ObservableObject
         try
         {
             var files = await Task.Run(() => (folder.IsInbox
-                    // The Inbox: all its photos, also in subfolders, newest taken first.
-                    ? NewestTakenFirst(UnplacedInboxFiles(folder.Path), () => load != _photoLoad)
+                    // The Inbox: all its photos, also in subfolders, oldest taken first (read like a book).
+                    ? OldestTakenFirst(UnplacedInboxFiles(folder.Path), () => load != _photoLoad)
                     : new DirectoryInfo(folder.Path).EnumerateFiles()
                         .Where(f => f.LinkTarget is null && !f.Attributes.HasFlag(FileAttributes.Hidden) && MediaFormats.IsSupported(f.Name))
                         .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -1227,12 +1227,12 @@ public sealed partial class SortViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Photos and videos by when they were taken, newest first: from their contents (EXIF, a video's creation time),
+    /// Photos and videos by when they were taken, oldest first: from their contents (EXIF, a video's creation time),
     /// else a date in the file name, else the modified date (which is often when a file was copied or edited, so
     /// ordering by it alone mixes photos up). Taken at the same time: by file name. Read each time, never cached.
     /// </summary>
     /// <param name="stale">True once another folder is shown: the rest is not read (the order no longer matters).</param>
-    private static IEnumerable<FileInfo> NewestTakenFirst(IEnumerable<FileInfo> files, Func<bool>? stale = null)
+    private static IEnumerable<FileInfo> OldestTakenFirst(IEnumerable<FileInfo> files, Func<bool>? stale = null)
     {
         var taken = new List<(FileInfo File, DateTime Taken)>();
         foreach (var file in files)
@@ -1257,7 +1257,7 @@ public sealed partial class SortViewModel : ObservableObject
             taken.Add((file, when));
         }
 
-        return taken.OrderByDescending(t => t.Taken)
+        return taken.OrderBy(t => t.Taken)
             .ThenBy(t => t.File.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(t => t.File);
     }

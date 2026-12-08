@@ -78,13 +78,13 @@ public sealed class OrganizeInboxTests : IDisposable
     }
 
     [UiFact]
-    public async Task Selecting_the_Inbox_shows_all_its_photos_newest_first()
+    public async Task Selecting_the_Inbox_shows_all_its_photos_oldest_first()
     {
         var vm = await OpenAsync();
 
         await SelectInboxAsync(vm);
 
-        Assert.Equal(["IMG_2.jpg", "SHOT_1.png", "IMG_1.jpg", "loose.jpg"], vm.Photos.Select(p => p.FileName));
+        Assert.Equal(["loose.jpg", "IMG_1.jpg", "SHOT_1.png", "IMG_2.jpg"], vm.Photos.Select(p => p.FileName));
     }
 
     [UiFact]
@@ -103,7 +103,7 @@ public sealed class OrganizeInboxTests : IDisposable
 
         // Photos with no date in their contents or name go by their modified date (IMG_2: 2025-03, IMG_1: 2025-01).
         Assert.Equal(
-            ["PXL_20250610_101500000.jpg", "IMG_2.jpg", "SHOT_1.png", "IMG_1.jpg", "PXL_20240610_101500000.jpg", "loose.jpg", "IMG-20230105-WA0001.jpg"],
+            ["IMG-20230105-WA0001.jpg", "loose.jpg", "PXL_20240610_101500000.jpg", "IMG_1.jpg", "SHOT_1.png", "IMG_2.jpg", "PXL_20250610_101500000.jpg"],
             vm.Photos.Select(p => p.FileName));
     }
 
@@ -124,7 +124,7 @@ public sealed class OrganizeInboxTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Pictures/Photos/2025/Trips/IMG_1.jpg")));
         Assert.True(File.Exists(_temp.PathOf("Pictures/Photos/2025/Trips/IMG_2.jpg")));
         Assert.Equal(2, vm.Inbox!.PhotoCount);
-        Assert.Equal(["SHOT_1.png", "loose.jpg"], vm.Photos.Select(p => p.FileName));
+        Assert.Equal(["loose.jpg", "SHOT_1.png"], vm.Photos.Select(p => p.FileName));
 
         // Camera is empty now and goes; DCIM still holds Screenshots, and the Inbox folder itself always stays.
         Assert.Equal([_temp.PathOf("Pictures/Pixel 8/DCIM/Camera")], _trash.Trashed);
