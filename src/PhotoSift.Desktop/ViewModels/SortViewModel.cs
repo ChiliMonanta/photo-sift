@@ -324,6 +324,8 @@ public sealed partial class SortViewModel : ObservableObject
             return;
         }
 
+        OnPropertyChanged(nameof(CanSortByDateShown));
+
         if (newValue is { IsNew: true })
         {
             // A new folder's row (not created yet) is never shown as a folder; stay where we were.
@@ -1325,6 +1327,7 @@ public sealed partial class SortViewModel : ObservableObject
         // The same folder, also when its row was built again (Drive folders are, after placing photos).
         MoveTarget = target is null ? null : AllFolders.FirstOrDefault(f => PathUtil.Comparer.Equals(f.Path, target.Path));
         ResolveFavorites();
+        UpdateSortByDateTargets();
 
         void AddWithChildren(SortFolderViewModel folder)
         {

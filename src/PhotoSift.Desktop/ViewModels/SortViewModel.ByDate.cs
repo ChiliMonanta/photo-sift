@@ -1,0 +1,187 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.Input;
+using PhotoSift.Core;
+using PhotoSift.Core.Metadata;
+using PhotoSift.Core.Sorting;
+using PhotoSift.Core.Storage;
+
+namespace PhotoSift.Desktop.ViewModels;
+
+/// <summary>A folder "Sort by date into…" can sort into: a photo folder on this computer, or the Google Drive folder.</summary>
+public sealed record SortByDateTarget(string Label, IAsyncRelayCommand Command);
+
+/// <summary>
+/// Sort by date into…: queues the Inbox's photos (the selected ones, or all) for a folder per month below a photo
+/// folder or the Drive folder, "2024/202406", by when each was taken. Like any sorting it only queues: nothing is
+/// moved or uploaded until the queue runs. Month folders that are there already are used (never a second one with
+/// the same name); missing ones are created on this computer, and planned in Google Drive (created on upload).
+/// Photos without a reliable capture time (only the modified date) stay in the Inbox.
+/// </summary>
+public sealed partial class SortViewModel
+{
+    /// <summary>The folder a photo taken at <paramref name="taken"/> goes in, below the chosen folder: "2024/202406".</summary>
+    public static string DateFolder(DateTime taken) =>
+        taken.ToString("yyyy", CultureInfo.InvariantCulture) + "/" + taken.ToString("yyyyMM", CultureInfo.InvariantCulture);
+
+    /// <summary>The folders photos can be sorted by date into (the photo folders, and the Drive folder when there is one).</summary>
+    public ObservableCollection<SortByDateTarget> SortByDateTargets { get; } = [];
+
+    /// <summary>"Sort by date into…" is offered on the Inbox, when there is a folder to sort into.</summary>
+    public bool CanSortByDateShown => SelectedFolder is { IsInbox: true } && SortByDateTargets.Count > 0;
+
+    private void UpdateSortByDateTargets()
+    {
+        SortByDateTargets.Clear();
+        foreach (var root in Folders.Where(f => f is { Parent: null, IsSpecial: false }))
+        {
+            var label = root.IsDrive ? $"{DriveFolderName(root.DriveRelative)} (Google Drive)" : $"{root.Name} (this computer)";
+            SortByDateTargets.Add(new SortByDateTarget(label, new AsyncRelayCommand(() => SortByDateAsync(root))));
+        }
+
+        OnPropertyChanged(nameof(CanSortByDateShown));
+    }
+
+    /// <summary>
+    /// Queues the Inbox's selected photos (or all of them, when none is selected) for their month folder below
+    /// <paramref name="root"/>, by when they were taken.
+    /// </summary>
+    internal async Task SortByDateAsync(SortFolderViewModel root)
+    {
+        if (_outbox is not { } outbox || SelectedFolder is not { IsInbox: true } inbox || IsBusy)
+        {
+            return;
+        }
+
+        var photos = Photos.Where(p => p.IsSelected).ToList() is { Count: > 0 } selected ? selected : Photos.ToList();
+        photos = photos.Where(p => !p.IsPlaceholder && !p.IsDriveOnly).ToList();
+        if (photos.Count == 0)
+        {
+            StatusText = "There are no photos in the Inbox to sort.";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            StatusText = $"Reading when {photos.Count:N0} photo(s) were taken…";
+            var taken = await Task.Run(() => photos.Select(p => (Photo: p, Folder: DateFolderOf(p.Path))).ToList());
+            var dated = taken.Where(t => t.Folder is not null).ToList();
+            var undated = taken.Count - dated.Count;
+            if (dated.Count == 0)
+            {
+                StatusText = $"None of the {photos.Count:N0} photo(s) has a capture date, so they stay in the Inbox. Sort them by hand.";
+                return;
+            }
+
+            var placement = dated.Select(t => (t.Photo.Path, Before: outbox.Find(t.Photo.Path))).ToList();
+            _lastMove = null;
+            var months = dated.GroupBy(t => t.Folder!, StringComparer.Ordinal).ToList();
+            var problems = new List<string>();
+            var created = 0;
+            foreach (var month in months)
+            {
+                var paths = month.Select(t => t.Photo.Path).ToList();
+                if (root.IsDrive)
+                {
+                    var folder = root.DriveRelative.Length == 0 ? month.Key : $"{root.DriveRelative}/{month.Key}";
+                    if (_listing?.Folders.ContainsKey(folder) != true)
+                    {
+                        outbox.AddPlannedFolder(DriveStorageRoot!, folder); // created in Drive on upload, once
+                    }
+
+                    outbox.Place(paths, DriveStorageRoot!, folder);
+                }
+                else
+                {
+                    try
+                    {
+                        var (path, made) = EnsureLocalFolder(root.Path, month.Key);
+                        created += made;
+                        var target = LocalRootFor(path);
+                        outbox.Place(paths, target, StoragePaths.RelativeFolderOf(target.RootId, path));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                    {
+                        problems.Add($"{month.Key}: the folder could not be created ({ex.Message}); its {paths.Count:N0} photo(s) stay in the Inbox.");
+                        placement.RemoveAll(p => paths.Contains(p.Path, PathUtil.Comparer));
+                    }
+                }
+            }
+
+            foreach (var problem in problems)
+            {
+                AddProblem(problem);
+            }
+
+            _lastPlacement = placement.Count > 0 ? placement : null; // Undo last move takes them out of the Outbox again
+            OutboxChanged();
+            if (created > 0)
+            {
+                await LoadTreeAsync(inbox.Path, keepStatus: true); // the new month folders, with their queued photos
+                if (Inbox is { } shown && !ReferenceEquals(SelectedFolder, shown))
+                {
+                    SelectedFolder = shown; // stay in the Inbox, with the photos left to sort
+                }
+
+                await PhotosTask;
+            }
+            else
+            {
+                PhotosTask = LoadPhotosAsync(SelectedFolder);
+                await PhotosTask;
+            }
+
+            var queued = placement.Count;
+            var where = root.IsDrive ? $"\"{DriveFolderName(root.DriveRelative)}\" in Google Drive" : $"\"{root.Name}\"";
+            StatusText = $"Queued {queued:N0} photo(s) into {months.Count:N0} month folder(s) in {where}. " +
+                         (root.IsDrive ? "Nothing is uploaded until you run the queue." : "Nothing is moved until you run the queue.") +
+                         (undated > 0 ? $" {undated:N0} photo(s) have no capture date and stay in the Inbox; sort them by hand." : string.Empty) +
+                         (problems.Count > 0 ? " Some month folders could not be created; see Problems." : string.Empty);
+        }
+        finally
+        {
+            IsBusy = false;
+            UpdateSelection();
+        }
+    }
+
+    /// <summary>The month folder for a photo, or null when it has no reliable capture time (only its modified date).</summary>
+    private static string? DateFolderOf(string path)
+    {
+        try
+        {
+            return MediaMetadataReader.GetCaptureTime(path) is { IsUncertain: false } taken ? DateFolder(taken.DateTime) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null; // unreadable now: it stays in the Inbox
+        }
+    }
+
+    /// <summary>
+    /// The folder <paramref name="relative"/> ("2024/202406") below <paramref name="root"/>: each part is used when it is
+    /// there (whatever its case), and created when not. Returns its path and how many folders were created.
+    /// </summary>
+    private (string Path, int Created) EnsureLocalFolder(string root, string relative)
+    {
+        var path = root;
+        var created = 0;
+        foreach (var name in relative.Split('/'))
+        {
+            var existing = Directory.Exists(path)
+                ? new DirectoryInfo(path).EnumerateDirectories().FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase))
+                : null;
+            if (existing is not null)
+            {
+                path = existing.FullName;
+                continue;
+            }
+
+            path = _sorter.CreateFolder(path, name);
+            created++;
+        }
+
+        return (path, created);
+    }
+}
