@@ -238,6 +238,32 @@ public sealed class OrganizeInboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task Sort_by_date_with_the_library_inside_the_Inbox_queues_every_selected_photo()
+    {
+        foreach (var (name, seed) in new[] { ("PXL_20240601_120000000.jpg", 51), ("PXL_20240702_120000000.jpg", 52), ("PXL_20240703_120000000.jpg", 53), ("PXL_20250101_120000000.jpg", 54) })
+        {
+            _temp.WriteImage($"Pictures/Pixel 8/DCIM/Camera/{name}", seed: seed);
+        }
+
+        Directory.CreateDirectory(_temp.PathOf("Pictures/Photos/2024/202407"));
+        var vm = await OpenAsync();
+        await SelectInboxAsync(vm);
+        foreach (var photo in vm.Photos.Where(p => p.FileName.StartsWith("PXL_", StringComparison.Ordinal)))
+        {
+            photo.IsSelected = true;
+        }
+
+        await vm.SortByDateTargets.Single().Command.ExecuteAsync(null);
+
+        Assert.StartsWith("Queued 4 photo(s) into 3 month folder(s)", vm.StatusText);
+        Assert.DoesNotContain(vm.Photos, p => p.FileName.StartsWith("PXL_", StringComparison.Ordinal));
+        await vm.RunQueueAsync();
+        Assert.Equal(2, Directory.GetFiles(_temp.PathOf("Pictures/Photos/2024/202407")).Length);
+        Assert.Single(Directory.GetFiles(_temp.PathOf("Pictures/Photos/2025/202501")));
+        Assert.Single(Directory.GetFiles(_temp.PathOf("Pictures/Photos/2024/202406")));
+    }
+
+    [UiFact]
     public async Task An_Inbox_inside_the_library_is_shown_only_as_the_Inbox()
     {
         _temp.WriteImage("Pictures/Photos/Import/Pixel 8/IMG_9.jpg", seed: 9);
