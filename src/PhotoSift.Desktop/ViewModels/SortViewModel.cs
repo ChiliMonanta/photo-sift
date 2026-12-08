@@ -61,6 +61,11 @@ public sealed partial class SortViewModel : ObservableObject
         _localTarget = targets?.All.FirstOrDefault(t => t.Capabilities.Mode == TransferMode.Move) ?? new LocalStorageTarget(sorter);
         _contentHasher = new Md5ContentHasher(drive?.Hasher);
         _inboxFolder = inboxFolder;
+        Problems.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasProblems));
+            OnPropertyChanged(nameof(ProblemsHeader));
+        };
         _sorter = sorter;
         _folderPicker = folderPicker;
         _thumbnails = thumbnails;
@@ -84,6 +89,13 @@ public sealed partial class SortViewModel : ObservableObject
     public ObservableCollection<string> Problems { get; } = [];
 
     public bool HasProblems => Problems.Count > 0;
+
+    /// <summary>"⚠ Problems (2)": the collapsed line, shown only when there are problems.</summary>
+    public string ProblemsHeader => $"⚠ Problems ({Problems.Count:N0})";
+
+    /// <summary>Clear on the Problems line: empties the list (nothing else changes).</summary>
+    [RelayCommand]
+    private void ClearProblems() => Problems.Clear();
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(NewFolderCommand), nameof(MoveCommand), nameof(RenameFolderCommand),

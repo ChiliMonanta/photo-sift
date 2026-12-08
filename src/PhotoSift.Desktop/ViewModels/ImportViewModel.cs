@@ -55,6 +55,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         _folderPicker = folderPicker;
         SampleKind = SampleKinds[0];
         RemoveAfterCopy = settings.GetSetting(RemoveAfterCopySetting) == "true";
+        Problems.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasProblems));
+            OnPropertyChanged(nameof(ProblemsHeader));
+        };
         DestinationFolder = settings.GetSetting(DestinationSetting)
                             ?? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures, Environment.SpecialFolderOption.Create);
     }
@@ -136,6 +141,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     public partial string CurrentFileText { get; private set; } = string.Empty;
 
     public bool HasProblems => Problems.Count > 0;
+
+    /// <summary>"⚠ Problems (2)": the collapsed line, shown only when there are problems.</summary>
+    public string ProblemsHeader => $"⚠ Problems ({Problems.Count:N0})";
+
+    /// <summary>Clear on the Problems line: empties the list (nothing else changes).</summary>
+    [RelayCommand]
+    private void ClearProblems() => Problems.Clear();
 
     // ---- Sources and destination -------------------------------------------------------
 
