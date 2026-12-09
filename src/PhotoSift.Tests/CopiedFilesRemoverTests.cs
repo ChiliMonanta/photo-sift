@@ -324,6 +324,54 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     }
 
     [Fact]
+    public async Task Copying_runs_in_a_dialog_that_shows_the_result_until_Close()
+    {
+        _phone.FailRemoveOf = "DCIM/Camera/IMG_2.jpg";
+        using var vm = await PhoneTabAsync();
+        vm.RemoveAfterCopy = true;
+        await vm.CheckCommand.ExecuteAsync(null);
+        var seen = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ImportViewModel.IsCopying) && vm.IsCopying)
+            {
+                seen.Add($"{vm.IsRunDialogVisible} {vm.RunTitle}");
+            }
+        };
+
+        await vm.StartCommand.ExecuteAsync(null);
+        await vm.ConfirmCopyCommand.ExecuteAsync(null);
+
+        Assert.Equal(["True Copying from Pixel 8, removing each file once its copy is verified"], seen); // open while it runs
+        Assert.True(vm.IsRunDialogVisible); // then the result
+        Assert.True(vm.IsShowingResult);
+        Assert.Equal("Import result", vm.ResultTitle);
+        Assert.StartsWith("Import finished: 3 copied, 2 deleted from Pixel 8", vm.StatusText);
+        Assert.Contains(vm.RunProblems, p => p.StartsWith("DCIM/Camera/IMG_2.jpg: copied, but could not be removed"));
+
+        vm.CloseResultCommand.Execute(null);
+        Assert.False(vm.IsRunDialogVisible);
+        Assert.NotEmpty(vm.Problems); // still under Problems on the tab
+    }
+
+    [Fact]
+    public async Task Removing_selected_files_runs_in_the_dialog_too()
+    {
+        await ImportAllAsync();
+        using var vm = await PhoneTabAsync();
+        await vm.CheckCommand.ExecuteAsync(null);
+        vm.SelectInDestinationCommand.Execute(null);
+        vm.RemoveSelectedCommand.Execute(null);
+
+        await vm.ConfirmRemoveSelectedCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsShowingResult);
+        Assert.Equal("Remove result", vm.ResultTitle);
+        Assert.Equal("3 file(s) deleted from Pixel 8.", vm.StatusText);
+        Assert.False(vm.HasRunProblems);
+    }
+
+    [Fact]
     public async Task Start_copy_is_enabled_by_ticked_files_not_by_the_option()
     {
         using var vm = await PhoneTabAsync();
