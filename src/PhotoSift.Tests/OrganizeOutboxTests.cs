@@ -422,6 +422,29 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task A_folder_dropped_on_Drive_merges_into_the_Drive_folders_with_the_same_names()
+    {
+        // This computer: Photos/2024/Summer/{beach.jpg, new.jpg}; Drive: Photos/2024/Summer/beach.jpg (the same photo).
+        _temp.WriteImage("Photos/2024/Autumn/leaves.jpg", seed: 22);
+        var vm = await OpenAsync();
+        await SelectAsync(vm, LocalFolder(vm, "Photos"));
+
+        await vm.DropFolderAsync(LocalFolder(vm, "2024"), DriveRoot(vm));
+
+        Assert.False(DriveFolderAt(vm, "2024").IsPlanned); // the one in Drive, not a new one
+        Assert.False(DriveFolderAt(vm, "2024/Summer").IsPlanned);
+        Assert.True(DriveFolderAt(vm, "2024/Autumn").IsPlanned); // only what Drive does not have yet
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.Equal("My Drive/Photos/2024/Summer/new.jpg", _api.PathOf(_api.Find("new.jpg")!.Id));
+        Assert.Equal("My Drive/Photos/2024/Autumn/leaves.jpg", _api.PathOf(_api.Find("leaves.jpg")!.Id));
+        Assert.Single(_api.Items, i => i.Name == "beach.jpg" && !i.Trashed); // not uploaded twice
+        Assert.Single(_api.Items, i => i.IsFolder && !i.Trashed && i.Name == "2024");
+        Assert.Single(_api.Items, i => i.IsFolder && !i.Trashed && i.Name == "Summer");
+    }
+
+    [UiFact]
     public async Task Drive_folders_can_be_favorites_and_photos_go_there_with_the_shortcut()
     {
         var vm = await OpenAsync();
