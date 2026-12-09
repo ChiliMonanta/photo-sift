@@ -609,6 +609,26 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task A_photo_moved_to_a_folder_that_has_it_already_goes_to_the_trash_instead_of_becoming_a_copy()
+    {
+        _temp.WriteBytes("Inbox/Camera/beach.jpg", File.ReadAllBytes(_temp.PathOf("Photos/2024/Summer/beach.jpg")));
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.FileName == "beach.jpg")]);
+
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("1 photo(s) are not moved: their folder on this computer has a file with the same name and the same contents."));
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.Contains(_temp.PathOf("Inbox/Camera/beach.jpg"), _trash.Trashed);
+        Assert.False(File.Exists(_temp.PathOf("Photos/2024/Summer/beach (2).jpg"))); // no copy made
+        Assert.True(File.Exists(_temp.PathOf("Photos/2024/Summer/beach.jpg")));
+        Assert.Contains("1 were already in their folder (same name and contents) and went to the trash.", vm.StatusText);
+        await SelectAsync(vm, vm.OutboxFolder!);
+        Assert.Empty(vm.Photos); // out of the Outbox
+    }
+
+    [UiFact]
     public async Task An_uploaded_photo_changed_since_is_kept_on_this_computer()
     {
         _temp.WriteImage("Inbox/Camera/next.jpg", seed: 7);

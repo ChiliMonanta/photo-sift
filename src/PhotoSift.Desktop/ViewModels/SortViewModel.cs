@@ -975,7 +975,10 @@ public sealed partial class SortViewModel : ObservableObject
         var plan = await _localTarget.PlanAsync(root, files.Select(f => new TransferRequest(f, string.Empty, Approved: false)).ToList(), null,
             CancellationToken.None);
         var done = LocalStorageTarget.ToMoveReport(await _localTarget.RunAsync(plan, null, CancellationToken.None));
-        return new MoveReport(done.Moved, [.. plan.Problems.Select(p => new MoveProblem(p.Request.LocalPath, p.Reason)), .. done.Problems]);
+        return new MoveReport(done.Moved, [
+            .. plan.Problems.Select(p => new MoveProblem(p.Request.LocalPath, p.Reason)),
+            .. plan.AlreadyThere.Select(i => new MoveProblem(i.Request.LocalPath, "That folder has a file with the same name and the same contents already, so it was not moved.")),
+            .. done.Problems]);
     }
 
     /// <summary>Moves the photos of the last move back to where they were.</summary>

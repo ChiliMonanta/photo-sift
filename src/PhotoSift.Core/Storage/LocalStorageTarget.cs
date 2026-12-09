@@ -1,3 +1,4 @@
+using PhotoSift.Core.Hashing;
 using PhotoSift.Core.Sorting;
 
 namespace PhotoSift.Core.Storage;
@@ -8,9 +9,14 @@ namespace PhotoSift.Core.Storage;
 /// copied and deleted (moves to another drive are refused); a taken name gets a numbered one ("IMG_1 (2).jpg");
 /// nothing is overwritten; cached hashes follow the files; and a run can be undone with <see cref="PhotoSorter.Undo"/>
 /// (see <see cref="ToMoveReport"/>). A NAS mounted as a drive or folder is simply a local root.
+/// A photo whose folder has a file with its name and the same contents already is not moved (it would only become
+/// "IMG_1 (2).jpg", a duplicate): it is planned as <see cref="TransferPlan.AlreadyThere"/>, and
+/// <see cref="TrashAlreadyThereAsync"/> moves it to the trash after checking both files again.
 /// </summary>
-public sealed class LocalStorageTarget(PhotoSorter sorter) : IStorageTarget
+public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher = null) : IStorageTarget
 {
+    private readonly IFileHasher _hasher = hasher ?? new Md5FileHasher();
+
     public const string TargetId = "local";
 
     public string Id => TargetId;
@@ -126,34 +132,110 @@ public sealed class LocalStorageTarget(PhotoSorter sorter) : IStorageTarget
 
     /// <summary>
     /// Checks each photo as a move would, without moving anything: the file must be there, its folder must exist, it
-    /// must not be in that folder already, and the folder must be on the same drive. Contents are not compared.
+    /// must not be in that folder already, and the folder must be on the same drive. When the folder has a file with
+    /// the photo's name, their contents are compared (size, then MD5): the same photo is planned as already there.
     /// </summary>
     public Task<TransferPlan> PlanAsync(
-        StorageRoot root, IReadOnlyList<TransferRequest> requests, IProgress<string>? status, CancellationToken cancellationToken)
-    {
-        var toSend = new List<TransferItem>();
-        var problems = new List<TransferProblem>();
-        foreach (var request in requests)
+        StorageRoot root, IReadOnlyList<TransferRequest> requests, IProgress<string>? status, CancellationToken cancellationToken) =>
+        Task.Run(async () =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (WhyNot(root, request) is { } reason)
+            var toSend = new List<TransferItem>();
+            var alreadyThere = new List<TransferItem>();
+            var problems = new List<TransferProblem>();
+            foreach (var request in requests)
             {
-                problems.Add(new TransferProblem(request, reason));
-                continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (WhyNot(root, request) is { } reason)
+                {
+                    problems.Add(new TransferProblem(request, reason));
+                    continue;
+                }
+
+                var size = new FileInfo(request.LocalPath).Length;
+                try
+                {
+                    if (await SameAsInFolderAsync(root, request, cancellationToken).ConfigureAwait(false) is { } hash)
+                    {
+                        alreadyThere.Add(new TransferItem(request, size, hash, FoundIn: request.RelativeFolder));
+                        continue;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Not compared: it is moved as usual and gets a numbered name ("IMG_1 (2).jpg"); nothing is lost.
+                }
+
+                toSend.Add(new TransferItem(request, size, Hash: null));
             }
 
-            toSend.Add(new TransferItem(request, new FileInfo(request.LocalPath).Length, Hash: null));
+            return new TransferPlan
+            {
+                Root = root,
+                ToSend = toSend,
+                AlreadyThere = alreadyThere,
+                Identical = [],
+                FoldersToCreate = [],
+                Problems = problems,
+            };
+        }, cancellationToken);
+
+    /// <summary>
+    /// The MD5 of the photo when its folder has a file with its name and the same contents (another file); null when
+    /// not (no such file, another size, or other contents).
+    /// </summary>
+    private async Task<ContentHash?> SameAsInFolderAsync(StorageRoot root, TransferRequest request, CancellationToken cancellationToken)
+    {
+        if (FolderPath(root, request.RelativeFolder) is not { } folder)
+        {
+            return null;
         }
 
-        return Task.FromResult(new TransferPlan
+        var existing = new FileInfo(Path.Combine(folder, Path.GetFileName(request.LocalPath)));
+        var photo = new FileInfo(request.LocalPath);
+        if (!existing.Exists || existing.Length != photo.Length ||
+            PathUtil.Comparer.Equals(PathUtil.Normalize(existing.FullName), PathUtil.Normalize(photo.FullName)))
         {
-            Root = root,
-            ToSend = toSend,
-            AlreadyThere = [],
-            Identical = [],
-            FoldersToCreate = [],
-            Problems = problems,
-        });
+            return null;
+        }
+
+        var there = await _hasher.ComputeHashAsync(existing.FullName, cancellationToken).ConfigureAwait(false);
+        var md5 = await _hasher.ComputeHashAsync(photo.FullName, cancellationToken).ConfigureAwait(false);
+        return string.Equals(there, md5, StringComparison.OrdinalIgnoreCase) ? ContentHash.Md5(md5) : null;
+    }
+
+    /// <summary>
+    /// The photos of a plan whose folder has the same photo already (<see cref="TransferPlan.AlreadyThere"/>) go to the
+    /// trash: each only when both files are read again right before and still have the same contents; others are kept
+    /// and reported. Never deletes anything permanently.
+    /// </summary>
+    public async Task<TrashReport> TrashAlreadyThereAsync(TransferPlan plan, CancellationToken cancellationToken)
+    {
+        var trashed = new List<string>();
+        var problems = new List<MoveProblem>();
+        foreach (var item in plan.AlreadyThere)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var path = item.Request.LocalPath;
+            try
+            {
+                if (await SameAsInFolderAsync(plan.Root, item.Request, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    problems.Add(new MoveProblem(path, "The file in the folder with its name is no longer the same photo, so it is kept. Run the queue again to move it."));
+                    continue;
+                }
+
+                var info = new FileInfo(path);
+                var report = await sorter.MoveFilesToTrashAsync([new ShownFile(path, info.Length, info.LastWriteTimeUtc)], cancellationToken).ConfigureAwait(false);
+                trashed.AddRange(report.Trashed);
+                problems.AddRange(report.Problems);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                problems.Add(new MoveProblem(path, $"It could not be checked or moved to the trash, so it is kept: {ex.Message}"));
+            }
+        }
+
+        return new TrashReport(trashed, problems);
     }
 
     private static string? WhyNot(StorageRoot root, TransferRequest request)
