@@ -199,7 +199,7 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
             if (outcome.RemoveProblem is not null && ++removeFailuresInARow >= MaxFailuresInARow)
             {
                 stopReason = $"{MaxFailuresInARow} files in a row were copied but could not be removed from {plan.Source.DisplayName}, " +
-                             "so the import stopped. Check that the phone is connected and unlocked, then continue the import.";
+                             "so the import stopped. Check that the phone is connected and unlocked (a locked phone stops sending files; for long imports set Auto-Lock to Never), then continue the import.";
                 break;
             }
 
@@ -223,7 +223,7 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
             if (++failuresInARow >= MaxFailuresInARow)
             {
                 stopReason = $"{MaxFailuresInARow} files in a row could not be copied, so the import stopped. " +
-                             "Check that the phone is connected and unlocked, then continue the import.";
+                             "Check that the phone is connected and unlocked (a locked phone stops sending files; for long imports set Auto-Lock to Never), then continue the import.";
                 break;
             }
         }
