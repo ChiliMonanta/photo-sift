@@ -237,7 +237,7 @@
                             IsEnabled="{Binding IsIdle}" PlaceholderText="Click Refresh to find connected phones" />
                 </DockPanel>
                 <views:Tip Key="import.connect"
-                           Text="Android: unlock the phone and choose &quot;File transfer&quot; in the USB notification. iPhone: unlock it, tap &quot;Trust&quot;, and set Settings &gt; Photos &gt; Transfer to Mac or PC to &quot;Keep Originals&quot;." />
+                           Text="Android: unlock the phone and choose &quot;File transfer&quot; in the USB notification. iPhone: unlock it, tap &quot;Trust&quot;, and set Settings &gt; Photos &gt; Transfer to Mac or PC to &quot;Keep Originals&quot;. Keep the phone unlocked while copying: a locked phone stops sending files. For long imports, set Auto-Lock to Never (iPhone: Settings &gt; Display &amp; Brightness &gt; Auto-Lock; Android: Settings &gt; Display &gt; Screen timeout) and change it back afterwards." />
                 <TextBlock Text="{Binding PhonesUnavailableReason}" TextWrapping="Wrap" Foreground="IndianRed"
                            IsVisible="{Binding PhonesUnavailableReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
               </StackPanel>
@@ -262,7 +262,8 @@
               <DockPanel>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Content="Check" Command="{Binding CheckCommand}" />
-                  <Button Content="Start copy" Command="{Binding StartCommand}" Classes="accent" />
+                  <Button Content="Start copy" Command="{Binding StartCommand}" Classes="accent"
+                          ToolTip.Tip="Copies the ticked files. Keep the phone unlocked while copying: a locked phone stops sending files. For long imports, set Auto-Lock (iPhone) or Screen timeout (Android) to Never, and change it back afterwards." />
                   <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
                 </StackPanel>
               </DockPanel>
