@@ -89,6 +89,24 @@ public partial class MainWindow : Window
 
         DataContextChanged += (_, _) =>
         {
+            if ((DataContext as MainWindowViewModel)?.Import is { } import)
+            {
+                // The import dialog takes the keyboard focus from the file list behind it.
+                import.PropertyChanged += (_, e) =>
+                {
+                    var button = e.PropertyName switch
+                    {
+                        nameof(ImportViewModel.IsCopying) when import.IsCopying => CancelImportButton,
+                        nameof(ImportViewModel.IsShowingResult) when import.IsShowingResult => CloseImportResultButton,
+                        _ => null,
+                    };
+                    if (button is not null)
+                    {
+                        Dispatcher.UIThread.Post(() => button.Focus(), DispatcherPriority.Loaded);
+                    }
+                };
+            }
+
             if (Sort is { } sort)
             {
                 sort.FocusTreeRequested += () => FocusSelectedFolder();

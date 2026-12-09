@@ -264,8 +264,6 @@
                   <Button Content="Check" Command="{Binding CheckCommand}" />
                   <Button Content="Start copy" Command="{Binding StartCommand}" Classes="accent" />
                   <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
-                  <Button Content="Cancel" Command="{Binding StartCancelCommand}" IsVisible="{Binding StartCommand.IsRunning}" />
-                  <Button Content="Cancel" Command="{Binding ConfirmRemoveSelectedCancelCommand}" IsVisible="{Binding ConfirmRemoveSelectedCommand.IsRunning}" />
                 </StackPanel>
               </DockPanel>
               <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}"
@@ -291,10 +289,9 @@
                 </DockPanel>
               </Border>
               <TextBlock Text="{Binding SummaryText}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <!-- Check reads the phone here; copying and removing show their progress in the dialog over the window -->
               <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
-                           IsIndeterminate="{Binding IsProgressIndeterminate}" />
-              <TextBlock Text="{Binding FilesLeftText}" TextWrapping="Wrap" />
-              <TextBlock Text="{Binding CurrentFileText}" TextWrapping="Wrap" Classes="muted" />
+                           IsIndeterminate="{Binding IsProgressIndeterminate}" IsVisible="{Binding !IsCopying}" />
               <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
             </StackPanel>
           </StackPanel>
@@ -1024,6 +1021,40 @@
             <ScrollViewer MaxHeight="420">
               <ItemsControl ItemsSource="{Binding RunReportProblems}" ItemTemplate="{StaticResource ProblemGroupTemplate}" />
             </ScrollViewer>
+          </DockPanel>
+        </Panel>
+      </Border>
+    </Border>
+
+    <!-- Import from phone: copying or removing, with its progress and Cancel (the rest of the window is locked),
+         then the result -->
+    <Border Background="#99000000" IsVisible="{Binding Import.IsRunDialogVisible, FallbackValue=False}">
+      <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8" Padding="20"
+              MaxWidth="900" Margin="40" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Panel DataContext="{Binding Import}" x:DataType="vm:ImportViewModel">
+          <StackPanel IsVisible="{Binding IsCopying}" Spacing="10" MinWidth="480">
+            <TextBlock Classes="heading" Text="{Binding RunTitle}" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" FontWeight="SemiBold" />
+            <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
+                         IsIndeterminate="{Binding IsProgressIndeterminate}" />
+            <TextBlock Classes="muted" Text="{Binding FilesLeftText}" TextWrapping="Wrap" />
+            <TextBlock Classes="muted" FontSize="12" Text="{Binding CurrentFileText}" TextTrimming="CharacterEllipsis" />
+            <Button x:Name="CancelImportButton" Content="Cancel" Command="{Binding CancelRunCommand}" HorizontalAlignment="Right"
+                    ToolTip.Tip="Stops after the current file. Files copied (and removed) so far stay so; Start copy continues with the rest." />
+          </StackPanel>
+
+          <DockPanel IsVisible="{Binding IsShowingResult}" MinWidth="480">
+            <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,12">
+              <TextBlock Classes="heading" Text="{Binding ResultTitle}" />
+              <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" FontWeight="SemiBold" />
+              <TextBlock Classes="muted" Text="{Binding SummaryText}" TextWrapping="Wrap" />
+            </StackPanel>
+            <Button x:Name="CloseImportResultButton" DockPanel.Dock="Bottom" Content="Close" Command="{Binding CloseResultCommand}"
+                    HorizontalAlignment="Right" Margin="0,12,0,0" />
+            <StackPanel Spacing="4" IsVisible="{Binding HasRunProblems}">
+              <TextBlock Text="Problems" FontWeight="SemiBold" Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}" />
+              <ListBox Classes="compact" ItemsSource="{Binding RunProblems}" MaxHeight="320" />
+            </StackPanel>
           </DockPanel>
         </Panel>
       </Border>

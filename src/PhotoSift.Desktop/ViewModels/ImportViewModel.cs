@@ -112,9 +112,81 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     public partial bool IsBusy { get; private set; }
 
+    /// <summary>Copying or removing runs: shown in a dialog over the window, which locks the rest of it.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsIdle))]
+    [NotifyPropertyChangedFor(nameof(IsIdle), nameof(IsRunDialogVisible))]
     public partial bool IsCopying { get; private set; }
+
+    /// <summary>The dialog shows the result of the run that just ended, until Close.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRunDialogVisible))]
+    public partial bool IsShowingResult { get; private set; }
+
+    /// <summary>The dialog over the window: while copying or removing, then with the result.</summary>
+    public bool IsRunDialogVisible => IsCopying || IsShowingResult;
+
+    /// <summary>"Copying from Pixel 8", "Removing from Pixel 8": the running dialog's heading.</summary>
+    [ObservableProperty]
+    public partial string RunTitle { get; private set; } = string.Empty;
+
+    /// <summary>"Import result", "Remove result": the result's heading.</summary>
+    [ObservableProperty]
+    public partial string ResultTitle { get; private set; } = string.Empty;
+
+    /// <summary>The problems of the run that just ended (all problems stay under Problems on the tab).</summary>
+    public ObservableCollection<string> RunProblems { get; } = [];
+
+    public bool HasRunProblems => RunProblems.Count > 0;
+
+    private int _problemsBefore;
+
+    /// <summary>Opens the dialog for a run: copying or removing.</summary>
+    private void BeginRun(string title)
+    {
+        RunTitle = title;
+        IsShowingResult = false;
+        RunProblems.Clear();
+        OnPropertyChanged(nameof(HasRunProblems));
+        _problemsBefore = Problems.Count;
+        IsCopying = true;
+    }
+
+    /// <summary>Shows the run's result in the dialog (when a run was started); Close closes it.</summary>
+    private void EndRun(string resultTitle)
+    {
+        if (!IsCopying)
+        {
+            return;
+        }
+
+        IsCopying = false;
+        foreach (var problem in Problems.Skip(Math.Min(_problemsBefore, Problems.Count)))
+        {
+            RunProblems.Add(problem);
+        }
+
+        OnPropertyChanged(nameof(HasRunProblems));
+        ResultTitle = resultTitle;
+        IsShowingResult = true;
+    }
+
+    [RelayCommand]
+    private void CloseResult() => IsShowingResult = false;
+
+    /// <summary>Cancel in the dialog: stops the copy (after the current file) or the removing.</summary>
+    [RelayCommand]
+    private void CancelRun()
+    {
+        if (StartCommand.IsRunning)
+        {
+            StartCancelCommand.Execute(null);
+        }
+
+        if (ConfirmRemoveSelectedCommand.IsRunning)
+        {
+            ConfirmRemoveSelectedCancelCommand.Execute(null);
+        }
+    }
 
     public bool IsIdle => !IsBusy;
 
@@ -309,7 +381,10 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                 : removable.RemoveUnavailableReason;
             var removeFromSource = RemoveAfterCopy && notRemovedBecause is null;
 
-            IsCopying = true;
+            var name = SelectedSource?.Phone?.Name ?? plan.Source.DisplayName;
+            BeginRun(removeFromSource
+                ? $"Copying from {name}, removing each file once its copy is verified"
+                : $"Copying from {name}");
             IsProgressIndeterminate = false;
             ProgressMaximum = Math.Max(1, plan.BytesToCopy);
             ProgressValue = 0;
@@ -356,7 +431,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         finally
         {
             // The list stays, with each file's new state; Check reads the source again.
-            IsCopying = false;
+            EndRun("Import result");
             IsBusy = false;
         }
     }
@@ -438,7 +513,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
         var only = Files.Where(f => f.IsSelected && f.CanSelect).Select(f => f.Item.RelativePath).ToHashSet(StringComparer.Ordinal);
         IsBusy = true;
-        IsCopying = true;
+        BeginRun(source.RemovesPermanently ? $"Removing from {source.DisplayName}" : "Moving to the trash");
         try
         {
             IsProgressIndeterminate = true;
@@ -483,7 +558,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            IsCopying = false;
+            EndRun(source.RemovesPermanently ? "Remove result" : "Move to trash result");
             IsBusy = false;
         }
     }
