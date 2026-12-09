@@ -545,7 +545,12 @@ public sealed partial class SortViewModel
                 ReviewNotes.Add($"These folders are created in {target.DisplayName}: {string.Join(", ", created.Order(StringComparer.CurrentCultureIgnoreCase).Select(f => FolderName(target, plan.Root, f)))}.");
             }
 
-            if (plan.AlreadyThere.Count > 0)
+            if (plan.AlreadyThere.Count > 0 && target.Capabilities.Mode == TransferMode.Move)
+            {
+                ReviewNotes.Add($"{plan.AlreadyThere.Count:N0} photo(s) are not moved: their folder on this computer has a file with the same name and the same contents. " +
+                                "Each goes to the trash instead (it can be restored from there), after both files are checked again right before.");
+            }
+            else if (plan.AlreadyThere.Count > 0)
             {
                 ReviewNotes.Add($"{plan.AlreadyThere.Count:N0} photo(s) are skipped: {target.DisplayName} already has the same photo in the folder they were placed in. " +
                                 "They are marked Uploaded.");
@@ -579,6 +584,7 @@ public sealed partial class SortViewModel
             ? $"after the upload, each of the {leaving:N0} photo(s) {string.Join(" or ", copies.Select(c => c.Target.DisplayName))} confirms is moved to the trash " +
               "(not deleted: it can be restored from the trash), together with Inbox folders this leaves empty. A photo that changed since, " +
               "or that cannot be confirmed, is kept."
+            : moves.Sum(p => p.Plan.AlreadyThere.Count) > 0 ? "only the photos already in their folder go to the trash (see above); nothing is deleted."
             : moveCount > 0 ? "nothing is deleted." : "nothing changes.";
         ReviewNotes.Add(moveCount > 0
             ? "On this computer: the photos to move are moved into their folders first. " + char.ToUpperInvariant(afterwards[0]) + afterwards[1..] // a new sentence
@@ -673,7 +679,7 @@ public sealed partial class SortViewModel
     /// <summary>Moves the planned photos into their folders on this computer; ones that cannot go stay queued. Returns what was done, for the status.</summary>
     private async Task<string> RunMovesAsync(List<(IStorageTarget Target, TransferPlan Plan)> plans)
     {
-        if (_outbox is not { } outbox || plans.Sum(p => p.Plan.ToSend.Count + p.Plan.Problems.Count) == 0)
+        if (_outbox is not { } outbox || plans.Sum(p => p.Plan.ToSend.Count + p.Plan.Problems.Count + p.Plan.AlreadyThere.Count) == 0)
         {
             return string.Empty;
         }
@@ -717,7 +723,29 @@ public sealed partial class SortViewModel
             _run?.Note($"Stopped: {notMoved:N0} photo(s) were not moved; they are still waiting in the Outbox.");
         }
 
-        outbox.Remove(moved.Select(m => m.From));
+        // Photos whose folder has the same photo already (same name and contents): to the trash, not moved.
+        var duplicates = new List<string>();
+        if (!run.IsCancellationRequested && plans.Sum(p => p.Plan.AlreadyThere.Count) is var same and > 0)
+        {
+            ShowRunStep($"Moving {same:N0} photo(s) already in their folder to the trash", stoppable: false);
+            foreach (var (target, plan) in plans.Where(p => p.Plan.AlreadyThere.Count > 0))
+            {
+                if (target is not LocalStorageTarget local)
+                {
+                    continue;
+                }
+
+                var report = await local.TrashAlreadyThereAsync(plan, CancellationToken.None);
+                duplicates.AddRange(report.Trashed);
+                problems.AddRange(report.Problems);
+                foreach (var file in report.Trashed)
+                {
+                    _run?.Count("Already in their folder", $"Already in its folder (same name and contents), moved to the trash: {file}");
+                }
+            }
+        }
+
+        outbox.Remove(moved.Select(m => m.From).Concat(duplicates));
         _lastMove = moved.Count > 0 ? new MoveReport(moved, problems) : null; // Undo last move puts them back
         _lastPlacement = null;
         foreach (var problem in problems)
@@ -727,10 +755,11 @@ public sealed partial class SortViewModel
 
         if (Inbox is { } inbox)
         {
-            await TrashEmptiedInboxFoldersAsync(inbox, moved.Select(m => m.From).Where(IsInInboxOnly));
+            await TrashEmptiedInboxFoldersAsync(inbox, moved.Select(m => m.From).Concat(duplicates).Where(IsInInboxOnly));
         }
 
         var text = $"Moved {moved.Count:N0} photo(s) into their folders." +
+                   (duplicates.Count > 0 ? $" {duplicates.Count:N0} were already in their folder (same name and contents) and went to the trash." : string.Empty) +
                    (problems.Count > 0 ? $" {problems.Count:N0} could not be moved and stay in the Outbox; see Problems." : string.Empty) +
                    (notMoved > 0 ? $" Stopped: {notMoved:N0} were not moved and stay in the Outbox." : string.Empty);
         StatusText = text;
