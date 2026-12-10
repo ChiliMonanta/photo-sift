@@ -418,7 +418,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             }
 
             _lastReport = report;
-            ShowReport(report, removeFromSource ? plan.Source : null);
+            ShowReport(report, removeFromSource ? plan.Source : null, plan.Source.FailureHint);
             if (notRemovedBecause is not null)
             {
                 StatusText += $" No files were removed: {notRemovedBecause}";
@@ -767,7 +767,8 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     }
 
     /// <param name="removedFrom">The source files were removed from as they were copied; null when none were to be.</param>
-    private void ShowReport(ImportReport report, IImportSource? removedFrom = null)
+    /// <param name="failureHint">What to do about files of this source that failed (e.g. an iPhone's photos kept only in iCloud).</param>
+    private void ShowReport(ImportReport report, IImportSource? removedFrom = null, string? failureHint = null)
     {
         foreach (var outcome in report.Outcomes)
         {
@@ -805,6 +806,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             _ when report.FailedCount > 0 => $"Import finished: {done} Click Start copy to try the failed files again.",
             _ => $"Import finished: {done}",
         };
+
+        // Only when the source still responded: after a stop, the phone was locked or disconnected instead.
+        if (report.FailedCount > 0 && report.StopReason is null && failureHint is not null)
+        {
+            StatusText += " " + failureHint;
+            AddProblem(failureHint);
+        }
 
         // Other files the destination has stay on the source; say how to free them, so nothing is removed unseen.
         var others = Files.Count(f => f.IsDone);

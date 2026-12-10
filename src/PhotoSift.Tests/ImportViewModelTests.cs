@@ -11,13 +11,15 @@ public sealed class ImportViewModelTests : IDisposable
     private readonly SettingsDatabase _journal;
     private readonly ImportViewModel _vm;
     private readonly FakePicker _picker = new();
+    private readonly FakePhones _phones;
 
     public ImportViewModelTests()
     {
         _temp.WriteImage("Phone/DCIM/Camera/IMG_1.jpg", seed: 1);
         _temp.WriteBytes("Phone/DCIM/Camera/VID_1.mp4", [1, 2, 3, 4]);
         _journal = new SettingsDatabase(_temp.PathOf("journal.db"));
-        _vm = new ImportViewModel(new PhotoImporter(freeSpaceOf: _ => null), _journal, new FakePhones(_temp.PathOf("Phone")), _picker);
+        _phones = new FakePhones(_temp.PathOf("Phone"));
+        _vm = new ImportViewModel(new PhotoImporter(freeSpaceOf: _ => null), _journal, _phones, _picker);
         _picker.Next = [_temp.PathOf("Pictures")];
         _vm.ChangeDestinationCommand.Execute(null);
     }
@@ -55,6 +57,30 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.Contains(" · 2 in the destination folder · 0 not copied (", _vm.SummaryText);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Failed_files_of_an_iPhone_show_how_to_get_photos_kept_only_in_iCloud(bool iPhone)
+    {
+        _phones.Hint = iPhone ? ImportHints.IPhone : null;
+        _phones.Unreadable.Add("DCIM/Camera/VID_1.mp4");
+        await _vm.RefreshPhonesCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        Assert.StartsWith("Import finished: 1 copied, 1 failed.", _vm.StatusText);
+        Assert.Equal(iPhone, _vm.StatusText.Contains("Download and Keep Originals", StringComparison.Ordinal));
+        Assert.Equal(iPhone, _vm.Problems.Contains(ImportHints.IPhone));
+    }
+
+    [Theory]
+    [InlineData("Apple Inc.", true)]
+    [InlineData("Google", false)]
+    [InlineData(null, false)]
+    public void Apple_devices_are_recognized(string? manufacturer, bool apple) =>
+        Assert.Equal(apple, ImportHints.IsApple(manufacturer));
+
     [Fact]
     public void The_destination_is_remembered()
     {
@@ -79,15 +105,19 @@ public sealed class ImportViewModelTests : IDisposable
     {
         public string? UnavailableReason => null;
 
+        public string? Hint { get; set; }
+
+        public HashSet<string> Unreadable { get; } = new(StringComparer.Ordinal);
+
         public Task<IReadOnlyList<PhoneInfo>> GetPhonesAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<PhoneInfo>>([new PhoneInfo("usb#1", "Pixel 8", "Google Pixel 8")]);
 
         public Task<IImportSource> OpenAsync(PhoneInfo phone, CancellationToken cancellationToken) =>
-            Task.FromResult<IImportSource>(new NamedSource(new FolderImportSource(folder), phone.Name));
+            Task.FromResult<IImportSource>(new NamedSource(new FolderImportSource(folder), phone.Name, Hint, Unreadable));
     }
 
-    /// <summary>A folder that presents itself as a named phone.</summary>
-    private sealed class NamedSource(FolderImportSource inner, string name) : IImportSource
+    /// <summary>A folder that presents itself as a named phone, with a failure hint and files that cannot be read.</summary>
+    private sealed class NamedSource(FolderImportSource inner, string name, string? hint, IReadOnlySet<string> unreadable) : IImportSource
     {
         public string Id => "phone:" + name;
 
@@ -96,8 +126,12 @@ public sealed class ImportViewModelTests : IDisposable
         public IAsyncEnumerable<ImportItem> EnumerateAsync(IProgress<int>? found, CancellationToken cancellationToken) =>
             inner.EnumerateAsync(found, cancellationToken);
 
+        public string? FailureHint => hint;
+
         public Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken) =>
-            inner.OpenReadAsync(item, cancellationToken);
+            unreadable.Contains(item.RelativePath)
+                ? throw new IOException("A device attached to the system is not functioning (simulated).")
+                : inner.OpenReadAsync(item, cancellationToken);
 
         public void Dispose() => inner.Dispose();
     }

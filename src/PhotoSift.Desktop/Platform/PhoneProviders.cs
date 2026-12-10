@@ -111,6 +111,8 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
 
     public string DisplayName { get; } = name;
 
+    public string? FailureHint { get; } = ImportHints.IsApple(device.Manufacturer) ? ImportHints.IPhone : null;
+
     public async IAsyncEnumerable<ImportItem> EnumerateAsync(IProgress<int>? found, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // Device calls block, so the listing runs on a worker thread and is handed over in one piece.
