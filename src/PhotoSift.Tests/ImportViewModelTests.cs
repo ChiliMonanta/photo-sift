@@ -19,7 +19,7 @@ public sealed class ImportViewModelTests : IDisposable
         _temp.WriteBytes("Phone/DCIM/Camera/VID_1.mp4", [1, 2, 3, 4]);
         _journal = new SettingsDatabase(_temp.PathOf("journal.db"));
         _phones = new FakePhones(_temp.PathOf("Phone"));
-        _vm = new ImportViewModel(new PhotoImporter(freeSpaceOf: _ => null), _journal, _phones, _picker);
+        _vm = new ImportViewModel(new PhotoImporter(freeSpaceOf: _ => null) { RetryDelay = TimeSpan.Zero }, _journal, _phones, _picker);
         _picker.Next = [_temp.PathOf("Pictures")];
         _vm.ChangeDestinationCommand.Execute(null);
     }
