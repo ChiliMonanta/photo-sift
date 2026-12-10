@@ -66,6 +66,15 @@
       <Setter Property="Padding" Value="8,3" />
       <Setter Property="MinHeight" Value="0" />
     </Style>
+    <!-- Problems: long messages wrap instead of running off the side, and can be selected and copied (Ctrl+C) -->
+    <Style Selector="ListBox.problems">
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+      <Setter Property="ItemTemplate">
+        <DataTemplate x:DataType="x:String">
+          <SelectableTextBlock Text="{Binding}" TextWrapping="Wrap" />
+        </DataTemplate>
+      </Setter>
+    </Style>
     <!-- A video's play button in Organize's grid: darker and a little larger under the pointer, a hand cursor -->
     <Style Selector="Border.playButton">
       <Setter Property="Background" Value="#B0000000" />
@@ -306,7 +315,7 @@
                 <TextBlock Text="{Binding ProblemsHeader}" VerticalAlignment="Center" Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}" />
               </DockPanel>
             </Expander.Header>
-            <ListBox Classes="compact" ItemsSource="{Binding Problems}" MaxHeight="160" />
+            <ListBox Classes="compact problems" ItemsSource="{Binding Problems}" MaxHeight="160" />
           </Expander>
 
           <!-- The new files found by Check; only the selected ones are copied -->
@@ -576,7 +585,7 @@
                   <TextBlock Text="{Binding ProblemsHeader}" VerticalAlignment="Center" Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}" />
                 </DockPanel>
               </Expander.Header>
-              <ListBox Classes="compact" ItemsSource="{Binding Problems}" MaxHeight="160" />
+              <ListBox Classes="compact problems" ItemsSource="{Binding Problems}" MaxHeight="160" />
             </Expander>
           </StackPanel>
 
@@ -1054,7 +1063,7 @@
                     HorizontalAlignment="Right" Margin="0,12,0,0" />
             <StackPanel Spacing="4" IsVisible="{Binding HasRunProblems}">
               <TextBlock Text="Problems" FontWeight="SemiBold" Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}" />
-              <ListBox Classes="compact" ItemsSource="{Binding RunProblems}" MaxHeight="320" />
+              <ListBox Classes="compact problems" ItemsSource="{Binding RunProblems}" MaxHeight="320" />
             </StackPanel>
           </DockPanel>
         </Panel>
