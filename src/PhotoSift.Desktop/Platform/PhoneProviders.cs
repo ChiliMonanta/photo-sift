@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using PhotoSift.Core.Import;
 #if WINDOWS
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using MediaDevices;
 #endif
@@ -104,6 +105,7 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
     private static readonly string[] MediaFolders = ["DCIM", "Pictures", "Movies"];
 
     private bool _writable;
+    private volatile bool _reconnect;
 
     // Manufacturer, model and serial number identify the phone across connections and USB ports.
     public string Id { get; } = "phone:" + string.Join("|",
@@ -125,9 +127,54 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
 
     public async Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken)
     {
-        var file = await Task.Run(() => device.GetFileInfo(item.Key), cancellationToken).ConfigureAwait(false);
-        return await file.OpenReadAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var file = await Task.Run(() =>
+            {
+                if (_reconnect)
+                {
+                    Reconnect();
+                }
+
+                return device.GetFileInfo(item.Key);
+            }, cancellationToken).ConfigureAwait(false);
+            return await file.OpenReadAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (COMException ex)
+        {
+            _reconnect = true;
+            throw new IOException(PhoneErrorText(ex.HResult), ex);
+        }
     }
+
+    public void ReadFailed() => _reconnect = true;
+
+    /// <summary>
+    /// After a read error a phone's connection can stay stuck, and every next file fails too: connect again, with
+    /// the same access as before.
+    /// </summary>
+    private void Reconnect()
+    {
+        if (device.IsConnected)
+        {
+            device.Disconnect();
+        }
+
+        device.Connect(
+            _writable ? MediaDeviceAccess.GenericRead | MediaDeviceAccess.GenericWrite : MediaDeviceAccess.GenericRead,
+            _writable ? MediaDeviceShare.Default : MediaDeviceShare.Read,
+            false);
+        _reconnect = false;
+    }
+
+    /// <summary>A short text for the errors phones give when a file cannot be read, with the code for reference.</summary>
+    internal static string PhoneErrorText(int hresult) => unchecked((uint)hresult) switch
+    {
+        0x8007001E => "the phone could not read the file (0x8007001E). On an iPhone it may be kept only in iCloud.",
+        0x8007001F => "the phone is not working right now (0x8007001F). Check that it is unlocked.",
+        0x80070005 => "the phone refused access (0x80070005). Unlock it and allow access to its files.",
+        _ => $"the phone gave error 0x{hresult:X8}. PhotoSift connects to it again for the next file.",
+    };
 
     public string? RemoveUnavailableReason => null;
 
@@ -137,6 +184,11 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
     public Task RemoveAsync(ImportItem item, CancellationToken cancellationToken) => Task.Run(() =>
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (_writable && _reconnect)
+        {
+            Reconnect();
+        }
+
         if (!_writable)
         {
             // The import connects read-only; deleting needs write access, asked for only now.

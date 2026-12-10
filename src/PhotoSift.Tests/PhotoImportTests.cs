@@ -191,6 +191,32 @@ public sealed class PhotoImportTests : IDisposable
     }
 
     [Fact]
+    public async Task A_phone_stuck_after_a_read_error_is_connected_again_and_the_rest_is_copied()
+    {
+        var paths = Enumerable.Range(1, 6).Select(i => _phone.Add($"DCIM/IMG_{i}.jpg", seed: i)).ToList();
+        _phone.Unreadable(paths[2]);
+        _phone.StuckAfterAFailure = true;
+
+        var (_, report) = await ImportAsync();
+
+        Assert.Null(report.StopReason);
+        Assert.Equal(5, report.CopiedCount);
+        Assert.Equal(1, _phone.Reconnects);
+    }
+
+    [Fact]
+    public async Task Only_the_first_line_of_an_error_is_shown()
+    {
+        var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
+        _phone.Unreadable(photo);
+        _phone.FailureMessage = "The system cannot read from the specified device. (0x8007001E)\r\n   at MediaDevices.Item.OpenRead() in D:\\Item.cs:line 645";
+
+        var (_, report) = await ImportAsync();
+
+        Assert.Equal("Could not copy: The system cannot read from the specified device. (0x8007001E)", Assert.Single(report.Outcomes).Reason);
+    }
+
+    [Fact]
     public async Task Unreadable_files_do_not_block_the_import_when_the_rest_is_already_copied()
     {
         var copied = _phone.Add("DCIM/IMG_0.jpg", seed: 9);
@@ -304,6 +330,7 @@ public sealed class PhotoImportTests : IDisposable
         private readonly HashSet<string> _unreadable = new(StringComparer.Ordinal);
         private string? _failFrom;
         private bool _disconnected;
+        private bool _stuck;
 
         public string Id => "phone:Google|Pixel 8|ABC123";
 
@@ -344,6 +371,20 @@ public sealed class PhotoImportTests : IDisposable
         /// <summary>These files never open (like an iPhone photo kept only in iCloud); the phone keeps responding.</summary>
         public void Unreadable(params string[] paths) => _unreadable.UnionWith(paths);
 
+        /// <summary>After a file fails, no file opens until <see cref="ReadFailed"/> connects again (like an iPhone after a read error).</summary>
+        public bool StuckAfterAFailure { get; set; }
+
+        /// <summary>The error message of a file that does not open.</summary>
+        public string FailureMessage { get; set; } = "A device attached to the system is not functioning (simulated).";
+
+        public int Reconnects { get; private set; }
+
+        public void ReadFailed()
+        {
+            Reconnects++;
+            _stuck = false;
+        }
+
         public async IAsyncEnumerable<ImportItem> EnumerateAsync(IProgress<int>? found, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             await Task.Yield();
@@ -364,9 +405,15 @@ public sealed class PhotoImportTests : IDisposable
                 throw new IOException("The device is not responding (simulated).");
             }
 
+            if (_stuck)
+            {
+                throw new IOException("The phone is stuck (simulated).");
+            }
+
             if (_unreadable.Contains(item.RelativePath))
             {
-                throw new IOException("A device attached to the system is not functioning (simulated).");
+                _stuck = StuckAfterAFailure;
+                throw new IOException(FailureMessage);
             }
 
             var bytes = _files[item.Key].Bytes;
