@@ -222,6 +222,22 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
 
             if (++failuresInARow >= MaxFailuresInARow)
             {
+                // Several bad files can sit next to each other (on an iPhone, photos kept only in iCloud). The import
+                // stops only when the source no longer sends a file it sent before, so bad files never block the rest.
+                var readable = outcomes.LastOrDefault(o => o.Status != ImportStatus.Failed && !o.RemovedFromSource)?.Item
+                               ?? plan.Files.FirstOrDefault(i => plan.InDestination.Contains(i.RelativePath));
+                if (readable is not null && await CanReadAsync(plan.Source, readable, cancellationToken).ConfigureAwait(false))
+                {
+                    failuresInARow = 0;
+                    continue;
+                }
+
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    canceled = true;
+                    break;
+                }
+
                 stopReason = $"{MaxFailuresInARow} files in a row could not be copied, so the import stopped. " +
                              "Check that the phone is connected and unlocked (a locked phone stops sending files; for long imports set Auto-Lock to Never), then continue the import.";
                 break;
@@ -258,6 +274,21 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
         catch (Exception ex)
         {
             return outcome with { RemoveProblem = $"copied, but could not be removed from {source.DisplayName}: {ex.Message}" };
+        }
+    }
+
+    /// <summary>Whether the source still sends the start of a file it sent before: it is connected and responding.</summary>
+    private static async Task<bool> CanReadAsync(IImportSource source, ImportItem item, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var input = await source.OpenReadAsync(item, cancellationToken).ConfigureAwait(false);
+            var buffer = new byte[64 * 1024];
+            return item.Size == 0 || await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false) > 0;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

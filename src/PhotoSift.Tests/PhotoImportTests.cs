@@ -176,6 +176,38 @@ public sealed class PhotoImportTests : IDisposable
     }
 
     [Fact]
+    public async Task Unreadable_files_in_a_row_are_skipped_while_the_phone_still_responds()
+    {
+        var paths = Enumerable.Range(1, 8).Select(i => _phone.Add($"DCIM/IMG_{i}.jpg", seed: i)).ToList();
+        _phone.Unreadable(paths[1..6].ToArray()); // 5 bad files in a row, like iPhone photos kept only in iCloud
+
+        var (_, report) = await ImportAsync();
+
+        Assert.Null(report.StopReason);
+        Assert.Equal(3, report.CopiedCount); // IMG_1, IMG_7 and IMG_8
+        Assert.Equal(5, report.FailedCount);
+        Assert.Equal(0, report.NotStarted);
+        Assert.True(File.Exists(CopyOf(paths[7])));
+    }
+
+    [Fact]
+    public async Task Unreadable_files_do_not_block_the_import_when_the_rest_is_already_copied()
+    {
+        var copied = _phone.Add("DCIM/IMG_0.jpg", seed: 9);
+        await ImportAsync();
+        var bad = Enumerable.Range(1, 4).Select(i => _phone.Add($"DCIM/IMG_{i}.jpg", seed: i)).ToArray();
+        var good = _phone.Add("DCIM/IMG_5.jpg", seed: 5);
+        _phone.Unreadable(bad);
+
+        var (_, report) = await ImportAsync(); // no file is copied before the bad ones: IMG_0 shows the phone responds
+
+        Assert.Null(report.StopReason);
+        Assert.Equal(1, report.CopiedCount);
+        Assert.True(File.Exists(CopyOf(good)));
+        Assert.True(File.Exists(CopyOf(copied)));
+    }
+
+    [Fact]
     public async Task A_different_file_with_the_same_name_gets_a_new_name_and_counts_as_copied_next_time()
     {
         var different = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
@@ -269,7 +301,9 @@ public sealed class PhotoImportTests : IDisposable
         private readonly Dictionary<string, (byte[] Bytes, DateTime? Modified)> _files = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _truncateTo = new(StringComparer.Ordinal);
         private (string Path, int Bytes, CancellationTokenSource Cts)? _cancel;
+        private readonly HashSet<string> _unreadable = new(StringComparer.Ordinal);
         private string? _failFrom;
+        private bool _disconnected;
 
         public string Id => "phone:Google|Pixel 8|ABC123";
 
@@ -297,8 +331,18 @@ public sealed class PhotoImportTests : IDisposable
 
         public void CancelAfterBytes(string path, int bytes, CancellationTokenSource cts) => _cancel = (path, bytes, cts);
 
-        /// <summary>Every file from <paramref name="path"/> on (in order) fails to open; null to stop failing.</summary>
-        public void FailFrom(string? path) => _failFrom = path;
+        /// <summary>
+        /// The phone stops responding when <paramref name="path"/> is opened: from then on no file opens (also ones
+        /// it sent before); null to connect it again.
+        /// </summary>
+        public void FailFrom(string? path)
+        {
+            _failFrom = path;
+            _disconnected = false;
+        }
+
+        /// <summary>These files never open (like an iPhone photo kept only in iCloud); the phone keeps responding.</summary>
+        public void Unreadable(params string[] paths) => _unreadable.UnionWith(paths);
 
         public async IAsyncEnumerable<ImportItem> EnumerateAsync(IProgress<int>? found, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
@@ -314,9 +358,15 @@ public sealed class PhotoImportTests : IDisposable
         public Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken)
         {
             Opened.Add(item.RelativePath);
-            if (_failFrom is not null && string.CompareOrdinal(item.RelativePath, _failFrom) >= 0)
+            if (_disconnected || item.RelativePath == _failFrom)
             {
+                _disconnected = true;
                 throw new IOException("The device is not responding (simulated).");
+            }
+
+            if (_unreadable.Contains(item.RelativePath))
+            {
+                throw new IOException("A device attached to the system is not functioning (simulated).");
             }
 
             var bytes = _files[item.Key].Bytes;
