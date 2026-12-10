@@ -31,6 +31,23 @@ public interface IImportSource : IDisposable
 
     /// <summary>Opens the file's contents for reading. Throws if the source no longer has it or stopped responding.</summary>
     Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken);
+
+    /// <summary>What to do when files of this source could not be copied (e.g. an iPhone's photos kept only in iCloud); null for no hint.</summary>
+    string? FailureHint => null;
+}
+
+public static class ImportHints
+{
+    /// <summary>The hint for an iPhone: a photo kept only in iCloud cannot be read over USB.</summary>
+    public const string IPhone =
+        "On an iPhone, photos kept only in iCloud (Optimize iPhone Storage) cannot be copied over USB. " +
+        "To get them, turn on Settings > Photos > Download and Keep Originals on the iPhone, or open the photos there so they download, " +
+        "then click Start copy again. If the iPhone does not have room for them, download them from iCloud instead " +
+        "(iCloud for Windows or icloud.com) and import that folder.";
+
+    /// <summary>Whether a device's manufacturer is Apple (an iPhone or iPad).</summary>
+    public static bool IsApple(string? manufacturer) =>
+        manufacturer?.Contains("Apple", StringComparison.OrdinalIgnoreCase) == true;
 }
 
 /// <summary>
