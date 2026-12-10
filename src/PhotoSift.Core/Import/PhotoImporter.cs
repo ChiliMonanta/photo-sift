@@ -277,6 +277,13 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
         }
     }
 
+    /// <summary>The first line of an error message: some messages carry a stack trace after it.</summary>
+    private static string FirstLine(string message)
+    {
+        var line = message.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+        return string.IsNullOrEmpty(line) ? "unknown error." : line;
+    }
+
     /// <summary>Whether the source still sends the start of a file it sent before: it is connected and responding.</summary>
     private static async Task<bool> CanReadAsync(IImportSource source, ImportItem item, CancellationToken cancellationToken)
     {
@@ -436,11 +443,16 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
             }
 
             var diskFull = IsDiskFull(ex);
+            if (!diskFull)
+            {
+                source.ReadFailed();
+            }
+
             var reason = ex switch
             {
                 ImportFileException => ex.Message,
                 _ when diskFull => "The destination drive is full.",
-                _ => $"Could not copy: {ex.Message}",
+                _ => $"Could not copy: {FirstLine(ex.Message)}",
             };
             return new ImportOutcome(item, ImportStatus.Failed, null, reason) { DiskFull = diskFull };
         }

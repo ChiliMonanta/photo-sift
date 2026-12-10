@@ -34,6 +34,14 @@ public interface IImportSource : IDisposable
 
     /// <summary>What to do when files of this source could not be copied (e.g. an iPhone's photos kept only in iCloud); null for no hint.</summary>
     string? FailureHint => null;
+
+    /// <summary>
+    /// Called when reading a file failed. A phone's connection can be stuck after a read error (every next file then
+    /// fails too), so a phone connects again before the next file is opened.
+    /// </summary>
+    void ReadFailed()
+    {
+    }
 }
 
 public static class ImportHints
