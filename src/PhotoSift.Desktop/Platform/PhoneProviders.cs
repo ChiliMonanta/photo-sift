@@ -113,7 +113,7 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
 
     public string DisplayName { get; } = name;
 
-    public string? FailureHint { get; } = ImportHints.IsApple(device.Manufacturer) ? ImportHints.IPhone : null;
+    public bool IsApple { get; } = ImportHints.IsApple(device.Manufacturer);
 
     public async IAsyncEnumerable<ImportItem> EnumerateAsync(IProgress<int>? found, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -150,8 +150,8 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
     public void ReadFailed() => _reconnect = true;
 
     /// <summary>
-    /// After a read error a phone's connection can stay stuck, and every next file fails too: connect again, with
-    /// the same access as before.
+    /// After a read error, connect again with the same access as before: a phone that was unplugged and plugged in
+    /// again (as an iPhone needs after a failed conversion) is reached only through a new connection.
     /// </summary>
     private void Reconnect()
     {
@@ -170,7 +170,7 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
     /// <summary>A short text for the errors phones give when a file cannot be read, with the code for reference.</summary>
     internal static string PhoneErrorText(int hresult) => unchecked((uint)hresult) switch
     {
-        0x8007001E => "the phone could not read the file (0x8007001E). On an iPhone it may be kept only in iCloud.",
+        0x8007001E => "the phone could not read the file (0x8007001E). On an iPhone this happens when it cannot convert the file while copying.",
         0x8007001F => "the phone is not working right now (0x8007001F). Check that it is unlocked.",
         0x80070005 => "the phone refused access (0x80070005). Unlock it and allow access to its files.",
         _ => $"the phone gave error 0x{hresult:X8}. PhotoSift connects to it again for the next file.",

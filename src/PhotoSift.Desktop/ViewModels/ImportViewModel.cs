@@ -39,6 +39,9 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     // ignored then, so they cannot overwrite the final status.
     private int _step;
 
+    // Every file found by Check (Files shows the ones the filter lets through).
+    private readonly List<ImportFileViewModel> _allFiles = [];
+
     // Set while many files are selected at once, so the counts are updated once at the end.
     private bool _bulkSelecting;
 
@@ -54,6 +57,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         _phones = phones;
         _folderPicker = folderPicker;
         SampleKind = SampleKinds[0];
+        MediaFilter = MediaFilters[0];
         RemoveAfterCopy = settings.GetSetting(RemoveAfterCopySetting) == "true";
         Problems.CollectionChanged += (_, _) =>
         {
@@ -71,7 +75,10 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<string> Problems { get; } = [];
 
-    /// <summary>Every file on the source found by Check, newest first, with its state; only the selected ones are copied.</summary>
+    /// <summary>
+    /// The files on the source found by Check that the filter shows, newest first, with their state; only the selected
+    /// ones are copied.
+    /// </summary>
     public ObservableCollection<ImportFileViewModel> Files { get; } = [];
 
     public bool HasFiles => Files.Count > 0;
@@ -95,6 +102,49 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial ImportSampleOption SampleKind { get; set; }
 
+    public IReadOnlyList<ImportMediaFilterOption> MediaFilters { get; } =
+    [
+        new("Photos and videos", ImportMediaFilter.PhotosAndVideos),
+        new("Photos only", ImportMediaFilter.PhotosOnly),
+        new("Videos only", ImportMediaFilter.VideosOnly),
+    ];
+
+    /// <summary>
+    /// Which files the list shows; only those can be selected and copied. Changing it unticks every file, so what is
+    /// ticked is always what the user ticked in this view. Every Check starts with all files shown.
+    /// </summary>
+    [ObservableProperty]
+    public partial ImportMediaFilterOption MediaFilter { get; set; }
+
+    partial void OnMediaFilterChanged(ImportMediaFilterOption value)
+    {
+        _bulkSelecting = true;
+        try
+        {
+            foreach (var file in _allFiles)
+            {
+                file.IsSelected = false;
+            }
+        }
+        finally
+        {
+            _bulkSelecting = false;
+        }
+
+        ApplyFilter();
+    }
+
+    /// <summary>Shown after Check when an iPhone seems to convert while copying (<see cref="ImportHints.ConvertingIPhone"/>); null otherwise.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSourceNotice))]
+    public partial string? SourceNotice { get; private set; }
+
+    public bool HasSourceNotice => SourceNotice is not null;
+
+    /// <summary>The button in the iPhone notice: shows only the photos, as the notice recommends.</summary>
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private void ShowPhotosOnly() => MediaFilter = MediaFilters.Single(f => f.Filter == ImportMediaFilter.PhotosOnly);
+
     public string? PhonesUnavailableReason => _phones.UnavailableReason;
 
     [ObservableProperty]
@@ -108,7 +158,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand), nameof(RefreshPhonesCommand),
         nameof(AddFolderSourceCommand), nameof(ChangeDestinationCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
-        nameof(SelectSampleCommand), nameof(SelectInDestinationCommand), nameof(RemoveSelectedCommand))]
+        nameof(SelectSampleCommand), nameof(SelectInDestinationCommand), nameof(RemoveSelectedCommand), nameof(ShowPhotosOnlyCommand))]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     public partial bool IsBusy { get; private set; }
 
@@ -418,7 +468,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             }
 
             _lastReport = report;
-            ShowReport(report, removeFromSource ? plan.Source : null, plan.Source.FailureHint);
+            ShowReport(report, removeFromSource ? plan.Source : null, plan.Source.IsApple ? ImportHints.IPhoneFailed : null);
             if (notRemovedBecause is not null)
             {
                 StatusText += $" No files were removed: {notRemovedBecause}";
@@ -613,28 +663,49 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     /// <summary>Lists every file on the source, newest first; the ones not in the destination are selected.</summary>
     private void ShowFiles(ImportPlan plan)
     {
-        Files.Clear();
+        _allFiles.Clear();
         _removedFromSource = 0;
         foreach (var item in plan.Files.OrderByDescending(i => i.ModifiedUtc ?? DateTime.MinValue).ThenBy(i => i.RelativePath, StringComparer.Ordinal))
         {
-            Files.Add(new ImportFileViewModel(item, plan.InDestination.Contains(item.RelativePath), OnSelectionChanged));
+            _allFiles.Add(new ImportFileViewModel(item, plan.InDestination.Contains(item.RelativePath), OnSelectionChanged));
+        }
+
+        ApplyFilter();
+    }
+
+    /// <summary>
+    /// Shows the files the filter lets through. Hidden files keep their state; only shown files are copied or removed.
+    /// </summary>
+    private void ApplyFilter()
+    {
+        var filter = MediaFilter?.Filter ?? ImportMediaFilter.PhotosAndVideos;
+        Files.Clear();
+        foreach (var file in _allFiles.Where(f => filter.Matches(f.Item)))
+        {
+            Files.Add(file);
         }
 
         OnFilesChanged();
-        UpdateSummary();
+        if (_plan is not null)
+        {
+            UpdateSummary(); // not before the source was read
+        }
     }
 
     /// <summary>"120 files on Pixel 8 (2.1 GB) · 100 in the destination folder · 20 not copied", from the rows' states.</summary>
     private void UpdateSummary()
     {
-        var onSource = Files.ToList();
+        var onSource = _allFiles;
         var done = onSource.Count(f => f.IsDone);
         var notCopied = onSource.Where(f => !f.IsDone).ToList();
         var removed = _removedFromSource;
+        var hidden = onSource.Count - Files.Count;
+        var hiddenKind = MediaFilter?.Filter == ImportMediaFilter.VideosOnly ? "photos" : "videos";
         SummaryText = $"{onSource.Count:N0} files on the source ({Formatting.FileSize(onSource.Sum(f => f.Item.Size))}) · " +
                       $"{done:N0} in the destination folder · " +
                       $"{notCopied.Count:N0} not copied ({Formatting.FileSize(notCopied.Sum(f => f.Item.Size))})" +
-                      (removed > 0 ? $" · {removed:N0} removed from the source" : string.Empty);
+                      (removed > 0 ? $" · {removed:N0} removed from the source" : string.Empty) +
+                      (hidden > 0 ? $" · {hidden:N0} {hiddenKind} not shown (filter: {MediaFilter!.Label})" : string.Empty);
     }
 
     private void OnFilesChanged()
@@ -684,6 +755,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             _plan = plan;
             source = null; // owned by the plan now
             ShowFiles(plan);
+            SourceNotice = ImportHints.SeemsToConvert(plan.Source, plan.Files) ? ImportHints.ConvertingIPhone : null;
             foreach (var interrupted in plan.Interrupted)
             {
                 AddProblem($"The copy of {interrupted} was interrupted last time. The incomplete copy was removed; it is copied again.");
@@ -734,7 +806,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     /// <summary>A file's row after it was copied (or failed), and removed from the source when it was.</summary>
     private void ShowOutcome(ImportOutcome outcome)
     {
-        if (Files.FirstOrDefault(f => string.Equals(f.Item.RelativePath, outcome.Item.RelativePath, StringComparison.Ordinal)) is not { } row)
+        if (_allFiles.FirstOrDefault(f => string.Equals(f.Item.RelativePath, outcome.Item.RelativePath, StringComparison.Ordinal)) is not { } row)
         {
             return;
         }
@@ -759,8 +831,9 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     private void RemoveRow(ImportFileViewModel row)
     {
         row.IsSelected = false;
-        if (Files.Remove(row))
+        if (_allFiles.Remove(row))
         {
+            Files.Remove(row);
             _removedFromSource++;
             OnFilesChanged();
         }
@@ -837,6 +910,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         _plan = null;
         _lastReport = null;
         IsConfirmingRemoveSelected = false;
+        SourceNotice = null;
+        _allFiles.Clear();
+        if (MediaFilter != MediaFilters[0])
+        {
+            MediaFilter = MediaFilters[0]; // every Check starts with all files shown
+        }
+
         if (Files.Count > 0)
         {
             Files.Clear();
@@ -886,7 +966,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         }
 
         var removedPaths = report.RemovedPaths.ToHashSet(StringComparer.Ordinal);
-        foreach (var row in Files.Where(f => removedPaths.Contains(f.Item.RelativePath)).ToList())
+        foreach (var row in _allFiles.Where(f => removedPaths.Contains(f.Item.RelativePath)).ToList())
         {
             RemoveRow(row);
         }

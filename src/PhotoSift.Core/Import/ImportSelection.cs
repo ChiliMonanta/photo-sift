@@ -47,3 +47,21 @@ public static class ImportSelection
         return picked;
     }
 }
+
+/// <summary>Which kinds of files the import list shows (and so which can be copied).</summary>
+public enum ImportMediaFilter
+{
+    PhotosAndVideos,
+    PhotosOnly,
+    VideosOnly,
+}
+
+public static class ImportMediaFilterExtensions
+{
+    public static bool Matches(this ImportMediaFilter filter, ImportItem item) => filter switch
+    {
+        ImportMediaFilter.PhotosOnly => !MediaFormats.IsVideo(item.FileName),
+        ImportMediaFilter.VideosOnly => MediaFormats.IsVideo(item.FileName),
+        _ => true,
+    };
+}

@@ -28,14 +28,11 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
 {
     public const string PartialSuffix = ".photosift-partial";
 
-    /// <summary>After this many failed files in a row, the import stops: the source has probably stopped responding.</summary>
+    /// <summary>
+    /// After this many failed files in a row, the import stops when no file is known to be readable to check whether
+    /// the source still responds (otherwise it stops as soon as that check fails).
+    /// </summary>
     public const int MaxFailuresInARow = 3;
-
-    /// <summary>How many times the files that failed are tried again at the end of a run (when a round copies some).</summary>
-    public const int RetryRounds = 2;
-
-    /// <summary>The pause before files that failed are tried again, to give the source time to catch up.</summary>
-    public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>Space kept free on the destination drive, on top of the files to copy.</summary>
     public const long FreeSpaceMargin = 200L * 1024 * 1024;
@@ -169,125 +166,90 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
                 outcomes.Count(o => o.RemovedFromSource)));
         }
 
-        // Files that fail are tried again after the others, after a pause: an iPhone that converts photos while it
-        // sends them (Transfer to Mac or PC: Automatic) can fail a file it sends fine a little later.
-        var indexOf = new Dictionary<string, int>(StringComparer.Ordinal);
-        var queue = plan.ToCopy.ToList();
-        for (var round = 0; round <= RetryRounds && queue.Count > 0 && !canceled && stopReason is null; round++)
+        foreach (var item in plan.ToCopy)
         {
-            if (round > 0)
+            if (cancellationToken.IsCancellationRequested)
             {
-                try
-                {
-                    await Task.Delay(RetryDelay, cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    canceled = true;
-                    break;
-                }
-
-                failuresInARow = 0;
+                canceled = true;
+                break;
             }
 
-            var failedThisRound = new List<ImportItem>();
-            foreach (var item in queue)
+            Report(item.RelativePath, 0, force: true);
+            ImportOutcome outcome;
+            try
             {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    canceled = true;
-                    break;
-                }
-
-                Report(item.RelativePath, 0, force: true);
-                ImportOutcome outcome;
-                try
-                {
-                    outcome = await ImportOneAsync(
-                            plan.Source, item, sourceFolder, bytes => Report(item.RelativePath, bytes, force: false), cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    canceled = true;
-                    break;
-                }
-
-                if (removeFrom is not null && outcome.Status != ImportStatus.Failed)
-                {
-                    // The copy is verified: remove this file now, before the next one is copied. A removal that has
-                    // started is finished even when Cancel is clicked, so the file's state is always known.
-                    outcome = await RemoveCopiedAsync(removeFrom, outcome).ConfigureAwait(false);
-                }
-
-                if (indexOf.TryGetValue(item.RelativePath, out var earlier))
-                {
-                    outcomes[earlier] = outcome; // tried again: this outcome replaces the failed one
-                }
-                else
-                {
-                    indexOf[item.RelativePath] = outcomes.Count;
-                    outcomes.Add(outcome);
-                    finishedBytes += item.Size;
-                }
-
-                fileDone?.Report(outcome);
-
-                if (outcome.RemoveProblem is not null && ++removeFailuresInARow >= MaxFailuresInARow)
-                {
-                    stopReason = $"{MaxFailuresInARow} files in a row were copied but could not be removed from {plan.Source.DisplayName}, " +
-                                 "so the import stopped. Check that the phone is connected and unlocked (a locked phone stops sending files; for long imports set Auto-Lock to Never), then continue the import.";
-                    break;
-                }
-
-                if (outcome.RemovedFromSource)
-                {
-                    removeFailuresInARow = 0;
-                }
-
-                if (outcome.Status != ImportStatus.Failed)
-                {
-                    failuresInARow = 0;
-                    continue;
-                }
-
-                failedThisRound.Add(item);
-                if (outcome.DiskFull)
-                {
-                    stopReason = "The destination drive is full. Free up space and continue the import.";
-                    break;
-                }
-
-                if (++failuresInARow >= MaxFailuresInARow)
-                {
-                    // Several bad files can sit next to each other (on an iPhone, photos kept only in iCloud). The import
-                    // stops only when the source no longer sends a file it sent before, so bad files never block the rest.
-                    var readable = outcomes.LastOrDefault(o => o.Status != ImportStatus.Failed && !o.RemovedFromSource)?.Item
-                                   ?? plan.Files.FirstOrDefault(i => plan.InDestination.Contains(i.RelativePath));
-                    if (readable is not null && await CanReadAsync(plan.Source, readable, cancellationToken).ConfigureAwait(false))
-                    {
-                        failuresInARow = 0;
-                        continue;
-                    }
-
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        canceled = true;
-                        break;
-                    }
-
-                    stopReason = $"{MaxFailuresInARow} files in a row could not be copied, so the import stopped. " +
-                                 "Check that the phone is connected and unlocked (a locked phone stops sending files; for long imports set Auto-Lock to Never), then continue the import.";
-                    break;
-                }
+                outcome = await ImportOneAsync(
+                        plan.Source, item, sourceFolder, bytes => Report(item.RelativePath, bytes, force: false), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                canceled = true;
+                break;
             }
 
-            if (round > 0 && failedThisRound.Count == queue.Count)
+            if (removeFrom is not null && outcome.Status != ImportStatus.Failed)
             {
-                break; // this round copied none of them: trying again would not either
+                // The copy is verified: remove this file now, before the next one is copied. A removal that has
+                // started is finished even when Cancel is clicked, so the file's state is always known.
+                outcome = await RemoveCopiedAsync(removeFrom, outcome).ConfigureAwait(false);
             }
 
-            queue = failedThisRound;
+            outcomes.Add(outcome);
+            finishedBytes += item.Size;
+            fileDone?.Report(outcome);
+
+            if (outcome.RemoveProblem is not null && ++removeFailuresInARow >= MaxFailuresInARow)
+            {
+                stopReason = $"{MaxFailuresInARow} files in a row were copied but could not be removed from {plan.Source.DisplayName}, " +
+                             "so the import stopped. Check that the phone is connected and unlocked (a locked phone stops sending files; for long imports set Auto-Lock to Never), then continue the import.";
+                break;
+            }
+
+            if (outcome.RemovedFromSource)
+            {
+                removeFailuresInARow = 0;
+            }
+
+            if (outcome.Status != ImportStatus.Failed || item.Size == 0)
+            {
+                failuresInARow = 0; // an empty file fails without reading anything: it says nothing about the source
+                continue;
+            }
+
+            if (outcome.DiskFull)
+            {
+                stopReason = "The destination drive is full. Free up space and continue the import.";
+                break;
+            }
+
+            // A file can be bad while the source keeps sending the others. But an iPhone that fails to convert a file
+            // stops sending any file until it is plugged in again, so the import stops as soon as the source no longer
+            // sends a file it sent before. Without such a file, it stops after a few failures in a row.
+            failuresInARow++;
+            var readable = outcomes.LastOrDefault(o => o.Status != ImportStatus.Failed && !o.RemovedFromSource)?.Item
+                           ?? plan.Files.FirstOrDefault(i => i.Size > 0 && plan.InDestination.Contains(i.RelativePath));
+            var responds = readable is not null
+                ? await CanReadAsync(plan.Source, readable, cancellationToken).ConfigureAwait(false)
+                : failuresInARow < MaxFailuresInARow;
+            if (responds)
+            {
+                continue;
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                canceled = true;
+                break;
+            }
+
+            stopReason = plan.Source.IsApple
+                ? ImportHints.StoppedIPhone
+                : (readable is not null
+                      ? $"{plan.Source.DisplayName} stopped sending files, so the import stopped. "
+                      : $"{MaxFailuresInARow} files in a row could not be copied, so the import stopped. ") +
+                  "Check that the phone is connected and unlocked (a locked phone stops sending files; for long imports set Auto-Lock to Never), then continue the import.";
+            break;
         }
 
         Report(null, 0, force: true);
@@ -435,14 +397,21 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
         var partial = destination + PartialSuffix;
         try
         {
+            if (item.Size == 0)
+            {
+                throw new ImportFileException("The file is empty (0 bytes) on the source, so there is nothing to copy.");
+            }
+
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 
             var (md5, bytes) = await CopyToPartialAsync(source, item, partial, onBytes, cancellationToken).ConfigureAwait(false);
             if (bytes != item.Size)
             {
                 throw new ImportFileException(
-                    $"The source sent {bytes:N0} bytes, but the file is {item.Size:N0} bytes. The copy was discarded. " +
-                    "(On an iPhone, set Settings > Photos > Transfer to Mac or PC to \"Keep Originals\".)");
+                    $"The source sent {bytes:N0} bytes, but the file is {item.Size:N0} bytes. The copy was discarded." +
+                    (source.IsApple
+                        ? " The iPhone could not convert it while copying (Settings > Photos > Transfer to Mac or PC: Automatic); with \"Keep Originals\" it sends the original."
+                        : string.Empty));
             }
 
             var onDisk = await _hasher.ComputeHashAsync(partial, cancellationToken).ConfigureAwait(false);
@@ -489,7 +458,7 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
             }
 
             var diskFull = IsDiskFull(ex);
-            if (!diskFull)
+            if (!diskFull && item.Size > 0)
             {
                 source.ReadFailed();
             }
