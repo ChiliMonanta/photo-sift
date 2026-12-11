@@ -75,3 +75,9 @@ public sealed record ImportSampleOption(string Label, ImportSampleKind Kind)
 {
     public override string ToString() => Label;
 }
+
+/// <summary>An entry of the "show" list of the import's files, e.g. "Photos only".</summary>
+public sealed record ImportMediaFilterOption(string Label, ImportMediaFilter Filter)
+{
+    public override string ToString() => Label;
+}

@@ -32,30 +32,74 @@ public interface IImportSource : IDisposable
     /// <summary>Opens the file's contents for reading. Throws if the source no longer has it or stopped responding.</summary>
     Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken);
 
-    /// <summary>What to do when files of this source could not be copied (e.g. an iPhone's photos kept only in iCloud); null for no hint.</summary>
-    string? FailureHint => null;
+    /// <summary>
+    /// The source is an Apple device (an iPhone or iPad). An iPhone set to convert while copying (Settings > Photos >
+    /// Transfer to Mac or PC: Automatic) fails some videos and then stops sending files; see <see cref="ImportHints"/>.
+    /// </summary>
+    bool IsApple => false;
 
     /// <summary>
-    /// Called when reading a file failed. A phone's connection can be stuck after a read error (every next file then
-    /// fails too), so a phone connects again before the next file is opened.
+    /// Called when reading a file failed. A phone that was unplugged and plugged in again needs a new connection, so a
+    /// phone connects again before the next file is opened.
     /// </summary>
     void ReadFailed()
     {
     }
 }
 
+/// <summary>What PhotoSift tells iPhone users about the iPhone's conversion while copying.</summary>
 public static class ImportHints
 {
-    /// <summary>The hint for an iPhone: a photo kept only in iCloud cannot be read over USB.</summary>
-    public const string IPhone =
-        "On an iPhone, photos kept only in iCloud (Optimize iPhone Storage) cannot be copied over USB. " +
-        "To get them, turn on Settings > Photos > Download and Keep Originals on the iPhone, or open the photos there so they download, " +
-        "then click Start copy again. If the iPhone does not have room for them, download them from iCloud instead " +
-        "(iCloud for Windows or icloud.com) and import that folder.";
+    /// <summary>Shown after Check when an iPhone seems to convert while copying (<see cref="SeemsToConvert"/>).</summary>
+    public const string ConvertingIPhone =
+        "This iPhone seems to convert photos and videos while they are copied (Settings > Photos > Transfer to Mac or PC: Automatic). " +
+        "Videos often fail then, and the iPhone stops sending files until it is unplugged and plugged in again. " +
+        "Recommended: import Photos only now. For the videos in their original format, set Transfer to Mac or PC to \"Keep Originals\" " +
+        "on the iPhone, unplug it and plug it in again, click Check and import Videos only " +
+        "(importing the photos again then would add each one a second time, as HEIC).";
+
+    /// <summary>Why an import from an iPhone stopped: it stopped sending files after one failed.</summary>
+    public const string StoppedIPhone =
+        "The iPhone stopped sending files, so the import stopped. This happens when the iPhone fails to convert a file while it is " +
+        "copied, mostly videos (Settings > Photos > Transfer to Mac or PC: Automatic). Unplug the iPhone and plug it in again, then " +
+        "either import Photos only, or set Transfer to Mac or PC to \"Keep Originals\" (unplug and plug in again after changing it) " +
+        "and click Check.";
+
+    /// <summary>After files of an iPhone failed while it kept sending the others.</summary>
+    public const string IPhoneFailed =
+        "On an iPhone, files fail most often when it converts them while they are copied. On the iPhone, set Settings > Photos > " +
+        "Transfer to Mac or PC to \"Keep Originals\", unplug it and plug it in again, then click Check and Start copy.";
 
     /// <summary>Whether a device's manufacturer is Apple (an iPhone or iPad).</summary>
     public static bool IsApple(string? manufacturer) =>
         manufacturer?.Contains("Apple", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
+    /// Whether an Apple device seems to convert while copying: it lists photos but no HEIC/HEIF photo. With Keep
+    /// Originals an iPhone lists its camera photos as HEIC; with Automatic it lists them as JPG. (A camera set to Most
+    /// Compatible takes JPG photos, so no HEIC is listed either; the advice is harmless then.)
+    /// </summary>
+    public static bool SeemsToConvert(IImportSource source, IEnumerable<ImportItem> files)
+    {
+        if (!source.IsApple)
+        {
+            return false;
+        }
+
+        var photos = false;
+        foreach (var file in files)
+        {
+            var extension = Path.GetExtension(file.FileName);
+            if (extension.Equals(".heic", StringComparison.OrdinalIgnoreCase) || extension.Equals(".heif", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            photos |= !MediaFormats.IsVideo(file.FileName);
+        }
+
+        return photos;
+    }
 }
 
 /// <summary>

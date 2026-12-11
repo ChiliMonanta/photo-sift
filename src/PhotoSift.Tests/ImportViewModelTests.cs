@@ -19,7 +19,7 @@ public sealed class ImportViewModelTests : IDisposable
         _temp.WriteBytes("Phone/DCIM/Camera/VID_1.mp4", [1, 2, 3, 4]);
         _journal = new SettingsDatabase(_temp.PathOf("journal.db"));
         _phones = new FakePhones(_temp.PathOf("Phone"));
-        _vm = new ImportViewModel(new PhotoImporter(freeSpaceOf: _ => null) { RetryDelay = TimeSpan.Zero }, _journal, _phones, _picker);
+        _vm = new ImportViewModel(new PhotoImporter(freeSpaceOf: _ => null), _journal, _phones, _picker);
         _picker.Next = [_temp.PathOf("Pictures")];
         _vm.ChangeDestinationCommand.Execute(null);
     }
@@ -60,9 +60,9 @@ public sealed class ImportViewModelTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Failed_files_of_an_iPhone_show_how_to_get_photos_kept_only_in_iCloud(bool iPhone)
+    public async Task Failed_files_of_an_iPhone_show_how_to_get_the_originals(bool iPhone)
     {
-        _phones.Hint = iPhone ? ImportHints.IPhone : null;
+        _phones.Apple = iPhone;
         _phones.Unreadable.Add("DCIM/Camera/VID_1.mp4");
         await _vm.RefreshPhonesCommand.ExecuteAsync(null);
         await _vm.CheckCommand.ExecuteAsync(null);
@@ -70,8 +70,84 @@ public sealed class ImportViewModelTests : IDisposable
         await _vm.StartCommand.ExecuteAsync(null);
 
         Assert.StartsWith("Import finished: 1 copied, 1 failed.", _vm.StatusText);
-        Assert.Equal(iPhone, _vm.StatusText.Contains("Download and Keep Originals", StringComparison.Ordinal));
-        Assert.Equal(iPhone, _vm.Problems.Contains(ImportHints.IPhone));
+        Assert.Equal(iPhone, _vm.StatusText.Contains("Keep Originals", StringComparison.Ordinal));
+        Assert.Equal(iPhone, _vm.Problems.Contains(ImportHints.IPhoneFailed));
+    }
+
+    [Fact]
+    public async Task An_iPhone_that_converts_shows_a_notice_and_Photos_only_copies_only_the_photos()
+    {
+        _phones.Apple = true;
+        await _vm.RefreshPhonesCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+        Assert.Equal(ImportHints.ConvertingIPhone, _vm.SourceNotice);
+
+        _vm.ShowPhotosOnlyCommand.Execute(null);
+
+        Assert.Equal(ImportMediaFilter.PhotosOnly, _vm.MediaFilter.Filter);
+        Assert.Equal(["IMG_1.jpg"], _vm.Files.Select(f => f.FileName));
+        Assert.StartsWith("0 of 1 files selected", _vm.SelectionText); // changing the filter unticks everything
+        Assert.EndsWith(" · 1 videos not shown (filter: Photos only)", _vm.SummaryText);
+
+        _vm.SelectAllCommand.Execute(null);
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        Assert.Equal("Import finished: 1 copied.", _vm.StatusText);
+        Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/IMG_1.jpg")));
+        Assert.False(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/VID_1.mp4")));
+
+        await _vm.CheckCommand.ExecuteAsync(null); // every Check starts with all files shown
+        Assert.Equal(ImportMediaFilter.PhotosAndVideos, _vm.MediaFilter.Filter);
+        Assert.Equal(2, _vm.Files.Count);
+    }
+
+    [Theory]
+    [InlineData(true, false, false)] // an iPhone set to Keep Originals lists HEIC photos
+    [InlineData(true, true, true)] // with Automatic it lists them as JPG
+    [InlineData(false, true, false)] // only iPhones convert
+    public async Task The_notice_is_shown_only_for_an_iPhone_that_lists_no_HEIC(bool iPhone, bool jpgOnly, bool notice)
+    {
+        if (!jpgOnly)
+        {
+            _temp.WriteBytes("Phone/DCIM/Camera/IMG_2.HEIC", [5, 6, 7]);
+        }
+
+        _phones.Apple = iPhone;
+        await _vm.RefreshPhonesCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+
+        Assert.Equal(notice, _vm.HasSourceNotice);
+    }
+
+    [Fact]
+    public async Task Changing_the_filter_unticks_every_file_also_when_switching_back()
+    {
+        await _vm.RefreshPhonesCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+        _vm.MediaFilter = _vm.MediaFilters.Single(f => f.Filter == ImportMediaFilter.PhotosOnly);
+        _vm.SelectAllCommand.Execute(null);
+
+        _vm.MediaFilter = _vm.MediaFilters.Single(f => f.Filter == ImportMediaFilter.PhotosAndVideos);
+
+        Assert.Equal(2, _vm.Files.Count);
+        Assert.All(_vm.Files, f => Assert.False(f.IsSelected));
+        Assert.False(_vm.StartCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Videos_only_shows_and_copies_only_the_videos_of_any_source()
+    {
+        await _vm.RefreshPhonesCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+
+        _vm.MediaFilter = _vm.MediaFilters.Single(f => f.Filter == ImportMediaFilter.VideosOnly);
+        _vm.SelectAllCommand.Execute(null);
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        Assert.Equal(["VID_1.mp4"], _vm.Files.Select(f => f.FileName));
+        Assert.EndsWith(" · 1 photos not shown (filter: Videos only)", _vm.SummaryText);
+        Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/VID_1.mp4")));
+        Assert.False(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/IMG_1.jpg")));
     }
 
     [Theory]
@@ -105,7 +181,7 @@ public sealed class ImportViewModelTests : IDisposable
     {
         public string? UnavailableReason => null;
 
-        public string? Hint { get; set; }
+        public bool Apple { get; set; }
 
         public HashSet<string> Unreadable { get; } = new(StringComparer.Ordinal);
 
@@ -113,11 +189,11 @@ public sealed class ImportViewModelTests : IDisposable
             Task.FromResult<IReadOnlyList<PhoneInfo>>([new PhoneInfo("usb#1", "Pixel 8", "Google Pixel 8")]);
 
         public Task<IImportSource> OpenAsync(PhoneInfo phone, CancellationToken cancellationToken) =>
-            Task.FromResult<IImportSource>(new NamedSource(new FolderImportSource(folder), phone.Name, Hint, Unreadable));
+            Task.FromResult<IImportSource>(new NamedSource(new FolderImportSource(folder), phone.Name, Apple, Unreadable));
     }
 
-    /// <summary>A folder that presents itself as a named phone, with a failure hint and files that cannot be read.</summary>
-    private sealed class NamedSource(FolderImportSource inner, string name, string? hint, IReadOnlySet<string> unreadable) : IImportSource
+    /// <summary>A folder that presents itself as a named phone (an iPhone or not), with files that cannot be read.</summary>
+    private sealed class NamedSource(FolderImportSource inner, string name, bool apple, IReadOnlySet<string> unreadable) : IImportSource
     {
         public string Id => "phone:" + name;
 
@@ -126,7 +202,7 @@ public sealed class ImportViewModelTests : IDisposable
         public IAsyncEnumerable<ImportItem> EnumerateAsync(IProgress<int>? found, CancellationToken cancellationToken) =>
             inner.EnumerateAsync(found, cancellationToken);
 
-        public string? FailureHint => hint;
+        public bool IsApple => apple;
 
         public Task<Stream> OpenReadAsync(ImportItem item, CancellationToken cancellationToken) =>
             unreadable.Contains(item.RelativePath)

@@ -17,7 +17,7 @@ public sealed class PhotoImportTests : IDisposable
         Path.Combine(Destination, "Pixel 8", Path.Combine(relativePath.Split('/')));
 
     private PhotoImporter Importer(long? freeSpace = null) =>
-        new(_ => freeSpace) { RetryDelay = TimeSpan.Zero };
+        new(_ => freeSpace);
 
     private async Task<(ImportPlan Plan, ImportReport Report)> ImportAsync(
         PhotoImporter? importer = null, IProgress<ImportProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -138,17 +138,21 @@ public sealed class PhotoImportTests : IDisposable
         Assert.Empty(PartialFiles(Destination));
     }
 
-    [Fact]
-    public async Task A_file_that_arrives_shorter_than_reported_is_discarded_and_reported()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_file_that_arrives_shorter_than_reported_is_discarded_and_reported(bool iPhone)
     {
         var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
         _phone.Truncate(photo, 1000);
+        _phone.IsApple = iPhone;
 
         var (_, report) = await ImportAsync();
 
         var outcome = Assert.Single(report.Outcomes);
         Assert.Equal(ImportStatus.Failed, outcome.Status);
-        Assert.Contains("Keep Originals", outcome.Reason);
+        Assert.StartsWith("The source sent ", outcome.Reason);
+        Assert.Equal(iPhone, outcome.Reason!.Contains("Keep Originals", StringComparison.Ordinal));
         Assert.False(File.Exists(CopyOf(photo)));
         Assert.Empty(PartialFiles(Destination));
 
@@ -165,8 +169,8 @@ public sealed class PhotoImportTests : IDisposable
         var (_, report) = await ImportAsync();
 
         Assert.Equal(1, report.CopiedCount);
-        Assert.Equal(PhotoImporter.MaxFailuresInARow, report.FailedCount);
-        Assert.Equal(2, report.NotStarted);
+        Assert.Equal(1, report.FailedCount); // IMG_1 no longer opens either, so it stops right away
+        Assert.Equal(4, report.NotStarted);
         Assert.Contains("connected and unlocked", report.StopReason);
 
         _phone.FailFrom(null);
@@ -191,49 +195,49 @@ public sealed class PhotoImportTests : IDisposable
     }
 
     [Fact]
-    public async Task A_phone_stuck_after_a_read_error_is_connected_again_and_the_rest_is_copied()
+    public async Task A_phone_connects_again_after_a_read_error()
     {
         var paths = Enumerable.Range(1, 6).Select(i => _phone.Add($"DCIM/IMG_{i}.jpg", seed: i)).ToList();
         _phone.Unreadable(paths[2]);
-        _phone.StuckAfterAFailure = true;
+        _phone.StuckAfterAFailure = true; // like a phone that was unplugged and plugged in again: it needs a new connection
 
         var (_, report) = await ImportAsync();
 
         Assert.Null(report.StopReason);
         Assert.Equal(5, report.CopiedCount);
-        Assert.Equal(2, _phone.Reconnects); // after the file failed, and after it failed again when tried again
+        Assert.Equal(1, _phone.Reconnects);
     }
 
     [Fact]
-    public async Task Files_that_fail_are_tried_again_after_the_others_and_copied_when_they_can_be()
+    public async Task An_iPhone_that_stops_sending_files_stops_the_import_at_the_first_failure_with_advice()
     {
-        var paths = Enumerable.Range(1, 4).Select(i => _phone.Add($"DCIM/IMG_{i}.jpg", seed: i)).ToList();
-        _phone.FailTimes(paths[0], 1); // fine the second time
-        _phone.FailTimes(paths[2], 2); // fine the third time
+        var paths = Enumerable.Range(1, 6).Select(i => _phone.Add($"DCIM/IMG_{i}.mov", seed: i)).ToList();
+        _phone.IsApple = true;
+        _phone.FailFrom(paths[2]); // a video the iPhone cannot convert: from then on it sends no file
 
         var (_, report) = await ImportAsync();
 
-        Assert.Equal(4, report.CopiedCount);
-        Assert.Equal(0, report.FailedCount);
-        Assert.Equal(4, report.Outcomes.Count); // one outcome per file
-        Assert.Equal(
-            ["DCIM/IMG_1.jpg", "DCIM/IMG_2.jpg", "DCIM/IMG_3.jpg", "DCIM/IMG_4.jpg", "DCIM/IMG_1.jpg", "DCIM/IMG_3.jpg", "DCIM/IMG_3.jpg"],
-            _phone.Opened);
-        Assert.All(paths, p => Assert.Equal(_phone.Bytes(p), File.ReadAllBytes(CopyOf(p))));
-    }
-
-    [Fact]
-    public async Task A_file_that_never_opens_is_tried_again_once_and_reported()
-    {
-        var bad = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
-        _phone.Add("DCIM/IMG_2.jpg", seed: 2);
-        _phone.Unreadable(bad);
-
-        var (_, report) = await ImportAsync();
-
-        Assert.Equal(2, _phone.Opened.Count(p => p == bad)); // the retry round copied none of them, so no more rounds
+        Assert.Equal(2, report.CopiedCount);
         Assert.Equal(1, report.FailedCount);
-        Assert.Equal(1, report.CopiedCount);
+        Assert.Equal(3, report.NotStarted);
+        Assert.Equal(ImportHints.StoppedIPhone, report.StopReason);
+        Assert.Equal(["DCIM/IMG_1.mov", "DCIM/IMG_2.mov", "DCIM/IMG_3.mov", "DCIM/IMG_2.mov"], _phone.Opened); // the check of IMG_2
+    }
+
+    [Fact]
+    public async Task Empty_files_are_reported_as_failed_without_reading_them_and_the_import_goes_on()
+    {
+        var empty = Enumerable.Range(1, 4).Select(i => _phone.Add($"DCIM/IMG_{i}.jpg", seed: i, length: 0)).ToList();
+        var photo = _phone.Add("DCIM/IMG_5.jpg", seed: 5);
+
+        var (_, report) = await ImportAsync();
+
+        Assert.Null(report.StopReason);
+        Assert.Equal(4, report.FailedCount);
+        Assert.All(report.Outcomes.Where(o => o.Status == ImportStatus.Failed), o => Assert.Contains("empty (0 bytes)", o.Reason));
+        Assert.Equal([photo], _phone.Opened);
+        Assert.Equal(0, _phone.Reconnects);
+        Assert.All(empty, p => Assert.False(File.Exists(CopyOf(p))));
     }
 
     [Fact]
@@ -363,11 +367,12 @@ public sealed class PhotoImportTests : IDisposable
         private string? _failFrom;
         private bool _disconnected;
         private bool _stuck;
-        private readonly Dictionary<string, int> _failTimes = new(StringComparer.Ordinal);
 
         public string Id => "phone:Google|Pixel 8|ABC123";
 
         public string DisplayName => "Pixel 8";
+
+        public bool IsApple { get; set; }
 
         public List<string> Opened { get; } = [];
 
@@ -404,16 +409,13 @@ public sealed class PhotoImportTests : IDisposable
         /// <summary>These files never open (like an iPhone photo kept only in iCloud); the phone keeps responding.</summary>
         public void Unreadable(params string[] paths) => _unreadable.UnionWith(paths);
 
-        /// <summary>After a file fails, no file opens until <see cref="ReadFailed"/> connects again (like an iPhone after a read error).</summary>
+        /// <summary>After a file fails, no file opens until <see cref="ReadFailed"/> connects again.</summary>
         public bool StuckAfterAFailure { get; set; }
 
         /// <summary>The error message of a file that does not open.</summary>
         public string FailureMessage { get; set; } = "A device attached to the system is not functioning (simulated).";
 
         public int Reconnects { get; private set; }
-
-        /// <summary>The file fails the first <paramref name="times"/> times it is opened, then opens fine (like a photo the iPhone is still converting).</summary>
-        public void FailTimes(string path, int times) => _failTimes[path] = times;
 
         public void ReadFailed()
         {
@@ -444,12 +446,6 @@ public sealed class PhotoImportTests : IDisposable
             if (_stuck)
             {
                 throw new IOException("The phone is stuck (simulated).");
-            }
-
-            if (_failTimes.TryGetValue(item.RelativePath, out var times) && times > 0)
-            {
-                _failTimes[item.RelativePath] = times - 1;
-                throw new IOException("The system cannot read from the specified device (simulated).");
             }
 
             if (_unreadable.Contains(item.RelativePath))
