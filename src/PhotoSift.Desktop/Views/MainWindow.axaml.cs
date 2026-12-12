@@ -96,6 +96,8 @@ public partial class MainWindow : Window
                 {
                     var button = e.PropertyName switch
                     {
+                        nameof(ImportViewModel.IsConfirmingCopy) when import.IsConfirmingCopy => CancelCopyButton,
+                        nameof(ImportViewModel.IsConfirmingRemoveSelected) when import.IsConfirmingRemoveSelected => CancelRemoveSelectedButton,
                         nameof(ImportViewModel.IsCopying) when import.IsCopying => CancelImportButton,
                         nameof(ImportViewModel.IsShowingResult) when import.IsShowingResult => CloseImportResultButton,
                         _ => null,

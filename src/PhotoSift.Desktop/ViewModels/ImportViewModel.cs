@@ -172,8 +172,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsRunDialogVisible))]
     public partial bool IsShowingResult { get; private set; }
 
-    /// <summary>The dialog over the window: while copying or removing, then with the result.</summary>
-    public bool IsRunDialogVisible => IsCopying || IsShowingResult;
+    /// <summary>
+    /// The dialog over the window: the question before a copy that removes files or before removing the selected files,
+    /// then copying or removing, then the result. It stays open from the question to the result.
+    /// </summary>
+    public bool IsRunDialogVisible => IsConfirmingCopy || IsConfirmingRemoveSelected || IsCopying || IsShowingResult;
 
     /// <summary>"Copying from Pixel 8", "Removing from Pixel 8": the running dialog's heading.</summary>
     [ObservableProperty]
@@ -209,7 +212,6 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsCopying = false;
         foreach (var problem in Problems.Skip(Math.Min(_problemsBefore, Problems.Count)))
         {
             RunProblems.Add(problem);
@@ -217,7 +219,8 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(HasRunProblems));
         ResultTitle = resultTitle;
-        IsShowingResult = true;
+        IsShowingResult = true; // before the progress ends, so the dialog does not close in between
+        IsCopying = false;
     }
 
     [RelayCommand]
@@ -393,7 +396,6 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         }
 
         _copyConfirmed = false;
-        IsConfirmingCopy = false;
         IsBusy = true;
         try
         {
@@ -435,6 +437,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             BeginRun(removeFromSource
                 ? $"Copying from {name}, removing each file once its copy is verified"
                 : $"Copying from {name}");
+            IsConfirmingCopy = false; // the dialog that asked goes on with the copy
             IsProgressIndeterminate = false;
             ProgressMaximum = Math.Max(1, plan.BytesToCopy);
             ProgressValue = 0;
@@ -481,6 +484,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         finally
         {
             // The list stays, with each file's new state; Check reads the source again.
+            IsConfirmingCopy = false;
             EndRun("Import result");
             IsBusy = false;
         }
@@ -511,12 +515,21 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         ? "Move selected to the trash…"
         : $"Remove selected from {SelectedSource?.Phone?.Name ?? "the phone"}…";
 
-    /// <summary>Asking before removing the selected files; see <see cref="RemoveSelectedConfirmationText"/>.</summary>
+    /// <summary>Asking in the dialog before removing the selected files; see <see cref="RemoveSelectedConfirmationText"/>.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRunDialogVisible))]
     public partial bool IsConfirmingRemoveSelected { get; private set; }
 
     [ObservableProperty]
     public partial string RemoveSelectedConfirmationText { get; private set; } = string.Empty;
+
+    /// <summary>"Delete from iPhone?", or "Move to the trash?" for a folder: the question's heading.</summary>
+    [ObservableProperty]
+    public partial string RemoveSelectedTitle { get; private set; } = string.Empty;
+
+    /// <summary>"Delete", or "Move to trash" for a folder.</summary>
+    [ObservableProperty]
+    public partial string RemoveSelectedButtonText { get; private set; } = string.Empty;
 
     /// <summary>Asks before removing the selected files from the source. Nothing is removed until it is confirmed.</summary>
     [RelayCommand(CanExecute = nameof(CanRemoveSelected))]
@@ -537,8 +550,10 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             "Each is first compared with its copy in the destination folder; a file without a matching copy is kept." +
             (notCopied > 0 ? $" {notCopied:N0} of them are not in the destination folder, so they will be kept." : string.Empty) +
             (source.RemovesPermanently ? " Files deleted from a phone cannot be restored." : string.Empty);
+        RemoveSelectedTitle = source.RemovesPermanently ? $"Delete from {source.DisplayName}?" : "Move to the trash?";
+        RemoveSelectedButtonText = source.RemovesPermanently ? "Delete" : "Move to trash";
         IsConfirmingRemoveSelected = true;
-        StatusText = "Nothing is removed until you click Remove.";
+        StatusText = $"Nothing is removed until you click {RemoveSelectedButtonText}.";
     }
 
     private bool CanRemoveSelected() =>
@@ -555,15 +570,16 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [RelayCommand(IncludeCancelCommand = true)]
     private async Task ConfirmRemoveSelectedAsync(CancellationToken cancellationToken)
     {
-        IsConfirmingRemoveSelected = false;
         if (_plan?.Source is not IRemovableImportSource source)
         {
+            IsConfirmingRemoveSelected = false;
             return;
         }
 
         var only = Files.Where(f => f.IsSelected && f.CanSelect).Select(f => f.Item.RelativePath).ToHashSet(StringComparer.Ordinal);
         IsBusy = true;
-        BeginRun(source.RemovesPermanently ? $"Removing from {source.DisplayName}" : "Moving to the trash");
+        BeginRun(source.RemovesPermanently ? $"Removing from {source.DisplayName}" : "Moving to the trash"); // the same dialog goes on
+        IsConfirmingRemoveSelected = false;
         try
         {
             IsProgressIndeterminate = true;
@@ -910,6 +926,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         _plan = null;
         _lastReport = null;
         IsConfirmingRemoveSelected = false;
+        IsConfirmingCopy = false;
         SourceNotice = null;
         _allFiles.Clear();
         if (MediaFilter != MediaFilters[0])
@@ -993,8 +1010,9 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         _settings.SetSetting(RemoveAfterCopySetting, value ? "true" : "false");
     }
 
-    /// <summary>Asking before a copy that removes files from the source afterwards.</summary>
+    /// <summary>Asking in the dialog before a copy that removes files from the source afterwards.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRunDialogVisible))]
     public partial bool IsConfirmingCopy { get; private set; }
 
     [ObservableProperty]
@@ -1003,7 +1021,6 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ConfirmCopyAsync()
     {
-        IsConfirmingCopy = false;
         _copyConfirmed = true;
         try
         {

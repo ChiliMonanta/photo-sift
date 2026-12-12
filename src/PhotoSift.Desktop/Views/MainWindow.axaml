@@ -279,25 +279,6 @@
               <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}"
                         Content="Remove each selected file from the phone once its copy is verified"
                         ToolTip.Tip="Start copy deletes each selected file from the phone right after its copy in the destination folder is verified (for good: phones have no trash), or moves it to the trash for a folder or memory card. Files that are not selected are never touched. You are asked first." />
-              <!-- Removing the selected files from the phone: asked first, deleted for good -->
-              <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingRemoveSelected}">
-                <DockPanel>
-                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
-                    <Button Content="Cancel" Command="{Binding CancelRemoveSelectedCommand}" />
-                    <Button Content="Remove" Command="{Binding ConfirmRemoveSelectedCommand}" Classes="accent" />
-                  </StackPanel>
-                  <TextBlock Text="{Binding RemoveSelectedConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </DockPanel>
-              </Border>
-              <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingCopy}">
-                <DockPanel>
-                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
-                    <Button Content="Cancel" Command="{Binding CancelCopyCommand}" />
-                    <Button Content="Copy and remove" Command="{Binding ConfirmCopyCommand}" Classes="accent" />
-                  </StackPanel>
-                  <TextBlock Text="{Binding CopyConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </DockPanel>
-              </Border>
               <!-- After Check: an iPhone that seems to convert while copying, with the recommended filter -->
               <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding HasSourceNotice}">
                 <DockPanel>
@@ -1048,12 +1029,31 @@
       </Border>
     </Border>
 
-    <!-- Import from phone: copying or removing, with its progress and Cancel (the rest of the window is locked),
-         then the result -->
+    <!-- Import from phone: one dialog from start to end. The question before a copy that removes files, or before
+         removing the selected files (Cancel has the focus: a phone's files are deleted for good); then copying or
+         removing, with its progress and Cancel (the rest of the window is locked); then the result -->
     <Border Background="#99000000" IsVisible="{Binding Import.IsRunDialogVisible, FallbackValue=False}">
       <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8" Padding="20"
               MaxWidth="900" Margin="40" HorizontalAlignment="Center" VerticalAlignment="Center">
         <Panel DataContext="{Binding Import}" x:DataType="vm:ImportViewModel">
+          <StackPanel IsVisible="{Binding IsConfirmingCopy}" Spacing="10" MinWidth="480" MaxWidth="640">
+            <TextBlock Classes="heading" Text="Copy and remove?" />
+            <TextBlock Text="{Binding CopyConfirmationText}" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
+              <Button x:Name="CancelCopyButton" Content="Cancel" Command="{Binding CancelCopyCommand}" />
+              <Button Content="Copy and remove" Command="{Binding ConfirmCopyCommand}" Classes="accent" />
+            </StackPanel>
+          </StackPanel>
+
+          <StackPanel IsVisible="{Binding IsConfirmingRemoveSelected}" Spacing="10" MinWidth="480" MaxWidth="640">
+            <TextBlock Classes="heading" Text="{Binding RemoveSelectedTitle}" />
+            <TextBlock Text="{Binding RemoveSelectedConfirmationText}" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
+              <Button x:Name="CancelRemoveSelectedButton" Content="Cancel" Command="{Binding CancelRemoveSelectedCommand}" />
+              <Button Content="{Binding RemoveSelectedButtonText}" Command="{Binding ConfirmRemoveSelectedCommand}" Classes="accent" />
+            </StackPanel>
+          </StackPanel>
+
           <StackPanel IsVisible="{Binding IsCopying}" Spacing="10" MinWidth="480">
             <TextBlock Classes="heading" Text="{Binding RunTitle}" TextWrapping="Wrap" />
             <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" FontWeight="SemiBold" />

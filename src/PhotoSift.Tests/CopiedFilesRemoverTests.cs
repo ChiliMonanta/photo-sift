@@ -205,6 +205,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.False(File.Exists(Copy("IMG_1.jpg")));
 
         vm.CancelCopyCommand.Execute(null);
+        Assert.False(vm.IsRunDialogVisible);
         Assert.Equal("Nothing was copied or removed.", vm.StatusText);
         Assert.Equal(3, _phone.Paths.Count);
 
@@ -324,25 +325,35 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     }
 
     [Fact]
-    public async Task Copying_runs_in_a_dialog_that_shows_the_result_until_Close()
+    public async Task Copying_runs_in_the_dialog_that_asked_and_shows_the_result_until_Close()
     {
         _phone.FailRemoveOf = "DCIM/Camera/IMG_2.jpg";
         using var vm = await PhoneTabAsync();
         vm.RemoveAfterCopy = true;
         await vm.CheckCommand.ExecuteAsync(null);
         var seen = new List<string>();
+        var closed = 0;
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ImportViewModel.IsCopying) && vm.IsCopying)
             {
                 seen.Add($"{vm.IsRunDialogVisible} {vm.RunTitle}");
             }
+
+            if (e.PropertyName == nameof(ImportViewModel.IsRunDialogVisible) && !vm.IsRunDialogVisible)
+            {
+                closed++;
+            }
         };
 
         await vm.StartCommand.ExecuteAsync(null);
+        Assert.True(vm.IsRunDialogVisible); // the question is the dialog's first step
+        Assert.True(vm.IsConfirmingCopy);
         await vm.ConfirmCopyCommand.ExecuteAsync(null);
 
         Assert.Equal(["True Copying from Pixel 8, removing each file once its copy is verified"], seen); // open while it runs
+        Assert.Equal(0, closed); // from the question to the result without closing
+        Assert.False(vm.IsConfirmingCopy);
         Assert.True(vm.IsRunDialogVisible); // then the result
         Assert.True(vm.IsShowingResult);
         Assert.Equal("Import result", vm.ResultTitle);
@@ -362,9 +373,16 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         await vm.CheckCommand.ExecuteAsync(null);
         vm.SelectInDestinationCommand.Execute(null);
         vm.RemoveSelectedCommand.Execute(null);
+        Assert.True(vm.IsRunDialogVisible); // the question is the dialog's first step
+        Assert.Equal("Delete from Pixel 8?", vm.RemoveSelectedTitle);
+        Assert.Equal("Delete", vm.RemoveSelectedButtonText);
+        var closed = 0;
+        vm.PropertyChanged += (_, e) => closed += e.PropertyName == nameof(ImportViewModel.IsRunDialogVisible) && !vm.IsRunDialogVisible ? 1 : 0;
 
         await vm.ConfirmRemoveSelectedCommand.ExecuteAsync(null);
 
+        Assert.Equal(0, closed); // from the question to the result without closing
+        Assert.False(vm.IsConfirmingRemoveSelected);
         Assert.True(vm.IsShowingResult);
         Assert.Equal("Remove result", vm.ResultTitle);
         Assert.Equal("3 file(s) deleted from Pixel 8.", vm.StatusText);
