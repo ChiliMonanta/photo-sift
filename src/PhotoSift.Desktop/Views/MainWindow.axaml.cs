@@ -123,6 +123,11 @@ public partial class MainWindow : Window
                     {
                         Dispatcher.UIThread.Post(() => FocusFolderName(folder), DispatcherPriority.Loaded);
                     }
+                    else if (e.PropertyName == nameof(SortViewModel.IsConfirmingEmptyOutbox) && sort.IsConfirmingEmptyOutbox)
+                    {
+                        // Cancel has the focus: Enter never forgets the sorting by accident.
+                        Dispatcher.UIThread.Post(() => CancelEmptyOutboxButton.Focus(), DispatcherPriority.Loaded);
+                    }
                     else if (e.PropertyName == nameof(SortViewModel.IsAskingToClose) && sort.IsAskingToClose)
                     {
                         Dispatcher.UIThread.Post(() => RunQueueBeforeClosingButton.Focus(), DispatcherPriority.Loaded);

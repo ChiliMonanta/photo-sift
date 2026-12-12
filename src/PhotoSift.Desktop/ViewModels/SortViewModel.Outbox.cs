@@ -67,7 +67,7 @@ public sealed partial class SortViewModel
     /// </summary>
     public bool AskBeforeClosing()
     {
-        if (!HasQueued || IsBusy || IsRunDialogVisible)
+        if (!HasQueued || IsBusy || IsRunDialogVisible || IsConfirmingEmptyOutbox)
         {
             return false;
         }
@@ -1390,7 +1390,7 @@ public sealed partial class SortViewModel
         var waiting = Uploads.Count + Moves.Count;
         var uploaded = UploadedItems.Count;
         var planned = _outbox?.PlannedFolderCount ?? 0;
-        EmptyOutboxQuestion = $"Empty the Outbox and start over? {waiting:N0} photo(s) waiting and {uploaded:N0} uploaded are taken out, " +
+        EmptyOutboxQuestion = $"Start over: {waiting:N0} photo(s) waiting and {uploaded:N0} uploaded are taken out, " +
                               $"and {planned:N0} planned Google Drive folder(s) are forgotten. Nothing on this computer or in Google Drive " +
                               "is changed: the photos are in the Inbox again (or just in their folder).";
         IsConfirmingEmptyOutbox = true;
