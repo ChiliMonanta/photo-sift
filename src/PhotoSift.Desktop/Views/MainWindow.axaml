@@ -532,7 +532,7 @@
                      The review, the run and its result are in a dialog (at the end of this file). -->
                 <Border Background="#33FFA500" CornerRadius="4" Padding="8" Margin="0,4,0,0" IsVisible="{Binding HasQueued}">
                   <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="8" Margin="0,0,12,0" VerticalAlignment="Center">
                       <!-- A paused (or cut-off) upload: continues without a new review, also after a restart -->
                       <Button Content="{Binding ResumeUploadText}" Command="{Binding ResumeUploadCommand}" Classes="accent"
                               IsVisible="{Binding HasPausedUpload}"
