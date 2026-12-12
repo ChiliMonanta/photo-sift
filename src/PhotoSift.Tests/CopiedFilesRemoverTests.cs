@@ -196,6 +196,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         vm.RemoveAfterCopy = true;
 
         await vm.CheckCommand.ExecuteAsync(null);
+        vm.SelectAllCommand.Execute(null);
         await vm.StartCommand.ExecuteAsync(null);
         Assert.True(vm.IsConfirmingCopy);
         Assert.StartsWith("Copy the 3 selected file(s) (", vm.CopyConfirmationText);
@@ -228,7 +229,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         using var vm = await PhoneTabAsync();
         vm.RemoveAfterCopy = true;
         await vm.CheckCommand.ExecuteAsync(null);
-        vm.Files.Single(f => f.FileName == "IMG_4.jpg").IsSelected = false;
+        vm.Files.Single(f => f.FileName == "IMG_5.jpg").IsSelected = true;
 
         await vm.StartCommand.ExecuteAsync(null);
         Assert.StartsWith("Copy the 1 selected file(s) (", vm.CopyConfirmationText);
@@ -301,6 +302,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         using var vm = await PhoneTabAsync();
         vm.RemoveAfterCopy = true;
         await vm.CheckCommand.ExecuteAsync(null);
+        vm.SelectAllCommand.Execute(null);
 
         await vm.StartCommand.ExecuteAsync(null);
         await vm.ConfirmCopyCommand.ExecuteAsync(null);
@@ -331,6 +333,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         using var vm = await PhoneTabAsync();
         vm.RemoveAfterCopy = true;
         await vm.CheckCommand.ExecuteAsync(null);
+        vm.SelectAllCommand.Execute(null);
         var seen = new List<string>();
         var closed = 0;
         vm.PropertyChanged += (_, e) =>
@@ -400,7 +403,10 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.False(vm.StartCommand.CanExecute(null));
 
         await vm.CheckCommand.ExecuteAsync(null);
-        Assert.True(vm.StartCommand.CanExecute(null)); // the files not in the destination are ticked
+        Assert.False(vm.StartCommand.CanExecute(null)); // nothing is ticked after Check
+
+        vm.SelectAllCommand.Execute(null);
+        Assert.True(vm.StartCommand.CanExecute(null));
 
         vm.SelectNoneCommand.Execute(null);
         Assert.False(vm.StartCommand.CanExecute(null));
