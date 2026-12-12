@@ -39,9 +39,9 @@ public sealed partial class ImportFileViewModel(ImportItem item, bool inDestinat
 
     public string SizeText => Formatting.FileSize(Item.Size);
 
-    /// <summary>Files the destination has already are not selected at first.</summary>
+    /// <summary>Nothing is selected after Check: the user chooses what to copy.</summary>
     [ObservableProperty]
-    public partial bool IsSelected { get; set; } = !inDestination;
+    public partial bool IsSelected { get; set; }
 
     partial void OnIsSelectedChanged(bool value) => selectionChanged(this);
 

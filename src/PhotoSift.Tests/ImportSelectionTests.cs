@@ -95,15 +95,16 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
             : [];
 
     [Fact]
-    public async Task Check_lists_the_new_files_newest_first_all_selected()
+    public async Task Check_lists_the_new_files_newest_first_none_selected()
     {
         await _vm.CheckCommand.ExecuteAsync(null);
 
         Assert.True(_vm.HasFiles);
         Assert.Equal("IMG_9.jpg", _vm.Files[0].FileName);
         Assert.Equal("DCIM", _vm.Files[0].Folder);
-        Assert.All(_vm.Files, f => Assert.True(f.IsSelected));
-        Assert.StartsWith("10 of 10 files selected (", _vm.SelectionText);
+        Assert.All(_vm.Files, f => Assert.False(f.IsSelected)); // the user chooses what to copy
+        Assert.StartsWith("0 of 10 files selected", _vm.SelectionText);
+        Assert.False(_vm.StartCommand.CanExecute(null));
         Assert.Empty(Copied());
     }
 
@@ -111,8 +112,6 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
     public async Task Only_the_checked_files_are_copied_and_a_new_check_shows_which_are_in_the_destination()
     {
         await _vm.CheckCommand.ExecuteAsync(null);
-        _vm.SelectNoneCommand.Execute(null);
-        Assert.False(_vm.StartCommand.CanExecute(null));
 
         _vm.Files.Single(f => f.FileName == "IMG_3.jpg").IsSelected = true;
         _vm.Files.Single(f => f.FileName == "IMG_7.jpg").IsSelected = true;
@@ -129,7 +128,7 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
         Assert.Equal(10, _vm.Files.Count);
         Assert.Equal(["IMG_3.jpg", "IMG_7.jpg"],
             _vm.Files.Where(f => f.State == ImportFileState.InDestination).Select(f => f.FileName).Order());
-        Assert.Equal(8, _vm.SelectedCount); // the ones not in the destination
+        Assert.Equal(0, _vm.SelectedCount); // every Check starts with nothing selected
         Assert.Contains(" · 2 in the destination folder · 8 not copied (", _vm.SummaryText);
     }
 
@@ -160,6 +159,7 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
         Assert.StartsWith("Not enough free space", _vm.StatusText);
         Assert.EndsWith("Select fewer files, or choose another destination.", _vm.StatusText);
 
+        _vm.SelectAllCommand.Execute(null);
         await _vm.StartCommand.ExecuteAsync(null);
         Assert.StartsWith("Not enough free space", _vm.StatusText);
         Assert.Empty(Copied());
@@ -190,7 +190,7 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
         }
 
         var final = _vm.StatusText;
-        Assert.StartsWith("Choose the files to copy", final);
+        Assert.StartsWith("Select the files to copy", final);
         Assert.NotEmpty(context.Deferred);
         context.RunDeferred();
         Assert.Equal(final, _vm.StatusText);

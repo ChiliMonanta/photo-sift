@@ -785,7 +785,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                     ? "There are no photos or videos on this source."
                     : plan.ToCopy.Count == 0
                         ? "Everything on this source is already in the destination folder."
-                        : "Choose the files to copy below, then click Start copy. The files not in the destination folder are selected at first.";
+                        : "Select the files to copy below, then click Start copy.";
             return plan;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

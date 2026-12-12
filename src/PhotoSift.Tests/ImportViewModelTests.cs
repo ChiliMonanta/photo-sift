@@ -41,7 +41,9 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.StartsWith("2 files on the source (", _vm.SummaryText);
         Assert.Contains(" · 0 in the destination folder · 2 not copied (", _vm.SummaryText);
         Assert.All(_vm.Files, f => Assert.Equal("Not copied", f.StateText));
+        Assert.All(_vm.Files, f => Assert.False(f.IsSelected));
 
+        _vm.SelectAllCommand.Execute(null);
         await _vm.StartCommand.ExecuteAsync(null);
         Assert.Equal("Import finished: 2 copied.", _vm.StatusText);
         Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/IMG_1.jpg")));
@@ -66,6 +68,7 @@ public sealed class ImportViewModelTests : IDisposable
         _phones.Unreadable.Add("DCIM/Camera/VID_1.mp4");
         await _vm.RefreshPhonesCommand.ExecuteAsync(null);
         await _vm.CheckCommand.ExecuteAsync(null);
+        _vm.SelectAllCommand.Execute(null);
 
         await _vm.StartCommand.ExecuteAsync(null);
 
@@ -170,6 +173,8 @@ public sealed class ImportViewModelTests : IDisposable
     {
         _picker.Next = [_temp.PathOf("Phone")];
         await _vm.AddFolderSourceCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+        _vm.SelectAllCommand.Execute(null);
 
         await _vm.StartCommand.ExecuteAsync(null);
 
