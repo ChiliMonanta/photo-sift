@@ -566,16 +566,6 @@
                 <TextBlock Text="{Binding DeleteConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
               </DockPanel>
             </Border>
-            <!-- Emptying the Outbox: asked first; no file is touched -->
-            <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding IsConfirmingEmptyOutbox}">
-              <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
-                  <Button Content="Cancel" Command="{Binding CancelEmptyOutboxCommand}" />
-                  <Button Content="Empty Outbox" Command="{Binding ConfirmEmptyOutboxCommand}" Classes="accent" />
-                </StackPanel>
-                <TextBlock Text="{Binding EmptyOutboxQuestion}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
-              </DockPanel>
-            </Border>
             <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
             <Expander Classes="problems" HorizontalAlignment="Stretch" IsVisible="{Binding HasProblems}" IsExpanded="False"
                       ToolTip.Tip="What could not be done, and why. Click to show; Clear empties the list.">
@@ -1034,6 +1024,21 @@
             </ScrollViewer>
           </DockPanel>
         </Panel>
+      </Border>
+    </Border>
+
+    <!-- Emptying the Outbox: asked first (Cancel has the focus); no file is touched -->
+    <Border Background="#99000000" IsVisible="{Binding Sort.IsConfirmingEmptyOutbox, FallbackValue=False}">
+      <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8" Padding="20"
+              MaxWidth="640" Margin="40" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel DataContext="{Binding Sort}" x:DataType="vm:SortViewModel" Spacing="10" MinWidth="420">
+          <TextBlock Classes="heading" Text="Empty the Outbox?" />
+          <TextBlock Text="{Binding EmptyOutboxQuestion}" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
+            <Button x:Name="CancelEmptyOutboxButton" Content="Cancel" Command="{Binding CancelEmptyOutboxCommand}" />
+            <Button Content="Empty Outbox" Command="{Binding ConfirmEmptyOutboxCommand}" Classes="accent" />
+          </StackPanel>
+        </StackPanel>
       </Border>
     </Border>
 
