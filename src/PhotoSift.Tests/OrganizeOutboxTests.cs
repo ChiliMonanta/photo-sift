@@ -302,6 +302,60 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task Queued_photos_show_a_notice_until_the_queue_runs()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        Assert.False(vm.HasQueued);
+
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.FileName == "same-as-beach.jpg")]);
+        Assert.True(vm.HasQueued);
+        Assert.Equal("1 photo is sorted but not moved yet. Nothing happens until you run the queue.", vm.QueueNotice);
+
+        await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == Fresh)]);
+        Assert.Equal("2 photos are sorted but not moved or uploaded yet. Nothing happens until you run the queue.", vm.QueueNotice);
+
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.False(vm.HasQueued);
+    }
+
+    [UiFact]
+    public async Task Closing_with_photos_in_the_queue_asks_to_run_it_first()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, vm.Inbox!);
+        Assert.False(vm.AskBeforeClosing()); // an empty queue closes without asking
+
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.FileName == "same-as-beach.jpg")]);
+        var closed = 0;
+        vm.CloseConfirmed += () => closed++;
+
+        Assert.True(vm.AskBeforeClosing());
+        Assert.True(vm.IsAskingToClose);
+        Assert.StartsWith("1 photo is sorted but not moved yet.", vm.CloseQuestionText);
+        Assert.EndsWith("they stay in the Outbox until you run the queue next time.", vm.CloseQuestionText);
+
+        vm.CancelCloseCommand.Execute(null);
+        Assert.False(vm.IsAskingToClose);
+        Assert.Equal(0, closed);
+
+        vm.AskBeforeClosing();
+        vm.RunQueueBeforeClosingCommand.Execute(null); // opens the review; PhotoSift stays open
+        Assert.False(vm.IsAskingToClose);
+        Assert.True(vm.IsRunDialogVisible);
+        Assert.False(vm.AskBeforeClosing()); // not while the queue's dialog is open
+        vm.CancelUploadCommand.Execute(null);
+
+        vm.AskBeforeClosing();
+        vm.CloseAnywayCommand.Execute(null);
+        Assert.Equal(1, closed);
+        Assert.True(File.Exists(_temp.PathOf("Inbox/Camera/same-as-beach.jpg"))); // nothing was moved
+        Assert.True(vm.HasQueued); // the queue is kept
+    }
+
+    [UiFact]
     public async Task Running_the_queue_is_a_dialog_from_the_review_to_the_result_with_its_log()
     {
         var vm = await OpenAsync();
