@@ -112,11 +112,20 @@ public partial class MainWindow : Window
             if (Sort is { } sort)
             {
                 sort.FocusTreeRequested += () => FocusSelectedFolder();
+                sort.CloseConfirmed += () =>
+                {
+                    _closeConfirmed = true;
+                    Close();
+                };
                 sort.PropertyChanged += (_, e) =>
                 {
                     if (e.PropertyName == nameof(SortViewModel.EditingFolder) && sort.EditingFolder is { } folder)
                     {
                         Dispatcher.UIThread.Post(() => FocusFolderName(folder), DispatcherPriority.Loaded);
+                    }
+                    else if (e.PropertyName == nameof(SortViewModel.IsAskingToClose) && sort.IsAskingToClose)
+                    {
+                        Dispatcher.UIThread.Post(() => RunQueueBeforeClosingButton.Focus(), DispatcherPriority.Loaded);
                     }
                     else if (e.PropertyName == nameof(SortViewModel.IsConfirmingDelete) && sort.IsConfirmingDelete)
                     {
@@ -135,6 +144,25 @@ public partial class MainWindow : Window
     }
 
     private SortViewModel? Sort => (DataContext as MainWindowViewModel)?.Sort;
+
+    // Set when the user chose Close PhotoSift in the question about the queue, so closing does not ask again.
+    private bool _closeConfirmed;
+
+    /// <summary>
+    /// With photos in the Organize queue, closing asks first (on the Organize tab): run the queue, close anyway, or stay.
+    /// Not when Windows shuts down or the app is ended in another way than closing the window.
+    /// </summary>
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (!_closeConfirmed && !e.Cancel && e.CloseReason is WindowCloseReason.WindowClosing && !e.IsProgrammatic &&
+            DataContext is MainWindowViewModel { Sort: { } sort } main && sort.AskBeforeClosing())
+        {
+            e.Cancel = true;
+            main.SelectedTabIndex = 2; // the Organize tab, with the queue
+        }
+
+        base.OnClosing(e);
+    }
 
     /// <summary>Copy log in a result window: the whole log, file by file with full paths, to the clipboard.</summary>
     private async void OnCopyLogClick(object? sender, RoutedEventArgs e)

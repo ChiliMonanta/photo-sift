@@ -528,18 +528,26 @@
                   <ProgressBar IsIndeterminate="True" Width="60" MinWidth="0" IsVisible="{Binding IsReadingDrive}" VerticalAlignment="Center" />
                   <TextBlock Classes="muted" Text="{Binding DriveStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                 </StackPanel>
-                <!-- Running the queue (the Outbox): the review, the run and its result are in a dialog (at the end of this file) -->
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasOutbox}">
-                  <!-- A paused (or cut-off) upload: continues without a new review, also after a restart -->
-                  <Button Content="{Binding ResumeUploadText}" Command="{Binding ResumeUploadCommand}" Classes="accent"
-                          IsVisible="{Binding HasPausedUpload}"
-                          ToolTip.Tip="Continues the paused upload: the photos approved in its review. Photos being sent continue where they stopped." />
-                  <Button x:Name="OrganizeUploadButton" Content="{Binding UploadButtonText}" Command="{Binding ReviewUploadCommand}"
-                          Classes.accent="{Binding !HasPausedUpload}"
-                          ToolTip.Tip="Shows what will be moved and uploaded first; nothing moves and nothing is sent before Run there." />
-                  <TextBlock Classes="muted" Text="{Binding UploadNote}" TextWrapping="Wrap" VerticalAlignment="Center"
-                             IsVisible="{Binding UploadNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                </StackPanel>
+                <!-- Photos in the queue (the Outbox): sorting only queues them, so the tab says so until the queue runs.
+                     The review, the run and its result are in a dialog (at the end of this file). -->
+                <Border Background="#33FFA500" CornerRadius="4" Padding="8" Margin="0,4,0,0" IsVisible="{Binding HasQueued}">
+                  <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                      <!-- A paused (or cut-off) upload: continues without a new review, also after a restart -->
+                      <Button Content="{Binding ResumeUploadText}" Command="{Binding ResumeUploadCommand}" Classes="accent"
+                              IsVisible="{Binding HasPausedUpload}"
+                              ToolTip.Tip="Continues the paused upload: the photos approved in its review. Photos being sent continue where they stopped." />
+                      <Button x:Name="OrganizeUploadButton" Content="{Binding UploadButtonText}" Command="{Binding ReviewUploadCommand}"
+                              Classes.accent="{Binding !HasPausedUpload}"
+                              ToolTip.Tip="Shows what will be moved and uploaded first; nothing moves and nothing is sent before Run there." />
+                    </StackPanel>
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding QueueNotice}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                      <TextBlock Classes="muted" Text="{Binding UploadNote}" TextWrapping="Wrap"
+                                 IsVisible="{Binding UploadNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
                 <views:Tip Key="sort.photos"
                            Text="Click a photo to select it; Ctrl+click or its checkbox adds more, Shift+click a range. Double-click to open a photo or play a video. Drag selected photos onto a folder to move them, or press Delete to move them to the trash." />
                 <views:VideoPreviewHelpBox IsShown="{Binding ShowVideoPreviewHelp}" />
@@ -1026,6 +1034,25 @@
             </ScrollViewer>
           </DockPanel>
         </Panel>
+      </Border>
+    </Border>
+
+    <!-- Closing PhotoSift with photos in the Organize queue: run it first, close anyway (the queue is kept), or stay -->
+    <Border Background="#99000000" IsVisible="{Binding Sort.IsAskingToClose, FallbackValue=False}">
+      <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8" Padding="20"
+              MaxWidth="640" Margin="40" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel DataContext="{Binding Sort}" x:DataType="vm:SortViewModel" Spacing="10" MinWidth="420">
+          <TextBlock Classes="heading" Text="Run the queue before closing?" />
+          <TextBlock Text="{Binding CloseQuestionText}" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
+            <Button Content="Cancel" Command="{Binding CancelCloseCommand}"
+                    ToolTip.Tip="Keeps PhotoSift open" />
+            <Button Content="Close PhotoSift" Command="{Binding CloseAnywayCommand}"
+                    ToolTip.Tip="Closes PhotoSift. The photos stay in the Outbox; nothing is moved or uploaded." />
+            <Button x:Name="RunQueueBeforeClosingButton" Content="Run the queue now" Command="{Binding RunQueueBeforeClosingCommand}" Classes="accent"
+                    ToolTip.Tip="Opens the queue's review; nothing moves and nothing is sent before Run there" />
+          </StackPanel>
+        </StackPanel>
       </Border>
     </Border>
 

@@ -43,6 +43,61 @@ public sealed partial class SortViewModel
     [ObservableProperty]
     public partial bool HasOutbox { get; private set; }
 
+    /// <summary>Photos sorted into the queue and not moved or uploaded yet: the notice at the top of the tab is shown.</summary>
+    [ObservableProperty]
+    public partial bool HasQueued { get; private set; }
+
+    /// <summary>"160 photos are sorted but not moved yet. …": the notice at the top of the tab.</summary>
+    [ObservableProperty]
+    public partial string QueueNotice { get; private set; } = string.Empty;
+
+    /// <summary>Asking, when PhotoSift is closed with photos in the queue, whether to run it first.</summary>
+    [ObservableProperty]
+    public partial bool IsAskingToClose { get; private set; }
+
+    [ObservableProperty]
+    public partial string CloseQuestionText { get; private set; } = string.Empty;
+
+    /// <summary>Close PhotoSift in the question: the window closes without asking again.</summary>
+    public event Action? CloseConfirmed;
+
+    /// <summary>
+    /// Called when PhotoSift is about to close: true, and the question is shown, when photos are in the queue and
+    /// nothing runs; the window then stays open until the user answers.
+    /// </summary>
+    public bool AskBeforeClosing()
+    {
+        if (!HasQueued || IsBusy || IsRunDialogVisible)
+        {
+            return false;
+        }
+
+        CloseQuestionText = QueueNotice + " If you close now, they stay in the Outbox until you run the queue next time.";
+        IsAskingToClose = true;
+        return true;
+    }
+
+    /// <summary>Run the queue now: closes the question and opens the queue's review (PhotoSift stays open).</summary>
+    [RelayCommand]
+    private void RunQueueBeforeClosing()
+    {
+        IsAskingToClose = false;
+        if (ReviewUploadCommand.CanExecute(null))
+        {
+            ReviewUploadCommand.Execute(null);
+        }
+    }
+
+    [RelayCommand]
+    private void CloseAnyway()
+    {
+        IsAskingToClose = false;
+        CloseConfirmed?.Invoke();
+    }
+
+    [RelayCommand]
+    private void CancelClose() => IsAskingToClose = false;
+
     /// <summary>Why photos cannot be uploaded (e.g. no permission to upload); empty when they can.</summary>
     [ObservableProperty]
     public partial string UploadNote { get; private set; } = string.Empty;
@@ -147,6 +202,12 @@ public sealed partial class SortViewModel
         }
 
         UploadButtonText = parts.Count == 0 ? "The queue is empty" : $"Run queue: {string.Join(", ", parts)}…";
+        var queued = moves.Count + waiting.Count;
+        HasQueued = HasOutbox && queued > 0;
+        var notYet = moves.Count == 0 ? "uploaded" : waiting.Count == 0 ? "moved" : "moved or uploaded";
+        QueueNotice = queued == 1
+            ? $"1 photo is sorted but not {notYet} yet. Nothing happens until you run the queue."
+            : $"{queued:N0} photos are sorted but not {notYet} yet. Nothing happens until you run the queue.";
         var paused = Paused;
         HasPausedUpload = paused.Count > 0;
         ResumeUploadText = $"Resume upload ({paused.Count:N0} photo(s), {Formatting.FileSize(SizeOf(paused))})";
