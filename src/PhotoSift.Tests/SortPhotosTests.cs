@@ -320,6 +320,19 @@ public sealed class SortViewModelTests : IDisposable
     }
 
     [UiFact]
+    public async Task A_Ctrl_drag_from_a_photo_that_is_not_selected_adds_it_to_the_selected_photos()
+    {
+        var vm = await OpenAsync();
+        await SelectFolderAsync(vm, Folder(vm, "Photos/Inbox"));
+        vm.Photos[0].IsSelected = true;
+
+        var dragged = vm.StartDrag(vm.Photos[1], ctrl: true);
+
+        Assert.Equal(["IMG_1.jpg", "IMG_2.jpg"], dragged.Select(p => p.FileName));
+        Assert.Equal([true, true, false], vm.Photos.Select(p => p.IsSelected));
+    }
+
+    [UiFact]
     public async Task Dragging_a_selected_photo_drops_all_selected_photos_on_the_folder()
     {
         var vm = await OpenAsync();

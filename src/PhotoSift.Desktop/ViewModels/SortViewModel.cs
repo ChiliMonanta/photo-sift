@@ -820,12 +820,22 @@ public sealed partial class SortViewModel : ObservableObject
     /// <summary>
     /// The photos a drag starting on <paramref name="pressed"/> carries: all selected photos if it is
     /// selected; otherwise only it, which then becomes the only selected photo (as in file managers).
+    /// With <paramref name="ctrl"/> (held when the drag started), it is added to the selected photos instead:
+    /// a Ctrl+click that moved a little must not clear the others.
     /// </summary>
-    public IReadOnlyList<SortPhotoViewModel> StartDrag(SortPhotoViewModel pressed)
+    public IReadOnlyList<SortPhotoViewModel> StartDrag(SortPhotoViewModel pressed, bool ctrl = false)
     {
         if (!pressed.IsSelected)
         {
-            Select(p => ReferenceEquals(p, pressed));
+            if (ctrl)
+            {
+                pressed.IsSelected = true;
+            }
+            else
+            {
+                Select(p => ReferenceEquals(p, pressed));
+            }
+
             _anchor = pressed;
         }
 
