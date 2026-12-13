@@ -33,6 +33,10 @@ public partial class MainWindow : Window
     private Point _pressedAt;
     private SortPhotoViewModel? _pressedPhoto;
     private bool _pressedOnCheck;
+
+    // Ctrl and Shift as they were when the button went down: they are often let go a moment before the button,
+    // and read at the release, a Ctrl+click would become a plain click that clears the other selected photos.
+    private KeyModifiers _pressedModifiers;
     private PointerPressedEventArgs? _folderPressed;
     private Point _folderPressedAt;
     private SortFolderViewModel? _pressedSortFolder;
@@ -518,6 +522,7 @@ public partial class MainWindow : Window
             _pressed = e;
             _pressedAt = e.GetPosition(SortPhotoGrid);
             _pressedPhoto = photo;
+            _pressedModifiers = e.KeyModifiers;
             _pressedOnCheck = (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Control>().Any(c => Equals(c.Tag, "check")) == true;
 
             // A video's play button plays it, without selecting (a click elsewhere on the tile selects).
@@ -536,8 +541,10 @@ public partial class MainWindow : Window
             SortPhotoArea.Focus();
             e.Handled = true;
 
-            // A double-click opens it in the system's app (the first click already selected it).
-            if (e.ClickCount == 2 && !_pressedOnCheck && Sort is { } sort)
+            // A double-click opens it in the system's app (the first click already selected it). Not with Ctrl or
+            // Shift: two quick Ctrl+clicks on a photo add and remove it, they do not open it.
+            if (e.ClickCount == 2 && !_pressedOnCheck && !IsCtrl(e.KeyModifiers) &&
+                !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && Sort is { } sort)
             {
                 _pressed = null;
                 _ = sort.OpenPhotoAsync(photo);
@@ -560,7 +567,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            sort.ClickPhoto(photo, IsCtrl(e.KeyModifiers), e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            sort.ClickPhoto(photo, IsCtrl(_pressedModifiers), _pressedModifiers.HasFlag(KeyModifiers.Shift));
         }
 
         e.Handled = true;
@@ -653,7 +660,7 @@ public partial class MainWindow : Window
         }
 
         _pressed = null;
-        var photos = sort.StartDrag(photo);
+        var photos = sort.StartDrag(photo, IsCtrl(_pressedModifiers));
         var data = new DataTransfer();
         data.Add(DataTransferItem.Create(PhotosFormat, new DraggedPhotos(photos)));
         try
