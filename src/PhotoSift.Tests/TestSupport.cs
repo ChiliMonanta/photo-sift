@@ -115,3 +115,58 @@ public static class SortQueueExtensions
         await vm.DriveTask;
     }
 }
+
+/// <summary>
+/// Generated JPEG bytes laid out as an iPhone writes them: an EXIF segment whose maker note is Apple's ("Apple iOS")
+/// with the Live Photo ID (tag 0x0011), then random "image data". Not a real picture; only the layout matters.
+/// </summary>
+public static class AppleJpeg
+{
+    public const string IdA = "79CCF3F1-B833-4EB0-BF91-4B2F8FA31824";
+    public const string IdB = "9F02D2BF-7D81-4CDC-92F6-F98008C3AB2B";
+
+    /// <param name="maker">The maker note's signature; anything but "Apple iOS\0" is another maker's.</param>
+    public static byte[] Bytes(int seed, string id, int length = 4096, string maker = "Apple iOS\0")
+    {
+        var tiff = new List<byte>();
+        void U16(int v) => tiff.AddRange([(byte)(v >> 8), (byte)v]);
+        void U32(int v) => tiff.AddRange([(byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v]);
+
+        // TIFF header (big-endian), IFD0 at 8 with one entry: the EXIF IFD at 26.
+        tiff.AddRange("MM"u8.ToArray());
+        U16(42);
+        U32(8);
+        U16(1);
+        U16(0x8769); U16(4); U32(1); U32(26);
+        U32(0);
+
+        // The EXIF IFD at 26 with one entry: the maker note at 44.
+        var idBytes = System.Text.Encoding.ASCII.GetBytes(id + "\0");
+        var noteLength = 44 + idBytes.Length;
+        U16(1);
+        U16(0x927C); U16(7); U32(noteLength); U32(44);
+        U32(0);
+
+        // The maker note at 44: signature, version, "MM", an IFD with two entries (offsets from the note's start).
+        tiff.AddRange(System.Text.Encoding.ASCII.GetBytes(maker.PadRight(10, '\0')[..10]));
+        tiff.AddRange([0, 1]);
+        tiff.AddRange("MM"u8.ToArray());
+        U16(2);
+        U16(0x0001); U16(9); U32(1); U32(14);
+        U16(0x0011); U16(2); U32(idBytes.Length); U32(44);
+        U32(0);
+        tiff.AddRange(idBytes);
+
+        var app1 = new List<byte> { 0xFF, 0xD8, 0xFF, 0xE1 };
+        var segmentLength = 2 + 6 + tiff.Count;
+        app1.AddRange([(byte)(segmentLength >> 8), (byte)segmentLength]);
+        app1.AddRange("Exif\0\0"u8.ToArray());
+        app1.AddRange(tiff);
+
+        var rest = new byte[Math.Max(16, length - app1.Count)];
+        new Random(seed).NextBytes(rest);
+        rest[0] = 0xFF; // the next segment: the start of the image data
+        rest[1] = 0xDA;
+        return [.. app1, .. rest];
+    }
+}

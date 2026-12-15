@@ -486,6 +486,7 @@
                   </Border>
                   <StackPanel Grid.Column="2" Spacing="4">
                     <TextBlock Text="{Binding Header}" Classes="heading" />
+                    <TextBlock Text="{Binding AppleIdNote}" IsVisible="{Binding HasAppleIdNote}" TextWrapping="Wrap" Classes="muted" />
                     <ItemsControl ItemsSource="{Binding Files}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:FileEntryViewModel">

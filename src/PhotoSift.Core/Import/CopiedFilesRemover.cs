@@ -39,6 +39,8 @@ public sealed record RemovalReport(int Removed, IReadOnlyList<string> Problems, 
 /// <item>otherwise: the destination has a file at its path (or a numbered name of it) with the same size, and the
 /// file is read from the source again and has the same MD5 as that copy.</item>
 /// </list>
+/// An iPhone writes a new Live Photo ID into a JPEG each time it sends it (see <see cref="AppleContentId"/>), so for
+/// such a file "the same MD5" means the same MD5 with that ID left out: every other byte must be identical.
 /// Everything else is kept. Phones have no trash over USB, so files removed from a phone are gone for good;
 /// folders move them to the OS trash.
 /// </summary>
@@ -175,22 +177,18 @@ public sealed class CopiedFilesRemover(IFileHasher? hasher = null)
         return new RemovalReport(removed, problems, WasCanceled: false, null) { RemovedPaths = removedPaths };
     }
 
-    /// <summary>Null when the file on the source has the same contents as <paramref name="copyPath"/>; otherwise why it is kept.</summary>
+    /// <summary>
+    /// Null when the file on the source has the same contents as <paramref name="copyPath"/> (for an iPhone JPEG: the
+    /// same bytes except Apple's Live Photo ID, which the iPhone writes anew each time it sends the photo); otherwise
+    /// why it is kept.
+    /// </summary>
     private async Task<string?> WhyKeptAsync(IImportSource source, ImportItem item, string copyPath, CancellationToken cancellationToken)
     {
-        string onSource;
+        ContentHashes onSource;
         try
         {
-            using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
             await using var input = await source.OpenReadAsync(item, cancellationToken).ConfigureAwait(false);
-            var buffer = new byte[1024 * 1024];
-            int read;
-            while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-            {
-                md5.AppendData(buffer, 0, read);
-            }
-
-            onSource = Convert.ToHexStringLower(md5.GetHashAndReset());
+            onSource = (await AppleContentId.HashAsync(input, cancellationToken: cancellationToken).ConfigureAwait(false)).Hashes;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -199,8 +197,8 @@ public sealed class CopiedFilesRemover(IFileHasher? hasher = null)
 
         try
         {
-            var copy = await _hasher.ComputeHashAsync(copyPath, cancellationToken).ConfigureAwait(false);
-            return string.Equals(copy, onSource, StringComparison.OrdinalIgnoreCase)
+            var copy = await _hasher.ComputeHashesAsync(copyPath, cancellationToken).ConfigureAwait(false);
+            return AppleContentId.SamePhoto(onSource, copy)
                 ? null
                 : $"the file at {copyPath} has the same name and size but other contents, so it is kept.";
         }

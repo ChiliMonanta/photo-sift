@@ -153,7 +153,17 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
 
     public IReadOnlyList<FileEntryViewModel> Files { get; }
 
-    public string Header => $"{Files.Count} identical copies · {Formatting.FileSize(Group.Size)} each";
+    public string Header => Group.OnlyAppleIdDiffers
+        ? $"{Files.Count} copies of the same photo · {Formatting.FileSize(Group.Size)} each · only Apple's Live Photo ID differs"
+        : $"{Files.Count} identical copies · {Formatting.FileSize(Group.Size)} each";
+
+    /// <summary>Why the copies count as the same photo although they are not byte-for-byte identical.</summary>
+    public string? AppleIdNote => Group.OnlyAppleIdDiffers
+        ? "Same image and same metadata to the last byte, except an ID the iPhone writes anew each time it sends the photo " +
+          "(so importing it twice made two files). Any copy can be kept."
+        : null;
+
+    public bool HasAppleIdNote => Group.OnlyAppleIdDiffers;
 
     /// <summary>
     /// Loaded lazily the first time the view binds to it, i.e. when the group is displayed.

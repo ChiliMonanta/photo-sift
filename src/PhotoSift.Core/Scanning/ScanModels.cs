@@ -15,6 +15,13 @@ public sealed record ScannedFile(string Path, long Size, DateTime LastWriteUtc, 
 
     public bool IsLocal => SourceId == Sources.LocalFileSource.SourceId;
 
+    /// <summary>
+    /// For an iPhone JPEG on this computer: its MD5 with Apple's Live Photo ID left out (see
+    /// <see cref="Hashing.AppleContentId"/>). Copies of one photo that an iPhone sent more than once differ only in
+    /// that ID, so they have the same value here. Null for every other file.
+    /// </summary>
+    public string? AppleNeutralHash { get; init; }
+
     // Display paths of other sources always use '/', on every OS.
     public string FileName => IsLocal
         ? System.IO.Path.GetFileName(DisplayPath)
@@ -25,7 +32,10 @@ public sealed record ScannedFile(string Path, long Size, DateTime LastWriteUtc, 
         : DisplayPath[..Math.Max(0, DisplayPath.LastIndexOf('/'))];
 }
 
-/// <summary>Two or more files with identical contents.</summary>
+/// <summary>
+/// Two or more files with identical contents, or iPhone JPEGs whose contents are identical except Apple's Live Photo
+/// ID (<see cref="OnlyAppleIdDiffers"/>).
+/// </summary>
 public sealed class DuplicateGroup
 {
     public DuplicateGroup(string hash, long size, IReadOnlyList<ScannedFile> files)
@@ -45,6 +55,12 @@ public sealed class DuplicateGroup
     public long Size { get; }
 
     public IReadOnlyList<ScannedFile> Files { get; }
+
+    /// <summary>
+    /// The copies are not all byte-for-byte identical: they differ only in Apple's Live Photo ID, which an iPhone
+    /// writes anew each time it sends the photo. Image data and all other metadata are identical.
+    /// </summary>
+    public bool OnlyAppleIdDiffers => Files.Select(f => f.Hash).Distinct(StringComparer.Ordinal).Skip(1).Any();
 }
 
 /// <summary>A file or folder that could not be scanned. Any error makes the scan incomplete.</summary>

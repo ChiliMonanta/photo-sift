@@ -75,11 +75,18 @@ public sealed class DuplicateScanner
 
         progress?.Report(state.Snapshot());
 
-        var groups = state.Files
+        // Identical files (same MD5) are one group. iPhone JPEGs that differ only in Apple's Live Photo ID have the
+        // same Apple-neutral hash: their groups are one group too. All identical files share that hash, so a
+        // Google Drive copy (MD5 only) still joins the group of its identical local copy.
+        var neutralOf = state.Files
+            .Where(f => f.AppleNeutralHash is not null)
             .GroupBy(f => f.Hash, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().AppleNeutralHash!, StringComparer.Ordinal);
+        var groups = state.Files
+            .GroupBy(f => neutralOf.TryGetValue(f.Hash, out var neutral) ? "apple:" + neutral : f.Hash, StringComparer.Ordinal)
             .Where(g => g.Count() >= 2)
             .Select(g => new DuplicateGroup(
-                g.Key,
+                g.First().Hash,
                 g.First().Size,
                 g.OrderBy(f => f.Path, PathUtil.Comparer).ToList()))
             .OrderByDescending(g => g.Size)
@@ -160,11 +167,12 @@ public sealed class DuplicateScanner
             try
             {
                 // Sources report lowercase hex, but normalize so local and cloud copies always match.
-                var hash = (await source.GetHashAsync(file, state, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
-                state.Files.Add(new ScannedFile(file.Location, file.Size, file.LastWriteUtc, hash)
+                var hashes = await source.GetHashesAsync(file, state, cancellationToken).ConfigureAwait(false);
+                state.Files.Add(new ScannedFile(file.Location, file.Size, file.LastWriteUtc, hashes.Md5.ToLowerInvariant())
                 {
                     SourceId = source.Id,
                     DisplayPath = file.DisplayPath,
+                    AppleNeutralHash = hashes.AppleNeutral?.ToLowerInvariant(),
                 });
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

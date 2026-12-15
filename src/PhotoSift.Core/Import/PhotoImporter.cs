@@ -20,7 +20,8 @@ namespace PhotoSift.Core.Import;
 /// path (or a numbered name of it, "IMG_1 (2).jpg") with the same size. Those files are not read again.</item>
 /// <item>The next plan removes partial files that a cut-off copy left behind; those files are then copied again.</item>
 /// <item>A different file with the same name gets a new name ("IMG_1 (2).jpg"); an identical file already at the
-/// destination is not copied twice.</item>
+/// destination is not copied twice. An iPhone JPEG that differs from it only in Apple's Live Photo ID (written anew
+/// each time the iPhone sends it, see <see cref="AppleContentId"/>) counts as identical.</item>
 /// <item>The copies keep the source's folder structure under a folder named after the source, and its modification dates.</item>
 /// </list>
 /// </remarks>
@@ -414,13 +415,14 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
                         : string.Empty));
             }
 
-            var onDisk = await _hasher.ComputeHashAsync(partial, cancellationToken).ConfigureAwait(false);
-            if (!string.Equals(onDisk, md5, StringComparison.OrdinalIgnoreCase))
+            var onDisk = await _hasher.ComputeHashesAsync(partial, cancellationToken).ConfigureAwait(false);
+            if (!string.Equals(onDisk.Md5, md5, StringComparison.OrdinalIgnoreCase))
             {
                 throw new ImportFileException("The copy on disk does not match the data read from the source. The copy was discarded.");
             }
 
-            // The name, or a numbered name given earlier, may hold this very file already.
+            // The name, or a numbered name given earlier, may hold this very file already: the same bytes, or for an
+            // iPhone JPEG the same bytes except Apple's Live Photo ID, which the iPhone writes anew each time it sends it.
             foreach (var candidate in NameAndNumberedNames(destination))
             {
                 var existing = new FileInfo(candidate);
@@ -430,8 +432,7 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
                 }
 
                 if (existing.Length == bytes &&
-                    string.Equals(await _hasher.ComputeHashAsync(candidate, cancellationToken).ConfigureAwait(false), md5,
-                        StringComparison.OrdinalIgnoreCase))
+                    AppleContentId.SamePhoto(onDisk, await _hasher.ComputeHashesAsync(candidate, cancellationToken).ConfigureAwait(false)))
                 {
                     File.Delete(partial);
                     return new ImportOutcome(item, ImportStatus.AlreadyThere, candidate, null) { Md5 = md5 };

@@ -36,6 +36,13 @@ public interface IFileSource
     /// </summary>
     Task<string> GetHashAsync(SourceFile file, IScanSink sink, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The MD5 and, where the source reads the file itself, the MD5 without Apple's Live Photo ID
+    /// (see <see cref="Hashing.AppleContentId"/>). Sources that know the hash from metadata give only the MD5.
+    /// </summary>
+    async Task<Hashing.ContentHashes> GetHashesAsync(SourceFile file, IScanSink sink, CancellationToken cancellationToken) =>
+        new(await GetHashAsync(file, sink, cancellationToken).ConfigureAwait(false), null);
+
     /// <summary>Whether <paramref name="file"/> is inside <paramref name="folder"/> or any of its subfolders.</summary>
     bool IsInFolder(ScannedFile file, string folder);
 
