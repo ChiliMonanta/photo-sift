@@ -19,4 +19,8 @@ public sealed class Md5FileHasher : IFileHasher
         var hash = await MD5.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
         return Convert.ToHexStringLower(hash);
     }
+
+    /// <summary>Both hashes in one read of the file.</summary>
+    public Task<ContentHashes> ComputeHashesAsync(string path, CancellationToken cancellationToken = default) =>
+        AppleContentId.HashFileAsync(path, cancellationToken);
 }

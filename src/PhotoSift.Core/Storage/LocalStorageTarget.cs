@@ -181,7 +181,9 @@ public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher =
 
     /// <summary>
     /// The MD5 of the photo when its folder has a file with its name and the same contents (another file); null when
-    /// not (no such file, another size, or other contents).
+    /// not (no such file, another size, or other contents). For an iPhone JPEG, the same contents except Apple's Live
+    /// Photo ID count as the same (the iPhone writes that ID anew each time it sends the photo, so a photo imported
+    /// twice differs only there; see <see cref="AppleContentId"/>).
     /// </summary>
     private async Task<ContentHash?> SameAsInFolderAsync(StorageRoot root, TransferRequest request, CancellationToken cancellationToken)
     {
@@ -198,9 +200,9 @@ public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher =
             return null;
         }
 
-        var there = await _hasher.ComputeHashAsync(existing.FullName, cancellationToken).ConfigureAwait(false);
-        var md5 = await _hasher.ComputeHashAsync(photo.FullName, cancellationToken).ConfigureAwait(false);
-        return string.Equals(there, md5, StringComparison.OrdinalIgnoreCase) ? ContentHash.Md5(md5) : null;
+        var there = await _hasher.ComputeHashesAsync(existing.FullName, cancellationToken).ConfigureAwait(false);
+        var hashes = await _hasher.ComputeHashesAsync(photo.FullName, cancellationToken).ConfigureAwait(false);
+        return AppleContentId.SamePhoto(there, hashes) ? ContentHash.Md5(hashes.Md5) : null;
     }
 
     /// <summary>

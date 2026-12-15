@@ -88,6 +88,9 @@ public sealed class LocalFileSource(IFileHasher hasher, ITrashService? trash = n
     public Task<string> GetHashAsync(SourceFile file, IScanSink sink, CancellationToken cancellationToken) =>
         hasher.ComputeHashAsync(file.Location, cancellationToken);
 
+    public Task<ContentHashes> GetHashesAsync(SourceFile file, IScanSink sink, CancellationToken cancellationToken) =>
+        hasher.ComputeHashesAsync(file.Location, cancellationToken);
+
     public bool IsInFolder(ScannedFile file, string folder) => PathUtil.IsInFolder(file.Path, folder);
 
     /// <summary>
