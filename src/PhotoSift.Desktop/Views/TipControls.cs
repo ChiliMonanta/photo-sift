@@ -85,6 +85,45 @@ public sealed class Tip : Border
     private void Update() => IsVisible = Key.Length > 0 && Tips.Current.IsShown(Key);
 }
 
+/// <summary>
+/// Content shown or hidden like a tip (closed tips are remembered), e.g. the details of a notice whose first line is
+/// always shown. A <see cref="TipToggle"/> with the same key shows or hides it.
+/// </summary>
+public sealed class TipDetails : Decorator
+{
+    public static readonly StyledProperty<string> KeyProperty = AvaloniaProperty.Register<TipDetails, string>(nameof(Key), string.Empty);
+
+    public string Key
+    {
+        get => GetValue(KeyProperty);
+        set => SetValue(KeyProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == KeyProperty)
+        {
+            Update();
+        }
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        Tips.Current.Changed += Update;
+        Update();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        Tips.Current.Changed -= Update;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void Update() => IsVisible = Key.Length > 0 && Tips.Current.IsShown(Key);
+}
+
 /// <summary>The small ⓘ in a section's corner: shows its tip again, or hides it.</summary>
 public sealed class TipToggle : Button
 {

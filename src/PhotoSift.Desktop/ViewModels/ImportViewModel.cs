@@ -136,10 +136,16 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
     /// <summary>Shown after Check when an iPhone seems to convert while copying (<see cref="ImportHints.ConvertingIPhone"/>); null otherwise.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSourceNotice))]
+    [NotifyPropertyChangedFor(nameof(HasSourceNotice), nameof(SourceNoticeTitle), nameof(SourceNoticeDetails))]
     public partial string? SourceNotice { get; private set; }
 
     public bool HasSourceNotice => SourceNotice is not null;
+
+    /// <summary>The notice's first line, always shown.</summary>
+    public string? SourceNoticeTitle => SourceNotice == ImportHints.ConvertingIPhone ? ImportHints.ConvertingIPhoneTitle : SourceNotice;
+
+    /// <summary>The rest of the notice, which can be folded away (remembered, like the tips); null when there is none.</summary>
+    public string? SourceNoticeDetails => SourceNotice == ImportHints.ConvertingIPhone ? ImportHints.ConvertingIPhoneDetails : null;
 
     /// <summary>The button in the iPhone notice: shows only the photos, as the notice recommends.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]

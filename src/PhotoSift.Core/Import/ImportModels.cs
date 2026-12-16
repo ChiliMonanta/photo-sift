@@ -50,13 +50,22 @@ public interface IImportSource : IDisposable
 /// <summary>What PhotoSift tells iPhone users about the iPhone's conversion while copying.</summary>
 public static class ImportHints
 {
-    /// <summary>Shown after Check when an iPhone seems to convert while copying (<see cref="SeemsToConvert"/>).</summary>
-    public const string ConvertingIPhone =
-        "This iPhone seems to convert photos and videos while they are copied (Settings > Photos > Transfer to Mac or PC: Automatic). " +
-        "Videos often fail then, and the iPhone stops sending files until it is unplugged and plugged in again. " +
-        "Recommended: import Photos only now. For the videos in their original format, set Transfer to Mac or PC to \"Keep Originals\" " +
-        "on the iPhone, unplug it and plug it in again, click Check and import Videos only " +
+    /// <summary>
+    /// The first line of the notice shown after Check when an iPhone seems to convert while copying
+    /// (<see cref="SeemsToConvert"/>); always shown. <see cref="ConvertingIPhoneDetails"/> can be folded away.
+    /// </summary>
+    public const string ConvertingIPhoneTitle =
+        "This iPhone seems to convert photos and videos while they are copied (Transfer to Mac or PC: Automatic), so videos often fail.";
+
+    /// <summary>What happens then and what to do: the rest of the notice.</summary>
+    public const string ConvertingIPhoneDetails =
+        "When a video fails, the iPhone stops sending files until it is unplugged and plugged in again. " +
+        "Recommended: import Photos only now. For the videos in their original format, set Settings > Photos > Transfer to Mac or PC " +
+        "to \"Keep Originals\" on the iPhone, unplug it and plug it in again, click Check and import Videos only " +
         "(importing the photos again then would add each one a second time, as HEIC).";
+
+    /// <summary>The whole notice.</summary>
+    public const string ConvertingIPhone = ConvertingIPhoneTitle + " " + ConvertingIPhoneDetails;
 
     /// <summary>Why an import from an iPhone stopped: it stopped sending files after one failed.</summary>
     public const string StoppedIPhone =
