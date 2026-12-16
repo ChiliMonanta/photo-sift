@@ -279,12 +279,22 @@
               <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}"
                         Content="Remove each selected file from the phone once its copy is verified"
                         ToolTip.Tip="Start copy deletes each selected file from the phone right after its copy in the destination folder is verified (for good: phones have no trash), or moves it to the trash for a folder or memory card. Files that are not selected are never touched. You are asked first." />
-              <!-- After Check: an iPhone that seems to convert while copying, with the recommended filter -->
-              <Border Background="#33FFA500" CornerRadius="4" Padding="8" IsVisible="{Binding HasSourceNotice}">
+              <!-- After Check: an iPhone that seems to convert while copying, with the recommended filter. The first line is
+                   always shown; the orange ⓘ folds the rest away (remembered, like the tips; Show tips brings it back). -->
+              <Border Background="#33FFA500" CornerRadius="4" Padding="8,6" IsVisible="{Binding HasSourceNotice}">
                 <DockPanel>
-                  <Button DockPanel.Dock="Right" Content="Photos only" Command="{Binding ShowPhotosOnlyCommand}" Margin="12,0,0,0" VerticalAlignment="Center"
+                  <views:TipToggle DockPanel.Dock="Right" Key="import.iphone-converting" Content="ⓘ" Foreground="DarkOrange"
+                                   VerticalAlignment="Top" Margin="8,0,0,0" ToolTip.Tip="Show or hide what to do"
+                                   IsVisible="{Binding SourceNoticeDetails, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  <Button DockPanel.Dock="Right" Content="Photos only" Command="{Binding ShowPhotosOnlyCommand}" Margin="12,0,0,0" VerticalAlignment="Top"
                           ToolTip.Tip="Shows only the photos in the list below, so only they are copied." />
-                  <SelectableTextBlock Text="{Binding SourceNotice}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                  <StackPanel Spacing="4" VerticalAlignment="Center">
+                    <SelectableTextBlock Text="{Binding SourceNoticeTitle}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                    <views:TipDetails Key="import.iphone-converting">
+                      <SelectableTextBlock Text="{Binding SourceNoticeDetails}" TextWrapping="Wrap"
+                                           IsVisible="{Binding SourceNoticeDetails, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    </views:TipDetails>
+                  </StackPanel>
                 </DockPanel>
               </Border>
               <TextBlock Text="{Binding SummaryText}" FontWeight="SemiBold" TextWrapping="Wrap" />

@@ -84,6 +84,8 @@ public sealed class ImportViewModelTests : IDisposable
         await _vm.RefreshPhonesCommand.ExecuteAsync(null);
         await _vm.CheckCommand.ExecuteAsync(null);
         Assert.Equal(ImportHints.ConvertingIPhone, _vm.SourceNotice);
+        Assert.Equal(ImportHints.ConvertingIPhoneTitle, _vm.SourceNoticeTitle); // always shown
+        Assert.Equal(ImportHints.ConvertingIPhoneDetails, _vm.SourceNoticeDetails); // can be folded away
 
         _vm.ShowPhotosOnlyCommand.Execute(null);
 
