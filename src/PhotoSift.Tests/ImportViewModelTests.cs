@@ -78,6 +78,87 @@ public sealed class ImportViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Failed_files_stand_out_and_can_be_left_out_or_tried_again_until_the_next_check()
+    {
+        _temp.WriteImage("Phone/DCIM/Camera/IMG_2.jpg", seed: 2);
+        _phones.Unreadable.Add("DCIM/Camera/VID_1.mp4");
+        await _vm.RefreshPhonesCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+        Assert.False(_vm.HasFailedFiles); // the failed files' filter is hidden until something fails
+        Row("IMG_1.jpg").IsSelected = true;
+        Row("VID_1.mp4").IsSelected = true;
+
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        var video = Row("VID_1.mp4");
+        Assert.True(video.IsFailed);
+        Assert.Equal("⚠ Failed", video.StateText);
+        Assert.True(video.IsSelected); // still ticked, to try again
+        Assert.True(_vm.HasFailedFiles);
+        Assert.Contains(" · 1 not copied (", _vm.SummaryText); // IMG_2
+        Assert.Contains(" · 1 failed (", _vm.SummaryText);
+        Assert.Equal(["All files", "Without failed (2)", "Failed only (1)"], _vm.FailedFilters.Select(f => f.Label));
+
+        // Go on with the rest: the failed file is not shown, so Select all and Start copy leave it out.
+        _vm.FailedFilter = Filter(ImportFailedFilter.WithoutFailed);
+        Assert.DoesNotContain(_vm.Files, f => f.IsFailed);
+        Assert.All(_vm.Files, f => Assert.False(f.IsSelected)); // choosing a filter unticks everything
+        Assert.EndsWith(" · 1 failed not shown (filter: Without failed)", _vm.SummaryText);
+        _vm.SelectAllCommand.Execute(null);
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/IMG_2.jpg")));
+        Assert.False(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/VID_1.mp4")));
+        Assert.EndsWith(" 1 failed file(s) were left out; choose Failed only to try them again.", _vm.StatusText);
+        Assert.Equal(ImportFailedFilter.WithoutFailed, _vm.FailedFilter.Filter);
+        Assert.Contains(" · 1 failed (", _vm.SummaryText); // counted while hidden
+
+        // Try it again: only the failed file is shown. Once nothing has failed, the list shows all files again.
+        _phones.Unreadable.Clear();
+        _vm.FailedFilter = Filter(ImportFailedFilter.FailedOnly);
+        Assert.Equal(["VID_1.mp4"], _vm.Files.Select(f => f.FileName));
+        _vm.SelectAllCommand.Execute(null);
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/VID_1.mp4")));
+        Assert.False(_vm.HasFailedFiles);
+        Assert.Equal(ImportFailedFilter.AllFiles, _vm.FailedFilter.Filter);
+        Assert.Equal(3, _vm.Files.Count);
+    }
+
+    [Fact]
+    public async Task Files_that_fail_while_failed_files_are_hidden_are_shown_and_Check_forgets_failures()
+    {
+        _temp.WriteImage("Phone/DCIM/Camera/IMG_2.jpg", seed: 2);
+        _phones.Unreadable.Add("DCIM/Camera/VID_1.mp4");
+        await _vm.RefreshPhonesCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+        Row("VID_1.mp4").IsSelected = true;
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        _phones.Unreadable.Add("DCIM/Camera/IMG_2.jpg");
+        _vm.FailedFilter = Filter(ImportFailedFilter.WithoutFailed);
+        Row("IMG_2.jpg").IsSelected = true;
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        // A file that failed now is never hidden: the list shows all files, with it still ticked.
+        Assert.Equal(ImportFailedFilter.AllFiles, _vm.FailedFilter.Filter);
+        Assert.Equal(3, _vm.Files.Count);
+        Assert.True(Row("IMG_2.jpg").IsSelected);
+        Assert.Equal("Failed only (2)", _vm.FailedFilters[2].Label);
+
+        await _vm.CheckCommand.ExecuteAsync(null); // no record is kept: a failed file is simply not copied
+
+        Assert.False(_vm.HasFailedFiles);
+        Assert.Equal("Not copied", Row("VID_1.mp4").StateText);
+        Assert.Contains(" · 3 not copied (", _vm.SummaryText);
+    }
+
+    private ImportFileViewModel Row(string fileName) => _vm.Files.Single(f => f.FileName == fileName);
+
+    private ImportFailedFilterOption Filter(ImportFailedFilter filter) => _vm.FailedFilters.Single(f => f.Filter == filter);
+
+    [Fact]
     public async Task An_iPhone_that_converts_shows_a_notice_and_Photos_only_copies_only_the_photos()
     {
         _phones.Apple = true;

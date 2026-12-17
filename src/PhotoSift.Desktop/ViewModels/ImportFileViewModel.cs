@@ -46,7 +46,7 @@ public sealed partial class ImportFileViewModel(ImportItem item, bool inDestinat
     partial void OnIsSelectedChanged(bool value) => selectionChanged(this);
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StateText), nameof(CanSelect), nameof(IsDone))]
+    [NotifyPropertyChangedFor(nameof(StateText), nameof(CanSelect), nameof(IsDone), nameof(IsFailed))]
     public partial ImportFileState State { get; set; } = inDestination ? ImportFileState.InDestination : ImportFileState.NotCopied;
 
     /// <summary>Why the copy failed, shown with <see cref="ImportFileState.Failed"/>.</summary>
@@ -58,13 +58,16 @@ public sealed partial class ImportFileViewModel(ImportItem item, bool inDestinat
     {
         ImportFileState.InDestination => "In destination",
         ImportFileState.Copied => "Copied",
-        ImportFileState.Failed => "Failed",
+        ImportFileState.Failed => "⚠ Failed",
         ImportFileState.Removed => "Removed from source",
         _ => "Not copied",
     };
 
     /// <summary>The destination has the file (copied now or before): shown in green.</summary>
     public bool IsDone => State is ImportFileState.InDestination or ImportFileState.Copied;
+
+    /// <summary>The last copy of this file failed: shown in red, until the next Check reads the source again.</summary>
+    public bool IsFailed => State == ImportFileState.Failed;
 
     /// <summary>A file removed from the source cannot be copied any more.</summary>
     public bool CanSelect => State != ImportFileState.Removed;
@@ -79,5 +82,50 @@ public sealed record ImportSampleOption(string Label, ImportSampleKind Kind)
 /// <summary>An entry of the "show" list of the import's files, e.g. "Photos only".</summary>
 public sealed record ImportMediaFilterOption(string Label, ImportMediaFilter Filter)
 {
+    public override string ToString() => Label;
+}
+
+/// <summary>Whether the import list shows the files whose copy failed (in this list, until the next Check).</summary>
+public enum ImportFailedFilter
+{
+    AllFiles,
+    WithoutFailed,
+    FailedOnly,
+}
+
+public static class ImportFailedFilterExtensions
+{
+    public static bool Matches(this ImportFailedFilter filter, ImportFileViewModel file) => filter switch
+    {
+        ImportFailedFilter.WithoutFailed => !file.IsFailed,
+        ImportFailedFilter.FailedOnly => file.IsFailed,
+        _ => true,
+    };
+}
+
+/// <summary>An entry of the list of failed files' filter, e.g. "Failed only (2)": its count changes as files fail.</summary>
+public sealed partial class ImportFailedFilterOption(ImportFailedFilter filter) : ObservableObject
+{
+    public ImportFailedFilter Filter { get; } = filter;
+
+    [ObservableProperty]
+    public partial string Label { get; private set; } = string.Empty;
+
+    /// <summary>"Without failed", without a count.</summary>
+    public string Name => Filter switch
+    {
+        ImportFailedFilter.WithoutFailed => "Without failed",
+        ImportFailedFilter.FailedOnly => "Failed only",
+        _ => "All files",
+    };
+
+    /// <summary>The label with the number of files it shows, out of <paramref name="total"/> with <paramref name="failed"/> failed.</summary>
+    public void Count(int total, int failed) => Label = Filter switch
+    {
+        ImportFailedFilter.WithoutFailed => $"{Name} ({total - failed:N0})",
+        ImportFailedFilter.FailedOnly => $"{Name} ({failed:N0})",
+        _ => Name,
+    };
+
     public override string ToString() => Label;
 }
