@@ -250,7 +250,7 @@
                     <Button Content="Refresh" Command="{Binding RefreshPhonesCommand}" />
                     <Button Content="Import from folder…" Command="{Binding AddFolderSourceCommand}" />
                   </StackPanel>
-                  <TextBlock DockPanel.Dock="Left" Classes="heading" Text="Import from" VerticalAlignment="Center" Width="100" />
+                  <TextBlock DockPanel.Dock="Left" Classes="heading" Text="Import from" VerticalAlignment="Center" MinWidth="100" />
                   <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource}" HorizontalAlignment="Stretch"
                             IsEnabled="{Binding IsIdle}" PlaceholderText="Click Refresh to find connected phones" />
                 </DockPanel>
@@ -267,7 +267,7 @@
                 <DockPanel>
                   <views:TipToggle DockPanel.Dock="Right" Key="import.copyto" VerticalAlignment="Center" Margin="8,0,0,0" />
                   <Button DockPanel.Dock="Right" Content="Change…" Command="{Binding ChangeDestinationCommand}" Margin="8,0,0,0" />
-                  <TextBlock DockPanel.Dock="Left" Classes="heading" Text="Copy to" VerticalAlignment="Center" Width="100" />
+                  <TextBlock DockPanel.Dock="Left" Classes="heading" Text="Copy to" VerticalAlignment="Center" MinWidth="100" />
                   <TextBlock Text="{Binding DestinationFolder}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="12,0,0,0" />
                 </DockPanel>
                 <views:Tip Key="import.copyto"
@@ -277,16 +277,18 @@
 
             <StackPanel Spacing="6">
               <DockPanel>
-                <!-- One line: Check, Start copy and whether copied files are removed from the phone -->
-                <StackPanel Orientation="Horizontal" Spacing="8">
+                <!-- One line: Check, Start copy and whether copied files are removed from the phone. The checkbox takes
+                     the rest of the line and its text wraps in a narrow window: it deletes for good, so none of it is cut off. -->
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
                   <Button Content="Check" Command="{Binding CheckCommand}" />
                   <Button Content="Start copy" Command="{Binding StartCommand}" Classes="accent"
                           ToolTip.Tip="Copies the ticked files. Keep the phone unlocked while copying: a locked phone stops sending files. For long imports, set Auto-Lock (iPhone) or Screen timeout (Android) to Never, and change it back afterwards." />
                   <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
-                  <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}" Margin="16,0,0,0"
-                            Content="Remove each selected file from the phone once its copy is verified"
-                            ToolTip.Tip="Start copy deletes each selected file from the phone right after its copy in the destination folder is verified (for good: phones have no trash), or moves it to the trash for a folder or memory card. Files that are not selected are never touched. You are asked first." />
                 </StackPanel>
+                <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}" Margin="24,0,0,0"
+                          ToolTip.Tip="Start copy deletes each selected file from the phone right after its copy in the destination folder is verified (for good: phones have no trash), or moves it to the trash for a folder or memory card. Files that are not selected are never touched. You are asked first.">
+                  <TextBlock Text="Remove each selected file from the phone once its copy is verified" TextWrapping="Wrap" />
+                </CheckBox>
               </DockPanel>
               <!-- After Check: an iPhone that seems to convert while copying, with the recommended filter. The first line is
                    always shown; the orange ⓘ folds the rest away (remembered, like the tips; Show tips brings it back). -->
@@ -663,19 +665,25 @@
                 </DockPanel>
                 <views:Tip DockPanel.Dock="Bottom" Key="sort.tree" Margin="0,8,0,0"
                            Text="Right-click a folder for New folder, Rename (F2) and Delete folder. Click ☆ to make it a favorite." />
-                <!-- What the Google Drive marks mean (shown once the Drive folder is read) -->
-                <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding HasDriveStatus}">
-                  <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="↑ Waiting to upload" /></Border>
+                <!-- What the marks in the tree mean: once the Drive folder is read, or photos are queued (also without Drive) -->
+                <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                  <WrapPanel.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                      <Binding Path="HasDriveStatus" />
+                      <Binding Path="HasQueued" />
+                    </MultiBinding>
+                  </WrapPanel.IsVisible>
+                  <Border Classes="driveBadge upload" Margin="0,0,6,4" IsVisible="{Binding HasDriveStatus}"><TextBlock Text="↑ Waiting to upload" /></Border>
                   <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="→ Waiting to move" /></Border>
                   <Border Classes="driveBadge inside" Margin="0,0,6,4"
-                          ToolTip.Tip="Shown on a closed folder: photos waiting to go into the folders inside it. Open it to see where.">
-                    <TextBlock Text="→ 3 inside: further down" />
+                          ToolTip.Tip="Shown on a closed folder: photos waiting to go into the folders inside it (→ to be moved, ↑ to be uploaded). Open it to see where.">
+                    <TextBlock Text="3 inside: further down" />
                   </Border>
-                  <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4">
+                  <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4" IsVisible="{Binding HasDriveStatus}">
                     <Path Classes="folderIcon" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" VerticalAlignment="Center" />
                     <TextBlock Classes="muted" FontSize="12" Text="In Google Drive" VerticalAlignment="Center" Margin="0,0,6,0" />
                   </StackPanel>
-                  <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4">
+                  <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4" IsVisible="{Binding HasDriveStatus}">
                     <Path Classes="folderIcon" StrokeDashArray="2,1.5" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" VerticalAlignment="Center" />
                     <TextBlock Classes="muted" FontSize="12" Text="Planned (created on upload)" VerticalAlignment="Center" />
                   </StackPanel>
