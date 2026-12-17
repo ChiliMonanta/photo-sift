@@ -129,6 +129,34 @@ public sealed class ImportViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_failed_files_filter_counts_and_hints_only_the_kind_of_files_shown()
+    {
+        _temp.WriteImage("Phone/DCIM/Camera/IMG_2.jpg", seed: 2);
+        _phones.Unreadable.Add("DCIM/Camera/VID_1.mp4");
+        await _vm.RefreshPhonesCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+        Row("VID_1.mp4").IsSelected = true;
+        await _vm.StartCommand.ExecuteAsync(null);
+        Assert.True(Row("VID_1.mp4").IsFailed);
+
+        // Photos only: the failed video is not among the files, so Failed only would show none.
+        _vm.MediaFilter = _vm.MediaFilters.Single(f => f.Filter == ImportMediaFilter.PhotosOnly);
+        Assert.Equal(["All files", "Without failed (2)", "Failed only (0)"], _vm.FailedFilters.Select(f => f.Label));
+        _vm.FailedFilter = Filter(ImportFailedFilter.WithoutFailed);
+        Row("IMG_2.jpg").IsSelected = true;
+        await _vm.StartCommand.ExecuteAsync(null);
+        Assert.DoesNotContain("left out", _vm.StatusText); // the failed video is hidden by Photos only, not by Without failed
+
+        // With All files, a run shows the same files: the list is not rebuilt (it keeps its place).
+        _vm.FailedFilter = Filter(ImportFailedFilter.AllFiles);
+        var rebuilt = 0;
+        _vm.Files.CollectionChanged += (_, e) => rebuilt += e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset ? 1 : 0;
+        Row("IMG_1.jpg").IsSelected = true;
+        await _vm.StartCommand.ExecuteAsync(null);
+        Assert.Equal(0, rebuilt);
+    }
+
+    [Fact]
     public async Task Files_that_fail_while_failed_files_are_hidden_are_shown_and_Check_forgets_failures()
     {
         _temp.WriteImage("Phone/DCIM/Camera/IMG_2.jpg", seed: 2);
