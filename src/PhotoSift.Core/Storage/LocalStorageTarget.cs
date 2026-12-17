@@ -194,8 +194,8 @@ public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher =
 
         var existing = new FileInfo(Path.Combine(folder, Path.GetFileName(request.LocalPath)));
         var photo = new FileInfo(request.LocalPath);
-        if (!existing.Exists || existing.Length != photo.Length ||
-            PathUtil.Comparer.Equals(PathUtil.Normalize(existing.FullName), PathUtil.Normalize(photo.FullName)))
+        // Not the photo itself, also not through another path to it (a junction, symbolic link or subst drive).
+        if (!existing.Exists || existing.Length != photo.Length || FileIdentity.Same(existing.FullName, photo.FullName))
         {
             return null;
         }
