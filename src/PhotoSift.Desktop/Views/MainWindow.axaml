@@ -233,15 +233,14 @@
           <StackPanel DockPanel.Dock="Top" Spacing="12">
             <Border Classes="card">
               <StackPanel Spacing="8">
+                <!-- One line: the heading, the source, its buttons and the tip's ⓘ -->
                 <DockPanel>
-                  <views:TipToggle DockPanel.Dock="Right" Key="import.connect" />
-                  <TextBlock Classes="heading" Text="Import from" VerticalAlignment="Center" />
-                </DockPanel>
-                <DockPanel>
+                  <views:TipToggle DockPanel.Dock="Right" Key="import.connect" VerticalAlignment="Center" Margin="8,0,0,0" />
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
                     <Button Content="Refresh" Command="{Binding RefreshPhonesCommand}" />
                     <Button Content="Import from folder…" Command="{Binding AddFolderSourceCommand}" />
                   </StackPanel>
+                  <TextBlock DockPanel.Dock="Left" Classes="heading" Text="Import from" VerticalAlignment="Center" Width="100" />
                   <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource}" HorizontalAlignment="Stretch"
                             IsEnabled="{Binding IsIdle}" PlaceholderText="Click Refresh to find connected phones" />
                 </DockPanel>
@@ -254,13 +253,12 @@
 
             <Border Classes="card">
               <StackPanel Spacing="8">
+                <!-- One line: the heading, the folder (in line with the source above), Change… and the tip's ⓘ -->
                 <DockPanel>
-                  <views:TipToggle DockPanel.Dock="Right" Key="import.copyto" />
-                  <TextBlock Classes="heading" Text="Copy to" VerticalAlignment="Center" />
-                </DockPanel>
-                <DockPanel>
+                  <views:TipToggle DockPanel.Dock="Right" Key="import.copyto" VerticalAlignment="Center" Margin="8,0,0,0" />
                   <Button DockPanel.Dock="Right" Content="Change…" Command="{Binding ChangeDestinationCommand}" Margin="8,0,0,0" />
-                  <TextBlock Text="{Binding DestinationFolder}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <TextBlock DockPanel.Dock="Left" Classes="heading" Text="Copy to" VerticalAlignment="Center" Width="100" />
+                  <TextBlock Text="{Binding DestinationFolder}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="12,0,0,0" />
                 </DockPanel>
                 <views:Tip Key="import.copyto"
                            Text="Photos and videos keep the phone's folders, in a folder named after the phone. Files already there (same name and size) are skipped." />
@@ -269,16 +267,17 @@
 
             <StackPanel Spacing="6">
               <DockPanel>
+                <!-- One line: Check, Start copy and whether copied files are removed from the phone -->
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Content="Check" Command="{Binding CheckCommand}" />
                   <Button Content="Start copy" Command="{Binding StartCommand}" Classes="accent"
                           ToolTip.Tip="Copies the ticked files. Keep the phone unlocked while copying: a locked phone stops sending files. For long imports, set Auto-Lock (iPhone) or Screen timeout (Android) to Never, and change it back afterwards." />
                   <Button Content="Cancel" Command="{Binding CheckCancelCommand}" IsVisible="{Binding CheckCommand.IsRunning}" />
+                  <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}" Margin="16,0,0,0"
+                            Content="Remove each selected file from the phone once its copy is verified"
+                            ToolTip.Tip="Start copy deletes each selected file from the phone right after its copy in the destination folder is verified (for good: phones have no trash), or moves it to the trash for a folder or memory card. Files that are not selected are never touched. You are asked first." />
                 </StackPanel>
               </DockPanel>
-              <CheckBox IsChecked="{Binding RemoveAfterCopy}" IsEnabled="{Binding IsIdle}"
-                        Content="Remove each selected file from the phone once its copy is verified"
-                        ToolTip.Tip="Start copy deletes each selected file from the phone right after its copy in the destination folder is verified (for good: phones have no trash), or moves it to the trash for a folder or memory card. Files that are not selected are never touched. You are asked first." />
               <!-- After Check: an iPhone that seems to convert while copying, with the recommended filter. The first line is
                    always shown; the orange ⓘ folds the rest away (remembered, like the tips; Show tips brings it back). -->
               <Border Background="#33FFA500" CornerRadius="4" Padding="8,6" IsVisible="{Binding HasSourceNotice}">
