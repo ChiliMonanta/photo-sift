@@ -189,7 +189,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
 
     // ---- The Import tab ----------------------------------------------------------------------
 
-    [Fact]
+    [UiFact]
     public async Task With_the_option_Start_copy_asks_then_copies_and_deletes_the_verified_files_from_the_phone()
     {
         using var vm = await PhoneTabAsync();
@@ -220,7 +220,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.EndsWith("· 3 removed from the source", vm.SummaryText);
     }
 
-    [Fact]
+    [UiFact]
     public async Task With_the_option_only_the_selected_files_are_deleted_never_earlier_copies_or_unselected_files()
     {
         await ImportAllAsync();
@@ -295,7 +295,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.True(File.Exists(Copy("IMG_2.jpg"))); // copied all the same
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_failed_removal_is_shown_under_Problems_and_the_file_stays_selectable()
     {
         _phone.FailRemoveOf = "DCIM/Camera/IMG_2.jpg";
@@ -326,7 +326,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.False(File.Exists(_temp.PathOf("Pictures/Card/IMG_1.jpg"))); // nothing was copied either
     }
 
-    [Fact]
+    [UiFact]
     public async Task Copying_runs_in_the_dialog_that_asked_and_shows_the_result_until_Close()
     {
         _phone.FailRemoveOf = "DCIM/Camera/IMG_2.jpg";
@@ -368,7 +368,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.NotEmpty(vm.Problems); // still under Problems on the tab
     }
 
-    [Fact]
+    [UiFact]
     public async Task Removing_selected_files_runs_in_the_dialog_too()
     {
         await ImportAllAsync();
@@ -392,7 +392,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.False(vm.HasRunProblems);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Start_copy_is_enabled_by_ticked_files_not_by_the_option()
     {
         using var vm = await PhoneTabAsync();
@@ -415,7 +415,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.True(vm.StartCommand.CanExecute(null));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Select_in_destination_then_remove_selected_asks_first_and_deletes_them_from_the_phone()
     {
         await ImportAllAsync();
@@ -444,7 +444,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.True(File.Exists(Copy("IMG_1.jpg")));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Removing_selected_files_keeps_the_ones_without_a_matching_copy()
     {
         await ImportAllAsync();
@@ -467,7 +467,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         Assert.Contains(vm.Problems, p => p.StartsWith("DCIM/Camera/IMG_2.jpg") && p.Contains("other contents"));
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_option_is_remembered_and_off_at_first()
     {
         using (var vm = await PhoneTabAsync())
