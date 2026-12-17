@@ -118,6 +118,16 @@
     <Style Selector="Border.driveBadge.upload > TextBlock">
       <Setter Property="Foreground" Value="#A05A00" />
     </Style>
+    <!-- Outlined: waiting further down the tree, not in this folder -->
+    <Style Selector="Border.driveBadge.inside">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="#C98A2E" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="5,0" />
+    </Style>
+    <Style Selector="Border.driveBadge.inside > TextBlock">
+      <Setter Property="Foreground" Value="#A05A00" />
+    </Style>
     <Style Selector="Border.driveBadge.synced">
       <Setter Property="Background" Value="#2234A853" />
     </Style>
@@ -657,6 +667,10 @@
                 <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding HasDriveStatus}">
                   <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="↑ Waiting to upload" /></Border>
                   <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="→ Waiting to move" /></Border>
+                  <Border Classes="driveBadge inside" Margin="0,0,6,4"
+                          ToolTip.Tip="Shown on a closed folder: photos waiting to go into the folders inside it. Open it to see where.">
+                    <TextBlock Text="→ 3 inside: further down" />
+                  </Border>
                   <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4">
                     <Path Classes="folderIcon" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" VerticalAlignment="Center" />
                     <TextBlock Classes="muted" FontSize="12" Text="In Google Drive" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -742,6 +756,12 @@
                         <!-- The Inbox, the photo folders and the Drive folder: ⋯ opens Change folder… and Remove from Organize (handled in code) -->
                         <Button DockPanel.Dock="Right" Classes="folderStar folderMore" Content="⋯" ToolTip.Tip="Change folder… or Remove from Organize"
                                 IsVisible="{Binding IsSource}" Focusable="False" Margin="6,0,0,0" />
+                        <!-- A closed folder: "→ 12 inside" (outlined) photos waiting in the folders inside it, at any depth -->
+                        <Border DockPanel.Dock="Right" Classes="driveBadge inside"
+                                IsVisible="{Binding HasInsideBadge}" Margin="6,0,0,0" VerticalAlignment="Center"
+                                ToolTip.Tip="{Binding InsideToolTip}">
+                          <TextBlock Text="{Binding InsideBadge}" />
+                        </Border>
                         <!-- A Drive folder: "↑ 3" photos waiting to be uploaded to it -->
                         <Border DockPanel.Dock="Right" Classes="driveBadge upload"
                                 IsVisible="{Binding HasDriveBadge}" Margin="6,0,0,0" VerticalAlignment="Center"

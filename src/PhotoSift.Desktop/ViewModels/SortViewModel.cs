@@ -1419,7 +1419,17 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
 
     public SortFolderViewModel? Parent { get; } = parent;
 
-    public ObservableCollection<SortFolderViewModel> Children { get; } = [];
+    private ObservableCollection<SortFolderViewModel>? _children;
+
+    public ObservableCollection<SortFolderViewModel> Children => _children ??= NewChildren();
+
+    /// <summary>A folder added or removed changes what waits inside.</summary>
+    private ObservableCollection<SortFolderViewModel> NewChildren()
+    {
+        var children = new ObservableCollection<SortFolderViewModel>();
+        children.CollectionChanged += (_, _) => UpdateInsideWaitingCount();
+        return children;
+    }
 
     /// <summary>Photos and videos directly in this folder.</summary>
     [ObservableProperty]
@@ -1430,6 +1440,7 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
     public string CountText => PhotoCount > 0 ? $"({PhotoCount:N0})" : string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInsideBadge))]
     public partial bool IsExpanded { get; set; }
 
     /// <summary>A favorite: its star in the tree is filled and always shown.</summary>
@@ -1491,6 +1502,27 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
     public string? DriveBadge => WaitingCount <= 0 ? null : IsDrive ? $"↑ {WaitingCount:N0}" : $"→ {WaitingCount:N0}";
 
     public bool HasDriveBadge => DriveBadge is not null;
+
+    /// <summary>Photos queued for the folders inside this one, at any depth (not for this folder itself).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(InsideBadge), nameof(HasInsideBadge), nameof(InsideToolTip))]
+    public partial int InsideWaitingCount { get; set; }
+
+    /// <summary>"→ 12 inside" (outlined): photos waiting further down, shown while the folder is closed, so they are not hidden in the tree.</summary>
+    public string InsideBadge => $"{(IsDrive ? "↑" : "→")} {InsideWaitingCount:N0} inside";
+
+    public bool HasInsideBadge => !IsExpanded && InsideWaitingCount > 0;
+
+    public string InsideToolTip => IsDrive
+        ? $"{InsideWaitingCount:N0} photo(s) waiting to be uploaded to folders inside {Name}. Open it to see where."
+        : $"{InsideWaitingCount:N0} photo(s) waiting to be moved into folders inside {Name} when the queue runs. Open it to see where.";
+
+    partial void OnWaitingCountChanged(int value) => Parent?.UpdateInsideWaitingCount();
+
+    partial void OnInsideWaitingCountChanged(int value) => Parent?.UpdateInsideWaitingCount();
+
+    /// <summary>Adds up what waits in the subfolders; called when one of them changes, or a folder is added or removed.</summary>
+    private void UpdateInsideWaitingCount() => InsideWaitingCount = Children.Sum(c => c.WaitingCount + c.InsideWaitingCount);
 
     /// <summary>Drive folders have a folder icon (dashed when planned), so they stand apart from folders on this computer.</summary>
     public bool HasFolderIcon => IsDrive;
