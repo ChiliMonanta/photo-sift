@@ -82,7 +82,7 @@ public sealed class FileIdentityTests : IDisposable
 
         // IMG_1 and its real copy: two files, not four. IMG_2 is alone, not a "duplicate" of itself through the link.
         var group = Assert.Single(result.Groups);
-        Assert.Equal([copy, photo], group.Files.Select(f => f.Path).Order(PathUtil.Comparer));
+        Assert.Equal(new[] { copy, photo }.Order(PathUtil.Comparer), group.Files.Select(f => f.Path).Order(PathUtil.Comparer));
         Assert.Equal(3, result.FilesScanned);
         Assert.Contains(result.Notices, n => n.Message.Contains("the same file as", StringComparison.Ordinal));
     }
