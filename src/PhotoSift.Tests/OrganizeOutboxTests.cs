@@ -270,6 +270,53 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task Closed_folders_show_the_photos_queued_further_down_the_tree()
+    {
+        var vm = await OpenAsync();
+        var photos = vm.Folders.Single(f => !f.IsDrive && !f.IsSpecial);
+        await SelectAsync(vm, vm.Inbox!);
+
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == Fresh)]);
+
+        // Photos/2024/Summer gets "→ 1"; every folder above it counts it as inside.
+        Assert.Equal("→ 1", LocalFolder(vm, "Summer").DriveBadge);
+        Assert.False(LocalFolder(vm, "Summer").HasInsideBadge);
+        var y2024 = LocalFolder(vm, "2024");
+        Assert.Null(y2024.DriveBadge);
+        Assert.Equal(1, y2024.InsideWaitingCount);
+        Assert.Equal(1, photos.InsideWaitingCount);
+        photos.IsExpanded = false;
+        y2024.IsExpanded = false;
+        Assert.True(photos.HasInsideBadge);
+        Assert.Equal("→ 1 inside", y2024.InsideBadge);
+        Assert.Contains("inside 2024", y2024.InsideToolTip);
+
+        // Opened, a folder leaves it to the folders inside it.
+        y2024.IsExpanded = true;
+        Assert.False(y2024.HasInsideBadge);
+        Assert.True(photos.HasInsideBadge);
+
+        // Queued for Drive instead: the local folders have nothing inside any more, the Drive folders above Summer do.
+        await SelectAsync(vm, LocalFolder(vm, "Summer"));
+        await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == Fresh)]);
+        Assert.Equal(0, photos.InsideWaitingCount);
+        Assert.False(photos.HasInsideBadge);
+        var drive = DriveRoot(vm);
+        drive.IsExpanded = false;
+        Assert.Equal("↑ 1 inside", drive.InsideBadge);
+        Assert.True(drive.HasInsideBadge);
+        Assert.Equal(1, DriveFolder(vm, "2024").InsideWaitingCount);
+        Assert.Equal(0, DriveFolder(vm, "Summer").InsideWaitingCount);
+
+        // Taken out of the Outbox: nothing is waiting anywhere.
+        await SelectAsync(vm, DriveFolder(vm, "Summer"));
+        vm.Photos.Single(p => p.Path == Fresh).IsSelected = true;
+        await vm.BackToInboxCommand.ExecuteAsync(null);
+        Assert.Equal(0, DriveRoot(vm).InsideWaitingCount);
+        Assert.Equal(0, photos.InsideWaitingCount);
+    }
+
+    [UiFact]
     public async Task One_run_moves_the_queued_photos_and_uploads_the_others()
     {
         var vm = await OpenAsync();
