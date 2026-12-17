@@ -58,6 +58,8 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         _folderPicker = folderPicker;
         SampleKind = SampleKinds[0];
         MediaFilter = MediaFilters[0];
+        FailedFilter = FailedFilters[0];
+        UpdateFailedFilters();
         RemoveAfterCopy = settings.GetSetting(RemoveAfterCopySetting) == "true";
         Problems.CollectionChanged += (_, _) =>
         {
@@ -118,6 +120,12 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
     partial void OnMediaFilterChanged(ImportMediaFilterOption value)
     {
+        UntickAll();
+        ApplyFilter();
+    }
+
+    private void UntickAll()
+    {
         _bulkSelecting = true;
         try
         {
@@ -130,9 +138,40 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         {
             _bulkSelecting = false;
         }
+    }
+
+    public IReadOnlyList<ImportFailedFilterOption> FailedFilters { get; } =
+    [
+        new(ImportFailedFilter.AllFiles),
+        new(ImportFailedFilter.WithoutFailed),
+        new(ImportFailedFilter.FailedOnly),
+    ];
+
+    /// <summary>
+    /// Whether the list shows the files whose copy failed: all files, the others (to go on with the rest), or only
+    /// those (to try them again). Like <see cref="MediaFilter"/>, only shown files are selected and copied, and
+    /// choosing it unticks every file. Shown only while some files have failed; every Check starts with all files.
+    /// </summary>
+    [ObservableProperty]
+    public partial ImportFailedFilterOption FailedFilter { get; set; }
+
+    partial void OnFailedFilterChanged(ImportFailedFilterOption value)
+    {
+        if (!_keepSelection)
+        {
+            UntickAll();
+        }
 
         ApplyFilter();
     }
+
+    /// <summary>Set while the app itself changes <see cref="FailedFilter"/>, which keeps what the user ticked.</summary>
+    private bool _keepSelection;
+
+    /// <summary>Some files in the list failed to copy: the failed files' filter is shown.</summary>
+    public bool HasFailedFiles => _allFiles.Any(f => f.IsFailed);
+
+    private ImportFailedFilter CurrentFailedFilter => FailedFilter?.Filter ?? ImportFailedFilter.AllFiles;
 
     /// <summary>Shown after Check when an iPhone seems to convert while copying (<see cref="ImportHints.ConvertingIPhone"/>); null otherwise.</summary>
     [ObservableProperty]
@@ -701,8 +740,9 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     private void ApplyFilter()
     {
         var filter = MediaFilter?.Filter ?? ImportMediaFilter.PhotosAndVideos;
+        var failedFilter = CurrentFailedFilter;
         Files.Clear();
-        foreach (var file in _allFiles.Where(f => filter.Matches(f.Item)))
+        foreach (var file in _allFiles.Where(f => filter.Matches(f.Item) && failedFilter.Matches(f)))
         {
             Files.Add(file);
         }
@@ -714,20 +754,56 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>"120 files on Pixel 8 (2.1 GB) · 100 in the destination folder · 20 not copied", from the rows' states.</summary>
+    /// <summary>
+    /// "120 files on Pixel 8 (2.1 GB) · 100 in the destination folder · 18 not copied · 2 failed", from the rows'
+    /// states, whatever the list shows: a failed file is counted even when it is hidden or far down the list.
+    /// </summary>
     private void UpdateSummary()
     {
         var onSource = _allFiles;
         var done = onSource.Count(f => f.IsDone);
-        var notCopied = onSource.Where(f => !f.IsDone).ToList();
+        var notCopied = onSource.Where(f => !f.IsDone && !f.IsFailed).ToList();
+        var failed = onSource.Where(f => f.IsFailed).ToList();
         var removed = _removedFromSource;
-        var hidden = onSource.Count - Files.Count;
-        var hiddenKind = MediaFilter?.Filter == ImportMediaFilter.VideosOnly ? "photos" : "videos";
+        var media = MediaFilter?.Filter ?? ImportMediaFilter.PhotosAndVideos;
+        var hiddenByKind = onSource.Count(f => !media.Matches(f.Item));
+        var hiddenKind = media == ImportMediaFilter.VideosOnly ? "photos" : "videos";
+        var hiddenByFailed = onSource.Count - hiddenByKind - Files.Count;
+        var hiddenFailedKind = CurrentFailedFilter == ImportFailedFilter.FailedOnly ? "other files" : "failed";
         SummaryText = $"{onSource.Count:N0} files on the source ({Formatting.FileSize(onSource.Sum(f => f.Item.Size))}) · " +
                       $"{done:N0} in the destination folder · " +
                       $"{notCopied.Count:N0} not copied ({Formatting.FileSize(notCopied.Sum(f => f.Item.Size))})" +
+                      (failed.Count > 0 ? $" · {failed.Count:N0} failed ({Formatting.FileSize(failed.Sum(f => f.Item.Size))})" : string.Empty) +
                       (removed > 0 ? $" · {removed:N0} removed from the source" : string.Empty) +
-                      (hidden > 0 ? $" · {hidden:N0} {hiddenKind} not shown (filter: {MediaFilter!.Label})" : string.Empty);
+                      (hiddenByKind > 0 ? $" · {hiddenByKind:N0} {hiddenKind} not shown (filter: {MediaFilter!.Label})" : string.Empty) +
+                      (hiddenByFailed > 0 ? $" · {hiddenByFailed:N0} {hiddenFailedKind} not shown (filter: {FailedFilter!.Name})" : string.Empty);
+        UpdateFailedFilters();
+    }
+
+    /// <summary>The failed files' filter: its counts, and whether it is shown.</summary>
+    private void UpdateFailedFilters()
+    {
+        var failed = _allFiles.Count(f => f.IsFailed);
+        foreach (var option in FailedFilters)
+        {
+            option.Count(_allFiles.Count, failed);
+        }
+
+        OnPropertyChanged(nameof(HasFailedFiles));
+    }
+
+    /// <summary>Changes the failed files' filter without unticking anything (after a run, the failed files stay ticked).</summary>
+    private void SetFailedFilterKeepingSelection(ImportFailedFilter filter)
+    {
+        _keepSelection = true;
+        try
+        {
+            FailedFilter = FailedFilters.Single(f => f.Filter == filter);
+        }
+        finally
+        {
+            _keepSelection = false;
+        }
     }
 
     private void OnFilesChanged()
@@ -870,6 +946,17 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             ShowOutcome(outcome);
         }
 
+        // Files that failed now are shown, still ticked; when none are left failed, nothing is hidden for having
+        // failed. Otherwise the list follows the filter, e.g. "Failed only" no longer shows the files copied now.
+        if (CurrentFailedFilter != ImportFailedFilter.AllFiles && (report.FailedCount > 0 || !HasFailedFiles))
+        {
+            SetFailedFilterKeepingSelection(ImportFailedFilter.AllFiles);
+        }
+        else
+        {
+            ApplyFilter();
+        }
+
         UpdateSummary();
         OnSelectionChanged(null);
 
@@ -909,6 +996,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             AddProblem(failureHint);
         }
 
+        // Failed files left out by "Without failed" are not forgotten.
+        var leftOut = _allFiles.Count(f => f.IsFailed && !Files.Contains(f));
+        if (leftOut > 0)
+        {
+            StatusText += $" {leftOut:N0} failed file(s) were left out; choose Failed only to try them again.";
+        }
+
         // Other files the destination has stay on the source; say how to free them, so nothing is removed unseen.
         var others = Files.Count(f => f.IsDone);
         if (removedFrom is not null && others > 0)
@@ -939,6 +1033,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         {
             MediaFilter = MediaFilters[0]; // every Check starts with all files shown
         }
+
+        if (FailedFilter != FailedFilters[0])
+        {
+            FailedFilter = FailedFilters[0];
+        }
+
+        UpdateFailedFilters(); // no file has failed in a new list
 
         if (Files.Count > 0)
         {
