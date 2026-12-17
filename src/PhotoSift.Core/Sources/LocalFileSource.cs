@@ -28,7 +28,9 @@ public sealed class LocalFileSource(IFileHasher hasher, ITrashService? trash = n
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var visitedDirectories = new HashSet<string>(PathUtil.Comparer);
-        var seenFiles = new HashSet<string>(PathUtil.Comparer);
+        // Each physical file once, by its identity: the same file reached by another path (a junction, symbolic link
+        // or subst drive above it, e.g. two scanned folders that are one) would be a "duplicate" of itself.
+        var seenFiles = new Dictionary<string, string>(PathUtil.Comparer);
 
         foreach (var folder in folders)
         {
@@ -73,9 +75,20 @@ public sealed class LocalFileSource(IFileHasher hasher, ITrashService? trash = n
                             pending.Push(subdirectory.FullName);
                             break;
 
-                        case FileInfo file when MediaFormats.IsSupported(file.Name) && seenFiles.Add(file.FullName):
-                            yield return new SourceFile(file.FullName, file.FullName, file.Length, file.LastWriteTimeUtc);
+                        case FileInfo file when MediaFormats.IsSupported(file.Name):
+                        {
+                            var key = FileIdentity.KeyOf(file.FullName);
+                            if (seenFiles.TryAdd(key, file.FullName))
+                            {
+                                yield return new SourceFile(file.FullName, file.FullName, file.Length, file.LastWriteTimeUtc);
+                            }
+                            else if (!PathUtil.Comparer.Equals(PathUtil.Normalize(seenFiles[key]), PathUtil.Normalize(file.FullName)))
+                            {
+                                sink.AddNotice(new ScanNotice(file.FullName, $"Skipped: the same file as {seenFiles[key]}, reached by another path."));
+                            }
+
                             break;
+                        }
                     }
                 }
             }

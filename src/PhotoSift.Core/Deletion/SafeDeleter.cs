@@ -116,8 +116,9 @@ public sealed class SafeDeleter(FileSources sources)
             }
             else if (kept.Count == 0)
             {
-                groupSkipReason = "The only kept copies are in a Google Drive for desktop folder and may be the same file as " +
-                                  "the Google Drive copy, so trashing one would remove both. Keep a copy somewhere else.";
+                groupSkipReason = "The only kept copies may be the same file as the one to delete (a Google Drive for desktop " +
+                                  "folder and its Google Drive copy, or one file reached by two paths), so trashing one would " +
+                                  "remove both. Keep a copy somewhere else.";
             }
             else if (!await AnyCopyVerifiedAsync(kept, cancellationToken).ConfigureAwait(false))
             {
@@ -195,9 +196,11 @@ public sealed class SafeDeleter(FileSources sources)
 
     /// <summary>
     /// A file in Google Drive and a local file in a Google Drive for desktop folder may be one and the
-    /// same file, synced: trashing either also removes the other.
+    /// same file, synced: trashing either also removes the other. So are two local paths to one file (a junction,
+    /// symbolic link or subst drive), which the scan already counts once.
     /// </summary>
     private static bool MayBeSameFile(ScannedFile a, ScannedFile b) =>
+        (PathUtil.IsLocal(a.Path) && PathUtil.IsLocal(b.Path) && FileIdentity.Same(a.Path, b.Path)) || // one file, two paths
         (DriveLocations.IsDrive(a.Path) && PathUtil.IsLocal(b.Path) && DriveForDesktop.IsInside(b.Path)) ||
         (DriveLocations.IsDrive(b.Path) && PathUtil.IsLocal(a.Path) && DriveForDesktop.IsInside(a.Path));
 
