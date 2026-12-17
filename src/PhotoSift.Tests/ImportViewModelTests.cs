@@ -31,7 +31,7 @@ public sealed class ImportViewModelTests : IDisposable
         _temp.Dispose();
     }
 
-    [Fact]
+    [UiFact]
     public async Task A_found_phone_is_selected_and_copied_and_a_second_check_shows_its_files_in_the_destination()
     {
         await _vm.RefreshPhonesCommand.ExecuteAsync(null);
@@ -77,7 +77,7 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.Equal(iPhone, _vm.Problems.Contains(ImportHints.IPhoneFailed));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Failed_files_stand_out_and_can_be_left_out_or_tried_again_until_the_next_check()
     {
         _temp.WriteImage("Phone/DCIM/Camera/IMG_2.jpg", seed: 2);
@@ -128,7 +128,7 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.Equal(3, _vm.Files.Count);
     }
 
-    [Fact]
+    [UiFact]
     public async Task The_failed_files_filter_counts_and_hints_only_the_kind_of_files_shown()
     {
         _temp.WriteImage("Phone/DCIM/Camera/IMG_2.jpg", seed: 2);
@@ -156,7 +156,7 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.Equal(0, rebuilt);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Files_that_fail_while_failed_files_are_hidden_are_shown_and_Check_forgets_failures()
     {
         _temp.WriteImage("Phone/DCIM/Camera/IMG_2.jpg", seed: 2);
@@ -188,7 +188,7 @@ public sealed class ImportViewModelTests : IDisposable
 
     private ImportFailedFilterOption Filter(ImportFailedFilter filter) => _vm.FailedFilters.Single(f => f.Filter == filter);
 
-    [Fact]
+    [UiFact]
     public async Task An_iPhone_that_converts_shows_a_notice_and_Photos_only_copies_only_the_photos()
     {
         _phones.Apple = true;
@@ -235,7 +235,7 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.Equal(notice, _vm.HasSourceNotice);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Select_not_copied_selects_exactly_the_files_the_destination_does_not_have()
     {
         await _vm.RefreshPhonesCommand.ExecuteAsync(null);
@@ -252,7 +252,7 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.Equal(["IMG_1.jpg"], _vm.Files.Where(f => f.IsSelected).Select(f => f.FileName));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Changing_the_filter_unticks_every_file_also_when_switching_back()
     {
         await _vm.RefreshPhonesCommand.ExecuteAsync(null);
@@ -267,7 +267,7 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.False(_vm.StartCommand.CanExecute(null));
     }
 
-    [Fact]
+    [UiFact]
     public async Task Videos_only_shows_and_copies_only_the_videos_of_any_source()
     {
         await _vm.RefreshPhonesCommand.ExecuteAsync(null);
@@ -290,7 +290,7 @@ public sealed class ImportViewModelTests : IDisposable
     public void Apple_devices_are_recognized(string? manufacturer, bool apple) =>
         Assert.Equal(apple, ImportHints.IsApple(manufacturer));
 
-    [Fact]
+    [UiFact]
     public void The_destination_is_remembered()
     {
         using var again = new ImportViewModel(new PhotoImporter(), _journal, new FakePhones(_temp.Root), _picker);
@@ -298,7 +298,7 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.Equal(_temp.PathOf("Pictures"), again.DestinationFolder);
     }
 
-    [Fact]
+    [UiFact]
     public async Task Folders_can_be_imported_from()
     {
         _picker.Next = [_temp.PathOf("Phone")];
