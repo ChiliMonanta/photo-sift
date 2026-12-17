@@ -1106,6 +1106,7 @@ public sealed partial class SortViewModel : ObservableObject
             UpdateOutboxRow();
             InboxNote = inboxNote;
             RebuildAllFolders();
+            UpdateLocalQueueCounts(); // "→ 3" and "→ 12 inside" for photos queued earlier, e.g. before PhotoSift was closed
             foreach (var folder in AllFolders.Where(f => expanded.Contains(f.Path)))
             {
                 folder.IsExpanded = true;

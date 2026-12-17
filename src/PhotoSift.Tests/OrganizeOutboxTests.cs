@@ -308,12 +308,23 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(1, DriveFolder(vm, "2024").InsideWaitingCount);
         Assert.Equal(0, DriveFolder(vm, "Summer").InsideWaitingCount);
 
-        // Taken out of the Outbox: nothing is waiting anywhere.
+        // Started again with photos in the Outbox (a move and an upload): the closed folders show them at once.
+        await SelectAsync(vm, vm.Inbox!);
+        await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == _temp.PathOf("Inbox/Camera/same-as-beach.jpg"))]);
+        var again = await OpenAsync();
+        Assert.Equal("→ 1", LocalFolder(again, "Summer").DriveBadge);
+        Assert.Equal(1, again.Folders.Single(f => !f.IsDrive && !f.IsSpecial).InsideWaitingCount);
+        Assert.Equal(1, LocalFolder(again, "2024").InsideWaitingCount);
+        Assert.Equal(1, DriveRoot(again).InsideWaitingCount);
+        Assert.Equal(1, DriveFolder(again, "2024").InsideWaitingCount);
+
+        // Taken out of the Outbox: nothing waits in Drive any more; the move to Photos/2024/Summer still does.
         await SelectAsync(vm, DriveFolder(vm, "Summer"));
         vm.Photos.Single(p => p.Path == Fresh).IsSelected = true;
         await vm.BackToInboxCommand.ExecuteAsync(null);
         Assert.Equal(0, DriveRoot(vm).InsideWaitingCount);
-        Assert.Equal(0, photos.InsideWaitingCount);
+        Assert.False(DriveRoot(vm).HasInsideBadge);
+        Assert.Equal(1, photos.InsideWaitingCount);
     }
 
     [UiFact]
