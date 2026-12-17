@@ -104,6 +104,8 @@ public sealed class ImportViewModelTests : IDisposable
         Assert.DoesNotContain(_vm.Files, f => f.IsFailed);
         Assert.All(_vm.Files, f => Assert.False(f.IsSelected)); // choosing a filter unticks everything
         Assert.EndsWith(" · 1 failed not shown (filter: Without failed)", _vm.SummaryText);
+        _vm.SelectNotCopiedCommand.Execute(null);
+        Assert.Equal(["IMG_2.jpg"], _vm.Files.Where(f => f.IsSelected).Select(f => f.FileName)); // not the hidden failed file
         _vm.SelectAllCommand.Execute(null);
         await _vm.StartCommand.ExecuteAsync(null);
 
@@ -203,6 +205,23 @@ public sealed class ImportViewModelTests : IDisposable
         await _vm.CheckCommand.ExecuteAsync(null);
 
         Assert.Equal(notice, _vm.HasSourceNotice);
+    }
+
+    [Fact]
+    public async Task Select_not_copied_selects_exactly_the_files_the_destination_does_not_have()
+    {
+        await _vm.RefreshPhonesCommand.ExecuteAsync(null);
+        await _vm.CheckCommand.ExecuteAsync(null);
+        Row("IMG_1.jpg").IsSelected = true;
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        _vm.SelectNotCopiedCommand.Execute(null);
+
+        Assert.Equal(["VID_1.mp4"], _vm.Files.Where(f => f.IsSelected).Select(f => f.FileName));
+
+        _vm.SelectInDestinationCommand.Execute(null); // the opposite
+
+        Assert.Equal(["IMG_1.jpg"], _vm.Files.Where(f => f.IsSelected).Select(f => f.FileName));
     }
 
     [Fact]

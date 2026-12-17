@@ -365,6 +365,8 @@
                             ToolTip.Tip="Selects this share of the files not copied yet and nothing else: the newest ones, or files spread evenly from the oldest to the newest." />
                     <Button Content="Select all" Command="{Binding SelectAllCommand}" Margin="16,0,0,0" />
                     <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
+                    <Button Content="Select not copied" Command="{Binding SelectNotCopiedCommand}" Margin="16,0,0,0"
+                            ToolTip.Tip="Selects exactly the shown files the destination folder does not have (Not copied or Failed): everything new." />
                     <Button Content="Select in destination" Command="{Binding SelectInDestinationCommand}"
                             ToolTip.Tip="Selects exactly the files the destination folder has (In destination or Copied), e.g. to remove them from the phone." />
                   </StackPanel>

@@ -203,7 +203,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckCommand), nameof(StartCommand), nameof(RefreshPhonesCommand),
         nameof(AddFolderSourceCommand), nameof(ChangeDestinationCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
-        nameof(SelectSampleCommand), nameof(SelectInDestinationCommand), nameof(RemoveSelectedCommand), nameof(ShowPhotosOnlyCommand))]
+        nameof(SelectSampleCommand), nameof(SelectNotCopiedCommand), nameof(SelectInDestinationCommand), nameof(RemoveSelectedCommand), nameof(ShowPhotosOnlyCommand))]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     public partial bool IsBusy { get; private set; }
 
@@ -549,6 +549,10 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanSelect))]
     private void SelectNone() => Select(_ => false);
 
+    /// <summary>Selects exactly the shown files the destination folder does not have (Not copied or Failed): everything new.</summary>
+    [RelayCommand(CanExecute = nameof(CanSelect))]
+    private void SelectNotCopied() => Select(f => !f.IsDone && f.CanSelect);
+
     /// <summary>Selects exactly the files the destination folder has (In destination or Copied), e.g. to remove them from the phone.</summary>
     [RelayCommand(CanExecute = nameof(CanSelect))]
     private void SelectInDestination() => Select(f => f.IsDone && f.CanSelect);
@@ -811,6 +815,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasFiles));
         OnPropertyChanged(nameof(RemoveSelectedText));
         SelectInDestinationCommand.NotifyCanExecuteChanged();
+        SelectNotCopiedCommand.NotifyCanExecuteChanged();
         SelectAllCommand.NotifyCanExecuteChanged();
         SelectNoneCommand.NotifyCanExecuteChanged();
         SelectSampleCommand.NotifyCanExecuteChanged();
