@@ -32,7 +32,6 @@ public sealed record FolderContents(int Photos, int OtherFiles, int Subfolders)
 /// <item>Files are only moved (renamed), never copied and deleted, so a move cannot lose data:
 /// moves between drives are refused.</item>
 /// <item>Nothing is overwritten: a file with a taken name gets a new name ("IMG_1 (2).jpg").</item>
-/// <item>A move can be undone; each file goes back to where it was, if that place is still free.</item>
 /// <item>Folders are deleted by moving them to the OS trash, never permanently.</item>
 /// </list>
 /// </remarks>
@@ -317,40 +316,6 @@ public sealed class PhotoSorter(ITrashService? trash = null)
             else
             {
                 problems.Add(new MoveProblem(file, reason));
-            }
-        }
-
-        return new MoveReport(moved, problems);
-    }
-
-    /// <summary>Moves files back to where they were before <paramref name="report"/>'s move.</summary>
-    public MoveReport Undo(MoveReport report)
-    {
-        var moved = new List<MovedFile>();
-        var problems = new List<MoveProblem>();
-        foreach (var file in report.Moved)
-        {
-            try
-            {
-                if (!File.Exists(file.To))
-                {
-                    problems.Add(new MoveProblem(file.To, "The file is no longer there."));
-                    continue;
-                }
-
-                if (File.Exists(file.From) || Directory.Exists(file.From))
-                {
-                    problems.Add(new MoveProblem(file.To, $"{file.From} is taken by another file now."));
-                    continue;
-                }
-
-                Directory.CreateDirectory(Path.GetDirectoryName(file.From)!);
-                MoveFile(file.To, file.From);
-                moved.Add(new MovedFile(file.To, file.From));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                problems.Add(new MoveProblem(file.To, ex.Message));
             }
         }
 

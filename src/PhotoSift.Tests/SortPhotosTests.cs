@@ -46,7 +46,7 @@ public sealed class PhotoSorterTests : IDisposable
     }
 
     [UiFact]
-    public void Moving_never_overwrites_and_can_be_undone()
+    public void Moving_never_overwrites()
     {
         var a = _temp.WriteImage("Inbox/IMG_1.jpg", seed: 1);
         var b = _temp.WriteImage("Inbox/IMG_2.jpg", seed: 2);
@@ -63,29 +63,6 @@ public sealed class PhotoSorterTests : IDisposable
         Assert.Equal(existingBytes, File.ReadAllBytes(existing));
         Assert.Equal(aBytes, File.ReadAllBytes(_temp.PathOf("Rome/IMG_1 (2).jpg")));
         Assert.False(File.Exists(a));
-
-        var undo = _sorter.Undo(report);
-
-        Assert.Empty(undo.Problems);
-        Assert.Equal(aBytes, File.ReadAllBytes(a));
-        Assert.True(File.Exists(b));
-        Assert.Equal(existingBytes, File.ReadAllBytes(existing));
-        Assert.False(File.Exists(_temp.PathOf("Rome/IMG_1 (2).jpg")));
-    }
-
-    [UiFact]
-    public void Undo_does_not_replace_a_file_that_took_the_old_place()
-    {
-        var a = _temp.WriteImage("Inbox/IMG_1.jpg", seed: 1);
-        var report = _sorter.Move([a], _temp.PathOf("Rome").Also(Directory.CreateDirectory));
-        var newcomer = _temp.WriteImage("Inbox/IMG_1.jpg", seed: 9);
-        var newcomerBytes = File.ReadAllBytes(newcomer);
-
-        var undo = _sorter.Undo(report);
-
-        Assert.Contains("taken", Assert.Single(undo.Problems).Reason);
-        Assert.Equal(newcomerBytes, File.ReadAllBytes(newcomer));
-        Assert.True(File.Exists(_temp.PathOf("Rome/IMG_1.jpg")));
     }
 
     [UiFact]
@@ -233,7 +210,7 @@ public sealed class SortViewModelTests : IDisposable
     }
 
     [UiFact]
-    public async Task Photos_can_be_moved_into_a_new_folder_and_back()
+    public async Task Photos_can_be_moved_into_a_new_folder()
     {
         var vm = await OpenAsync();
         await SelectFolderAsync(vm, Folder(vm, "Photos/Inbox"));
@@ -266,13 +243,6 @@ public sealed class SortViewModelTests : IDisposable
         Assert.Equal(["IMG_2.jpg"], vm.Photos.Select(p => p.FileName));
         Assert.Equal(2, Folder(vm, "Photos/Trips/Rome").PhotoCount);
         Assert.Equal("Moved 2 photo(s) into their folders.", vm.StatusText);
-
-        await vm.UndoCommand.ExecuteAsync(null);
-
-        Assert.True(File.Exists(_temp.PathOf("Photos/Inbox/IMG_1.jpg")));
-        Assert.False(File.Exists(_temp.PathOf("Photos/Trips/Rome/IMG_1.jpg")));
-        Assert.Equal("Moved 2 photo(s) back.", vm.StatusText);
-        Assert.False(vm.UndoCommand.CanExecute(null));
     }
 
     [UiFact]
@@ -348,7 +318,6 @@ public sealed class SortViewModelTests : IDisposable
 
         Assert.False(trips.IsDropTarget);
         Assert.Equal(["VID_1.mp4"], vm.Photos.Select(p => p.FileName));
-        Assert.True(vm.UndoCommand.CanExecute(null)); // undoes the queuing
 
         await vm.RunQueueAsync();
         Assert.True(File.Exists(_temp.PathOf("Photos/Trips/IMG_1.jpg")));

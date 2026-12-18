@@ -84,7 +84,7 @@ public sealed class SortFavoritesTests : IDisposable
     }
 
     [UiFact]
-    public async Task Ctrl_number_moves_the_selected_photos_to_that_favorite_and_can_be_undone()
+    public async Task Ctrl_number_moves_the_selected_photos_to_that_favorite()
     {
         var vm = await OpenAsync();
         AddFavorite(vm, "Photos/Kids");
@@ -104,9 +104,6 @@ public sealed class SortFavoritesTests : IDisposable
         Assert.True(File.Exists(_temp.PathOf("Photos/Kids/IMG_3.jpg")));
         Assert.Equal(2, vm.Favorites[0].Folder!.PhotoCount);
         Assert.Equal("Moved 2 photo(s) into their folders.", vm.StatusText);
-
-        await vm.UndoCommand.ExecuteAsync(null);
-        Assert.True(File.Exists(_temp.PathOf("Photos/Inbox/IMG_1.jpg")));
     }
 
     [UiFact]

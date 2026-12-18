@@ -31,7 +31,6 @@ public sealed partial class SortViewModel : ObservableObject
     public partial bool ShowVideoPreviewHelp { get; set; }
     private readonly ISettingsStore? _settings;
     private readonly IFileLauncher? _launcher;
-    private MoveReport? _lastMove;
     private FolderContents? _contentsToDelete;
     private int _photoLoad;
 
@@ -127,7 +126,7 @@ public sealed partial class SortViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(AddPhotoFolderCommand), nameof(AddInboxCommand), nameof(ChangeSourceCommand), nameof(RemoveSourceCommand), nameof(RefreshCommand), nameof(NewFolderCommand),
-        nameof(MoveCommand), nameof(UndoCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
+        nameof(MoveCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
         nameof(RenameFolderCommand), nameof(DeleteFolderCommand), nameof(ConfirmDeleteCommand), nameof(DeletePhotosCommand))]
     public partial bool IsBusy { get; private set; }
 
@@ -273,7 +272,6 @@ public sealed partial class SortViewModel : ObservableObject
             {
                 var path = _sorter.RenameFolder(folder.Path, name);
                 EndEdit(folder);
-                _lastMove = null; // its paths may be inside the renamed folder
                 await LoadTreeAsync(path, keepStatus: true, renamed: (folder.Path, path));
                 StatusText = $"Renamed \"{folder.Name}\" to \"{name}\".";
             }
@@ -430,7 +428,6 @@ public sealed partial class SortViewModel : ObservableObject
             }
 
             await _sorter.MoveFolderToTrashAsync(folder.Path);
-            _lastMove = null;
             // Photos in it, and photos queued to move into it, are no longer queued.
             _outbox?.Remove(_outbox.Items.Where(i => PathUtil.IsInFolder(i.LocalPath, folder.Path) ||
                                                      IsMove(i) && Outbox.LocalFolderOf(i) is var to && (PathUtil.Comparer.Equals(to, PathUtil.Normalize(folder.Path)) || PathUtil.IsInFolder(to, folder.Path)))
@@ -918,7 +915,6 @@ public sealed partial class SortViewModel : ObservableObject
             IsBusy = false;
         }
 
-        _lastMove = null; // its paths may be inside the moved folder
         target.IsExpanded = true;
         await LoadTreeAsync(moved, keepStatus: true, renamed: (folder.Path, moved));
         StatusText = $"Moved \"{folder.Name}\" into \"{target.DisplayPath}\".";
@@ -954,8 +950,6 @@ public sealed partial class SortViewModel : ObservableObject
         try
         {
             var report = await MoveNowAsync(selected.Select(p => p.Path).ToList(), target.Path);
-            _lastMove = report.Moved.Count > 0 ? report : null;
-            _lastPlacement = null;
             _outbox?.Moved(report.Moved.Select(m => (m.From, m.To)));
             var movedPaths = report.Moved.Select(m => m.From).ToHashSet(PathUtil.Comparer);
             var focusIndex = FocusedPhoto is { } focused ? Photos.IndexOf(focused) : -1;
@@ -976,8 +970,7 @@ public sealed partial class SortViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Moves photos into a folder on this computer now, through the target that moves photos (as when the queue runs),
-    /// as a move that Undo last move can put back.
+    /// Moves photos into a folder on this computer now, through the target that moves photos (as when the queue runs).
     /// </summary>
     private async Task<MoveReport> MoveNowAsync(IReadOnlyList<string> files, string folder)
     {
@@ -990,39 +983,6 @@ public sealed partial class SortViewModel : ObservableObject
             .. plan.AlreadyThere.Select(i => new MoveProblem(i.Request.LocalPath, "That folder has a file with the same name and the same contents already, so it was not moved.")),
             .. done.Problems]);
     }
-
-    /// <summary>Moves the photos of the last move back to where they were.</summary>
-    [RelayCommand(CanExecute = nameof(CanUndo))]
-    private async Task UndoAsync()
-    {
-        if (_lastPlacement is { } placement)
-        {
-            _lastPlacement = null;
-            UndoPlacement(placement);
-            return;
-        }
-
-        var last = _lastMove!;
-        _lastMove = null;
-        IsBusy = true;
-        Problems.Clear();
-        OnPropertyChanged(nameof(HasProblems));
-        try
-        {
-            var report = await Task.Run(() => _sorter.Undo(last));
-            ShowProblems(report);
-            StatusText = $"Moved {report.Moved.Count:N0} photo(s) back." +
-                         (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved back; see Problems." : string.Empty);
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-
-        await LoadTreeAsync(SelectedFolder?.Path, keepStatus: true);
-    }
-
-    private bool CanUndo() => !IsBusy && !IsReviewingUpload && (_lastMove is not null || _lastPlacement is not null);
 
     private bool IsIdle() => !IsBusy;
 

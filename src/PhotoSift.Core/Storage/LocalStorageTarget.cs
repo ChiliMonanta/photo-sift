@@ -7,8 +7,7 @@ namespace PhotoSift.Core.Storage;
 /// A folder on this computer as an Organize target (docs/storage-adapters.md §4): photos are moved into its folders.
 /// It works through <see cref="PhotoSorter"/>, so moving behaves as it always has: files are only renamed, never
 /// copied and deleted (moves to another drive are refused); a taken name gets a numbered one ("IMG_1 (2).jpg");
-/// nothing is overwritten; cached hashes follow the files; and a run can be undone with <see cref="PhotoSorter.Undo"/>
-/// (see <see cref="ToMoveReport"/>). A NAS mounted as a drive or folder is simply a local root.
+/// nothing is overwritten; and cached hashes follow the files. A NAS mounted as a drive or folder is simply a local root.
 /// A photo whose folder has a file with its name and the same contents already is not moved (it would only become
 /// "IMG_1 (2).jpg", a duplicate): it is planned as <see cref="TransferPlan.AlreadyThere"/>, and
 /// <see cref="TrashAlreadyThereAsync"/> moves it to the trash after checking both files again.
@@ -257,7 +256,7 @@ public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher =
 
     /// <summary>
     /// Moves the planned photos, one at a time; each is checked again right before. A cancel stops between photos:
-    /// the ones moved stay moved, and the report says so (and can be undone).
+    /// the ones moved stay moved, and the report says so.
     /// </summary>
     public Task<TransferReport> RunAsync(TransferPlan plan, IProgress<TransferProgress>? progress, CancellationToken cancellationToken) =>
         Task.Run(() => Run(plan, progress, cancellationToken), CancellationToken.None);
@@ -302,7 +301,7 @@ public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher =
     public Task<string?> VerifyStillThereAsync(StorageRoot root, string relativeFolder, ContentHash hash, CancellationToken cancellationToken) =>
         Task.FromException<string?>(new NotSupportedException("Photos moved on this computer are not checked against a copy: there is no copy."));
 
-    /// <summary>A run as a move, so <see cref="PhotoSorter.Undo"/> can put the photos back (Undo last move).</summary>
+    /// <summary>A run as a move: the photos moved (from, to) and the ones that could not be moved.</summary>
     public static MoveReport ToMoveReport(TransferReport report) =>
         new(report.Outcomes.Where(o => o is { Status: TransferStatus.Done, Destination: not null })
                 .Select(o => new MovedFile(o.Item.Request.LocalPath, o.Destination!)).ToList(),

@@ -152,25 +152,6 @@ public sealed class Outbox
         }
     }
 
-    /// <summary>Puts photos back as they were (e.g. to undo queuing them): an item, or null for not in the Outbox.</summary>
-    public void Restore(IEnumerable<(string LocalPath, OutboxItem? Item)> before)
-    {
-        lock (_lock)
-        {
-            foreach (var (localPath, item) in before)
-            {
-                var path = PathUtil.Normalize(localPath);
-                _items.Remove(path);
-                if (item is not null)
-                {
-                    _items[path] = item;
-                }
-            }
-
-            Save();
-        }
-    }
-
     /// <summary>Takes photos out of the Outbox (e.g. back to the Inbox); the files are not touched.</summary>
     public void Remove(IEnumerable<string> localPaths)
     {

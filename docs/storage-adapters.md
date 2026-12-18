@@ -14,7 +14,7 @@ Organize (SPEC §12) currently talks to two destinations through unrelated code 
 
 | Destination | Today |
 | :--- | :--- |
-| Folder on this computer (incl. a NAS mounted in the file system) | `PhotoSorter.Move` / `Undo` / `CreateFolder`, `OutboxItem.MoveTo` |
+| Folder on this computer (incl. a NAS mounted in the file system) | `PhotoSorter.Move` / `CreateFolder`, `OutboxItem.MoveTo` |
 | Google Drive folder | `DriveListing`, `DriveMirror`, `DriveUploader.PlanFilesAsync` / `RunAsync`, `OutboxItem.DriveFolder` + `DriveRoot`, `DrivePairing` |
 
 Stage 1 puts both behind one interface, `IStorageTarget`, so that:
@@ -243,7 +243,7 @@ Id: `"local"`. It wraps `PhotoSorter`; move the logic rather than duplicating it
 | `ReadAsync` | Walks the root like `LocalFileSource` and `PhotoSorter.CountContents`: skips hidden and system folders and symbolic links/junctions, keeps media files only (`MediaFormats`), and leaves `Hash` null. Unreadable folders go to `problems`. |
 | `CreateFolderAsync` | `PhotoSorter.CreateFolder(parentPath, name)` for each missing segment. |
 | `PlanAsync` | For each request: the file is missing → Problem "⚠ Missing"; the target folder is gone → Problem (the photo stays queued, SPEC §12); the file is already in that folder → Problem "already in that folder"; another drive (volume) → Problem "Files are only moved within the same drive." (see §4.1). No hashing, `AlreadyThere` and `Identical` are empty, and `FoldersToCreate` is empty. |
-| `RunAsync` | `PhotoSorter.Move` grouped by folder. A name clash gets a numbered name (`IMG_1 (2).jpg`), `overwrite: false`, and the hash cache entry moves with the file. It returns one `TransferOutcome` per file, with `Destination` = the new path. The report must also be convertible to `MoveReport`, so that **Undo last move** keeps working (keep `PhotoSorter.Undo`). |
+| `RunAsync` | `PhotoSorter.Move` grouped by folder. A name clash gets a numbered name (`IMG_1 (2).jpg`), `overwrite: false`, and the hash cache entry moves with the file. It returns one `TransferOutcome` per file, with `Destination` = the new path. The report is also convertible to `MoveReport` (`ToMoveReport`), so the photos moved follow in the Outbox and moves made at once report like the rest. |
 | `VerifyStillThereAsync` | Not used (`Mode == Move`). It throws `NotSupportedException`. |
 
 A NAS mounted as a drive letter or mount point is simply a local root, and nothing NAS-specific is needed.
