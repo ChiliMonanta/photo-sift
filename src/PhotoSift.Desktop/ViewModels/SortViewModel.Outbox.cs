@@ -300,7 +300,7 @@ public sealed partial class SortViewModel
         Report(target.IsDrive
                 ? $"Queued {queued.Count:N0} photo(s) for \"{DriveFolderName(target.DriveRelative)}\" in Google Drive. Nothing is uploaded until you run the queue."
                 : $"Queued {queued.Count:N0} photo(s) for \"{target.DisplayPath}\". Nothing is moved until you run the queue.",
-            queued.Select(p => p.Path));
+            queued.Select(p => target.IsDrive ? QueuedLine(p.Path, target.DriveRelative, null) : QueuedLine(p.Path, null, target.Path)));
     }
 
     /// <summary>
@@ -318,6 +318,7 @@ public sealed partial class SortViewModel
             .Where(f => !IsInside(f.FullName, Inbox?.Path, folder.Path))
             .ToList());
         var top = target.DriveRelative.Length == 0 ? folder.Name : $"{target.DriveRelative}/{folder.Name}";
+        var queuedLines = new List<string>();
         foreach (var group in files.GroupBy(f => Path.GetDirectoryName(f.FullName)!, PathUtil.Comparer))
         {
             var relative = Path.GetRelativePath(folder.Path, group.Key).Replace(Path.DirectorySeparatorChar, '/');
@@ -328,6 +329,7 @@ public sealed partial class SortViewModel
             }
 
             outbox.Place(group.Select(f => f.FullName), DriveStorageRoot!, driveFolder);
+            queuedLines.AddRange(group.Select(f => QueuedLine(f.FullName, driveFolder, null)));
         }
 
         if (files.Count == 0 && _listing?.Folders.ContainsKey(top) != true)
@@ -343,7 +345,7 @@ public sealed partial class SortViewModel
 
         Report($"Queued \"{folder.Name}\" with {files.Count:N0} photo(s) for \"{DriveFolderName(target.DriveRelative)}\" in Google Drive. " +
                "Nothing is uploaded until you run the queue.",
-            files.Select(f => f.FullName));
+            queuedLines);
     }
 
     /// <summary>

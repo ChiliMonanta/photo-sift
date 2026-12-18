@@ -1015,6 +1015,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(1, DriveFolderAt(vm, "2025/202501").WaitingCount);
         Assert.DoesNotContain(vm.Photos, p => p.FileName == "IMG-20250102-WA0001.jpg");
         Assert.Contains(vm.Photos, p => p.FileName == "PXL_20240610_101500000.jpg");
+        Assert.Equal([$"{_temp.PathOf("Inbox/WhatsApp/IMG-20250102-WA0001.jpg")} → 2025 / 202501 (Google Drive)"], vm.History[0].Details);
     }
 
     [UiFact]

@@ -253,7 +253,7 @@ public sealed class SortViewModelTests : IDisposable
             ],
             vm.History.Select(h => h.Text));
         Assert.Contains($"Moved: {_temp.PathOf("Photos/Inbox/IMG_1.jpg")} → {_temp.PathOf("Photos/Trips/Rome/IMG_1.jpg")}", vm.History[0].Details);
-        Assert.Equal([_temp.PathOf("Photos/Inbox/IMG_1.jpg"), _temp.PathOf("Photos/Inbox/VID_1.mp4")], vm.History[1].Details.Order());
+        Assert.Equal([$"{_temp.PathOf("Photos/Inbox/IMG_1.jpg")} → {rome.Path}", $"{_temp.PathOf("Photos/Inbox/VID_1.mp4")} → {rome.Path}"], vm.History[1].Details.Order());
         Assert.Equal([rome.Path], vm.History[2].Details);
     }
 

@@ -81,6 +81,7 @@ public sealed partial class SortViewModel
             }
 
             var placement = dated.Select(t => t.Photo.Path).ToList();
+            var queuedTo = new Dictionary<string, string>(PathUtil.Comparer); // each photo's line for the History
             var months = dated.GroupBy(t => t.Folder!, StringComparer.Ordinal).ToList();
             var problems = new List<string>();
             var created = 0;
@@ -96,6 +97,7 @@ public sealed partial class SortViewModel
                     }
 
                     outbox.Place(paths, DriveStorageRoot!, folder);
+                    paths.ForEach(p => queuedTo[p] = QueuedLine(p, folder, null));
                 }
                 else
                 {
@@ -105,6 +107,7 @@ public sealed partial class SortViewModel
                         created += made;
                         var target = LocalRootFor(path);
                         outbox.Place(paths, target, StoragePaths.RelativeFolderOf(target.RootId, path));
+                        paths.ForEach(p => queuedTo[p] = QueuedLine(p, null, path));
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
                     {
@@ -156,7 +159,7 @@ public sealed partial class SortViewModel
                    (root.IsDrive ? "Nothing is uploaded until you run the queue." : "Nothing is moved until you run the queue.") +
                    (undated > 0 ? $" {undated:N0} photo(s) have no capture date and stay in the Inbox, selected (see Problems); sort them by hand." : string.Empty) +
                    (problems.Count > 0 ? " Some month folders could not be created; see Problems." : string.Empty),
-                [.. placement, .. problems]);
+                [.. placement.Select(p => queuedTo[p]), .. problems]);
         }
         finally
         {
