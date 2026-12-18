@@ -62,6 +62,10 @@ public sealed partial class SortViewModel
         Record(text, details);
     }
 
+    /// <summary>A History detail line for a queued photo: "C:\…\IMG_1.jpg → 2025 / Summer (Google Drive)", or the full folder path on this computer.</summary>
+    private string QueuedLine(string path, string? driveFolder, string? localFolder) =>
+        driveFolder is not null ? $"{path} → {DriveFolderName(driveFolder)} (Google Drive)" : $"{path} → {localFolder}";
+
     private void OnHistoryChanged()
     {
         OnPropertyChanged(nameof(HasHistory));
