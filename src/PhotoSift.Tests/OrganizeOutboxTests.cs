@@ -228,7 +228,7 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
-    public async Task Back_to_Inbox_takes_a_placed_photo_out_and_Undo_places_it_again()
+    public async Task Back_to_Inbox_takes_a_placed_photo_out()
     {
         var vm = await OpenAsync();
         await PlaceFreshAsync(vm, "Summer");
@@ -240,12 +240,6 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(0, vm.OutboxFolder!.PhotoCount);
         Assert.Equal(2, vm.Inbox!.PhotoCount);
         Assert.DoesNotContain(vm.Photos, p => p.Path == Fresh);
-
-        await vm.UndoCommand.ExecuteAsync(null);
-        await vm.PhotosTask;
-
-        Assert.Equal(1, vm.OutboxFolder!.PhotoCount);
-        Assert.Equal(1, vm.Inbox!.PhotoCount);
     }
 
     [UiFact]
@@ -484,9 +478,7 @@ public sealed class OrganizeOutboxTests : IDisposable
 
         Assert.True(File.Exists(_temp.PathOf("Photos/2024/Summer/fresh.jpg")));
         Assert.Equal("The queue is empty", vm.UploadButtonText);
-
-        await vm.UndoCommand.ExecuteAsync(null); // the run's moves can be undone
-        Assert.True(File.Exists(Fresh));
+        Assert.False(File.Exists(Fresh));
     }
 
     [UiFact]
@@ -1011,7 +1003,7 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
-    public async Task Sort_by_date_takes_only_the_selected_photos_and_Undo_puts_them_back()
+    public async Task Sort_by_date_takes_only_the_selected_photos()
     {
         AddDatedInboxPhotos();
         var vm = await OpenAsync();
@@ -1023,12 +1015,6 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Equal(1, DriveFolderAt(vm, "2025/202501").WaitingCount);
         Assert.DoesNotContain(vm.Photos, p => p.FileName == "IMG-20250102-WA0001.jpg");
         Assert.Contains(vm.Photos, p => p.FileName == "PXL_20240610_101500000.jpg");
-
-        await vm.UndoCommand.ExecuteAsync(null);
-        await vm.PhotosTask;
-
-        Assert.Contains(vm.Photos, p => p.FileName == "IMG-20250102-WA0001.jpg");
-        Assert.Equal(0, DriveFolderAt(vm, "2025/202501").WaitingCount);
     }
 
     [UiFact]

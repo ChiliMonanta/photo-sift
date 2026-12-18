@@ -6,7 +6,7 @@ namespace PhotoSift.Tests;
 
 /// <summary>
 /// A folder on this computer as a storage target: the shared contract, and what is particular to moving on this
-/// computer (moved, not copied; checks before each move; Undo). Generated photos in temp folders.
+/// computer (moved, not copied; checks before each move). Generated photos in temp folders.
 /// </summary>
 public sealed class LocalStorageTargetTests : StorageTargetContractTests
 {
@@ -102,17 +102,16 @@ public sealed class LocalStorageTargetTests : StorageTargetContractTests
     }
 
     [Fact]
-    public async Task A_run_can_be_undone_as_a_move()
+    public async Task A_run_as_a_move_says_where_each_photo_went()
     {
         Directory.CreateDirectory(Temp.PathOf("Photos/2024"));
         var local = LocalPhoto("a.jpg", seed: 6);
         var (_, report) = await MoveAsync(new TransferRequest(local, "2024", Approved: false));
 
-        var undone = new PhotoSorter().Undo(LocalStorageTarget.ToMoveReport(report));
+        var moved = LocalStorageTarget.ToMoveReport(report);
 
-        Assert.Single(undone.Moved);
-        Assert.True(File.Exists(local));
-        Assert.False(File.Exists(Temp.PathOf("Photos/2024/a.jpg")));
+        Assert.Equal([new MovedFile(local, Temp.PathOf("Photos/2024/a.jpg"))], moved.Moved);
+        Assert.Empty(moved.Problems);
     }
 
     [Fact]

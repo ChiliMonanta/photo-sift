@@ -80,8 +80,7 @@ public sealed partial class SortViewModel
                 return;
             }
 
-            var placement = dated.Select(t => (t.Photo.Path, Before: outbox.Find(t.Photo.Path))).ToList();
-            _lastMove = null;
+            var placement = dated.Select(t => t.Photo.Path).ToList();
             var months = dated.GroupBy(t => t.Folder!, StringComparer.Ordinal).ToList();
             var problems = new List<string>();
             var created = 0;
@@ -110,7 +109,7 @@ public sealed partial class SortViewModel
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
                     {
                         problems.Add($"{month.Key}: the folder could not be created ({ex.Message}); its {paths.Count:N0} photo(s) stay in the Inbox.");
-                        placement.RemoveAll(p => paths.Contains(p.Path, PathUtil.Comparer));
+                        placement.RemoveAll(p => paths.Contains(p, PathUtil.Comparer));
                     }
                 }
             }
@@ -120,7 +119,6 @@ public sealed partial class SortViewModel
                 AddProblem(problem);
             }
 
-            _lastPlacement = placement.Count > 0 ? placement : null; // Undo last move takes them out of the Outbox again
             OutboxChanged();
             if (created > 0)
             {

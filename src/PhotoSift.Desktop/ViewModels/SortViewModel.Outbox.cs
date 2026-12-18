@@ -28,9 +28,6 @@ public sealed partial class SortViewModel
     private readonly IContentHasher _contentHasher;
     private CancellationTokenSource? _uploadRun;
 
-    // The last queuing, to undo: each photo with how it was queued before (null: it was not queued).
-    private List<(string Path, OutboxItem? Before)>? _lastPlacement;
-
     /// <summary>The Outbox row at the top of the tree, below the Inbox.</summary>
     [ObservableProperty]
     public partial SortFolderViewModel? OutboxFolder { get; private set; }
@@ -110,7 +107,6 @@ public sealed partial class SortViewModel
         EmptyOutboxCommand.NotifyCanExecuteChanged();
         ResumeUploadCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanEmptyOutboxShown));
-        UndoCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnIsBusyChanged(bool value) => NotifyOutboxCommands();
@@ -271,8 +267,6 @@ public sealed partial class SortViewModel
 
         var queued = photos.Where(p => !p.IsDriveOnly && !PathUtil.Comparer.Equals(Path.GetDirectoryName(p.Path) ?? string.Empty, PathUtil.Normalize(target.Path)))
             .ToList();
-        _lastPlacement = queued.Select(p => (p.Path, outbox.Find(p.Path))).ToList();
-        _lastMove = null;
         if (target.IsDrive)
         {
             outbox.Place(queued.Select(p => p.Path), DriveStorageRoot!, target.DriveRelative);
@@ -323,8 +317,6 @@ public sealed partial class SortViewModel
             .Where(f => !IsInside(f.FullName, Inbox?.Path, folder.Path))
             .ToList());
         var top = target.DriveRelative.Length == 0 ? folder.Name : $"{target.DriveRelative}/{folder.Name}";
-        _lastPlacement = files.Select(f => (f.FullName, outbox.Find(f.FullName))).ToList();
-        _lastMove = null;
         foreach (var group in files.GroupBy(f => Path.GetDirectoryName(f.FullName)!, PathUtil.Comparer))
         {
             var relative = Path.GetRelativePath(folder.Path, group.Key).Replace(Path.DirectorySeparatorChar, '/');
@@ -364,25 +356,6 @@ public sealed partial class SortViewModel
         folder is not null && !PathUtil.Comparer.Equals(PathUtil.Normalize(folder), PathUtil.Normalize(root)) &&
         PathUtil.IsInFolder(file, folder);
 
-    /// <summary>Undoes the last queuing: the photos are queued as before, or out of the Outbox.</summary>
-    private void UndoPlacement(List<(string Path, OutboxItem? Before)> last)
-    {
-        if (_outbox is not { } outbox)
-        {
-            return;
-        }
-
-        outbox.Restore(last);
-        OutboxChanged();
-        if (Inbox is { } inbox)
-        {
-            inbox.PhotoCount = UnplacedInboxFiles(inbox.Path).Count;
-        }
-
-        PhotosTask = LoadPhotosAsync(SelectedFolder);
-        StatusText = $"Undid queuing {last.Count:N0} photo(s).";
-    }
-
     /// <summary>
     /// Back to Inbox: queued photos are taken out of the Outbox and are in the Inbox again (or just in their folder);
     /// photos in a folder on this computer that are not queued are moved back to the Inbox folder itself.
@@ -394,8 +367,6 @@ public sealed partial class SortViewModel
         var queued = selected.Where(p => p.Placement is { Status: OutboxStatus.Waiting }).ToList();
         if (queued.Count > 0)
         {
-            _lastPlacement = queued.Select(p => (p.Path, p.Placement)).ToList();
-            _lastMove = null;
             _outbox?.Remove(queued.Select(p => p.Path));
             OutboxChanged();
             if (Inbox is { } inbox)
@@ -807,8 +778,6 @@ public sealed partial class SortViewModel
         }
 
         outbox.Remove(moved.Select(m => m.From).Concat(duplicates));
-        _lastMove = moved.Count > 0 ? new MoveReport(moved, problems) : null; // Undo last move puts them back
-        _lastPlacement = null;
         foreach (var problem in problems)
         {
             ReportProblem(NotMoved, problem.Path, problem.Reason, $"{problem.Path}: {problem.Reason}");
@@ -1416,7 +1385,6 @@ public sealed partial class SortViewModel
 
         var count = outbox.Items.Count;
         outbox.Clear();
-        _lastPlacement = null;
         OutboxChanged();
         if (Inbox is { } inbox)
         {

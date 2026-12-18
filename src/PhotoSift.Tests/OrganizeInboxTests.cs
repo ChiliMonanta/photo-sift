@@ -171,25 +171,6 @@ public sealed class OrganizeInboxTests : IDisposable
     }
 
     [UiFact]
-    public async Task Undo_puts_photos_back_in_a_folder_that_went_to_the_trash()
-    {
-        var vm = await OpenAsync();
-        await SelectInboxAsync(vm);
-        foreach (var photo in vm.Photos.Where(p => p.FileName.StartsWith("IMG_", StringComparison.Ordinal)))
-        {
-            photo.IsSelected = true;
-        }
-
-        vm.MoveTarget = Folder(vm, "Trips");
-        await vm.MoveCommand.ExecuteAsync(null);
-        await vm.RunQueueAsync();
-        await vm.UndoCommand.ExecuteAsync(null);
-
-        Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/IMG_1.jpg")));
-        Assert.Equal(4, vm.Inbox!.PhotoCount);
-    }
-
-    [UiFact]
     public async Task Moving_Inbox_photos_to_the_trash_also_trashes_emptied_folders()
     {
         var vm = await OpenAsync();
