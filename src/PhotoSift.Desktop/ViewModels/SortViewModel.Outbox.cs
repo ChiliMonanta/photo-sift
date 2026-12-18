@@ -297,9 +297,10 @@ public sealed partial class SortViewModel
 
         UpdateSelection();
 
-        StatusText = target.IsDrive
-            ? $"Queued {queued.Count:N0} photo(s) for \"{DriveFolderName(target.DriveRelative)}\" in Google Drive. Nothing is uploaded until you run the queue."
-            : $"Queued {queued.Count:N0} photo(s) for \"{target.DisplayPath}\". Nothing is moved until you run the queue.";
+        Report(target.IsDrive
+                ? $"Queued {queued.Count:N0} photo(s) for \"{DriveFolderName(target.DriveRelative)}\" in Google Drive. Nothing is uploaded until you run the queue."
+                : $"Queued {queued.Count:N0} photo(s) for \"{target.DisplayPath}\". Nothing is moved until you run the queue.",
+            queued.Select(p => p.Path));
     }
 
     /// <summary>
@@ -340,8 +341,9 @@ public sealed partial class SortViewModel
             PhotosTask = LoadPhotosAsync(SelectedFolder);
         }
 
-        StatusText = $"Queued \"{folder.Name}\" with {files.Count:N0} photo(s) for \"{DriveFolderName(target.DriveRelative)}\" in Google Drive. " +
-                     "Nothing is uploaded until you run the queue.";
+        Report($"Queued \"{folder.Name}\" with {files.Count:N0} photo(s) for \"{DriveFolderName(target.DriveRelative)}\" in Google Drive. " +
+               "Nothing is uploaded until you run the queue.",
+            files.Select(f => f.FullName));
     }
 
     /// <summary>
@@ -376,7 +378,7 @@ public sealed partial class SortViewModel
 
             PhotosTask = LoadPhotosAsync(SelectedFolder);
             await PhotosTask;
-            StatusText = $"Took {queued.Count:N0} photo(s) out of the Outbox; they are in the Inbox again (or just in their folder).";
+            Report($"Took {queued.Count:N0} photo(s) out of the Outbox; they are in the Inbox again (or just in their folder).", queued.Select(p => p.Path));
             return;
         }
 
@@ -704,7 +706,7 @@ public sealed partial class SortViewModel
         }
         finally
         {
-            FinishRun();
+            FinishRun("Ran the queue");
         }
     }
 
@@ -983,6 +985,7 @@ public sealed partial class SortViewModel
             _run = null;
             failed.Note($"{StatusText} The upload is still paused.");
             IsBusy = false;
+            RecordRun("Resumed the upload", failed);
             ShowRunReport(failed); // before the preparing ends, so the dialog stays open
             IsPreparingUpload = false;
             return;
@@ -1000,7 +1003,7 @@ public sealed partial class SortViewModel
         }
         finally
         {
-            FinishRun();
+            FinishRun("Resumed the upload");
         }
     }
 
@@ -1121,13 +1124,19 @@ public sealed partial class SortViewModel
         IsRunningQueue = true;
     }
 
-    private void FinishRun()
+    private void FinishRun(string what)
     {
         var run = _run ?? new ResultLog();
         _run = null;
+        RecordRun(what, run);
         ShowRunReport(run);
         IsRunningQueue = false;
     }
+
+    /// <summary>A run in the History: its key results and notes, and its log file by file.</summary>
+    private void RecordRun(string what, ResultLog run) =>
+        Record(string.Join(" ", [$"{what}: {run.KeyResults("nothing was moved, uploaded or moved to the trash")}.", .. run.Notes]),
+            run.LogText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     private void ShowRunReport(ResultLog run)
     {
@@ -1331,7 +1340,7 @@ public sealed partial class SortViewModel
             inbox.PhotoCount = UnplacedInboxFiles(inbox.Path).Count;
         }
 
-        StatusText = $"Cleared {uploaded.Count:N0} uploaded photo(s) from the Outbox. They stay on this computer.";
+        Report($"Cleared {uploaded.Count:N0} uploaded photo(s) from the Outbox. They stay on this computer.", uploaded);
         PhotosTask = LoadPhotosAsync(SelectedFolder);
         await PhotosTask;
     }
@@ -1391,7 +1400,7 @@ public sealed partial class SortViewModel
             inbox.PhotoCount = UnplacedInboxFiles(inbox.Path).Count;
         }
 
-        StatusText = $"Emptied the Outbox: {count:N0} photo(s) taken out. Nothing on this computer or in Google Drive was changed.";
+        Report($"Emptied the Outbox: {count:N0} photo(s) taken out. Nothing on this computer or in Google Drive was changed.");
         PhotosTask = LoadPhotosAsync(SelectedFolder);
         await PhotosTask;
         await UpdateDriveStatusAsync();

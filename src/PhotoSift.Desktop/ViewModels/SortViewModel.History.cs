@@ -1,0 +1,70 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.Input;
+
+namespace PhotoSift.Desktop.ViewModels;
+
+/// <summary>
+/// One thing done in Organize, for the History: when, what (as the status line said it), and file by file.
+/// </summary>
+/// <param name="Details">The files (with full paths, and where they went) or folders it was about; may be empty.</param>
+public sealed record HistoryEntry(DateTime Time, string Text, IReadOnlyList<string> Details)
+{
+    public string TimeText => Time.ToString("t", CultureInfo.CurrentCulture);
+
+    public bool HasDetails => Details.Count > 0;
+
+    /// <summary>"Show details (3)": the toggle that shows them, file by file.</summary>
+    public string DetailsHeader => $"Show details ({Details.Count:N0})";
+}
+
+/// <summary>
+/// The History in Organize: what was done since PhotoSift started, newest first (sorting, Back to Inbox, running the
+/// queue, moving to the trash, folders made, renamed, moved or deleted). It only tells; it never changes anything,
+/// and it is not saved: it starts empty each time.
+/// </summary>
+public sealed partial class SortViewModel
+{
+    /// <summary>How many entries the History keeps; the oldest go first.</summary>
+    public const int HistoryLimit = 500;
+
+    public ObservableCollection<HistoryEntry> History { get; } = [];
+
+    public bool HasHistory => History.Count > 0;
+
+    /// <summary>"History (3)": the collapsed line, shown once something was done.</summary>
+    public string HistoryHeader => $"History ({History.Count:N0})";
+
+    /// <summary>Clear on the History line: empties the list (nothing else changes).</summary>
+    [RelayCommand]
+    private void ClearHistory()
+    {
+        History.Clear();
+        OnHistoryChanged();
+    }
+
+    /// <summary>Adds what was just done to the History, at the top.</summary>
+    private void Record(string text, IEnumerable<string>? details = null)
+    {
+        History.Insert(0, new HistoryEntry(DateTime.Now, text, details?.ToList() ?? []));
+        while (History.Count > HistoryLimit)
+        {
+            History.RemoveAt(History.Count - 1);
+        }
+
+        OnHistoryChanged();
+    }
+
+    /// <summary>Sets the status line and adds the same text to the History.</summary>
+    private void Report(string text, IEnumerable<string>? details = null)
+    {
+        StatusText = text;
+        Record(text, details);
+    }
+
+    private void OnHistoryChanged()
+    {
+        OnPropertyChanged(nameof(HasHistory));
+        OnPropertyChanged(nameof(HistoryHeader));
+    }
+}

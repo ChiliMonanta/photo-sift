@@ -253,7 +253,7 @@ public sealed partial class SortViewModel : ObservableObject
                 _outbox?.AddPlannedFolder(DriveStorageRoot!, relative);
                 driveParent.IsExpanded = true;
                 OutboxChanged();
-                StatusText = $"Planned \"{name}\" in Google Drive: it is created there when photos placed in it are uploaded.";
+                Report($"Planned \"{name}\" in Google Drive: it is created there when photos placed in it are uploaded.", [$"Google Drive: {DriveFolderName(relative)}"]);
                 return true;
             }
 
@@ -266,14 +266,14 @@ public sealed partial class SortViewModel : ObservableObject
                 InsertSorted(parent.Children, created);
                 RebuildAllFolders();
                 MoveTarget = created;
-                StatusText = $"Created \"{name}\". Drag photos onto it, or select photos and click Move.";
+                Report($"Created \"{name}\". Drag photos onto it, or select photos and click Move.", [path]);
             }
             else
             {
                 var path = _sorter.RenameFolder(folder.Path, name);
                 EndEdit(folder);
                 await LoadTreeAsync(path, keepStatus: true, renamed: (folder.Path, path));
-                StatusText = $"Renamed \"{folder.Name}\" to \"{name}\".";
+                Report($"Renamed \"{folder.Name}\" to \"{name}\".", [$"{folder.Path} → {path}"]);
             }
 
             return true;
@@ -387,7 +387,7 @@ public sealed partial class SortViewModel : ObservableObject
             _outbox?.RemovePlannedFolders(DriveStorageRoot!, [folder.DriveRelative]);
             SelectedFolder = folder.Parent;
             OutboxChanged();
-            StatusText = $"\"{folder.Name}\" is no longer planned in Google Drive.";
+            Report($"\"{folder.Name}\" is no longer planned in Google Drive.");
             return;
         }
 
@@ -433,11 +433,11 @@ public sealed partial class SortViewModel : ObservableObject
                                                      IsMove(i) && Outbox.LocalFolderOf(i) is var to && (PathUtil.Comparer.Equals(to, PathUtil.Normalize(folder.Path)) || PathUtil.IsInFolder(to, folder.Path)))
                 .Select(i => i.LocalPath).ToList());
             ForgetFavoritesIn(folder.Path);
-            StatusText = $"Moved \"{folder.DisplayPath}\" to the trash.";
+            Report($"Moved \"{folder.DisplayPath}\" to the trash.", [folder.Path]);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            StatusText = $"The folder was not deleted: {ex.Message}";
+            Report($"\"{folder.DisplayPath}\" was not deleted: {ex.Message}", [folder.Path]);
         }
         finally
         {
@@ -754,15 +754,16 @@ public sealed partial class SortViewModel : ObservableObject
                 AddProblem($"{problem.Path}: {problem.Reason}");
             }
 
-            StatusText = (trashed.Count == 1
-                             ? $"Moved \"{photos.First(p => trashed.Contains(p.Path)).FileName}\" to the trash."
-                             : $"Moved {trashed.Count:N0} photos and videos to the trash.") +
-                         (trashed.Count switch { 0 => string.Empty, 1 => " You can restore it from the trash.", _ => " You can restore them from the trash." }) +
-                         (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty);
+            Report((trashed.Count == 1
+                       ? $"Moved \"{photos.First(p => trashed.Contains(p.Path)).FileName}\" to the trash."
+                       : $"Moved {trashed.Count:N0} photos and videos to the trash.") +
+                   (trashed.Count switch { 0 => string.Empty, 1 => " You can restore it from the trash.", _ => " You can restore them from the trash." }) +
+                   (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty),
+                [.. report.Trashed.Select(p => $"To the trash: {p}"), .. report.Problems.Select(p => $"Kept: {p.Path}: {p.Reason}")]);
         }
         catch (Exception ex)
         {
-            StatusText = $"The photos could not be moved to the trash: {ex.Message}";
+            Report($"The photos could not be moved to the trash: {ex.Message}", photos.Select(p => p.Path));
         }
         finally
         {
@@ -895,7 +896,7 @@ public sealed partial class SortViewModel : ObservableObject
 
         if (PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) is { } problem)
         {
-            StatusText = $"\"{folder.Name}\" was not moved: {problem}";
+            Report($"\"{folder.Name}\" was not moved: {problem}", [folder.Path]);
             return;
         }
 
@@ -907,7 +908,7 @@ public sealed partial class SortViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            StatusText = $"\"{folder.Name}\" was not moved: {ex.Message}";
+            Report($"\"{folder.Name}\" was not moved: {ex.Message}", [folder.Path]);
             return;
         }
         finally
@@ -917,7 +918,7 @@ public sealed partial class SortViewModel : ObservableObject
 
         target.IsExpanded = true;
         await LoadTreeAsync(moved, keepStatus: true, renamed: (folder.Path, moved));
-        StatusText = $"Moved \"{folder.Name}\" into \"{target.DisplayPath}\".";
+        Report($"Moved \"{folder.Name}\" into \"{target.DisplayPath}\".", [$"{folder.Path} → {moved}"]);
         FocusTreeRequested?.Invoke();
     }
 
@@ -959,8 +960,9 @@ public sealed partial class SortViewModel : ObservableObject
             target.PhotoCount += report.Moved.Count;
             await TrashEmptiedInboxFoldersAsync(source, report.Moved.Select(m => m.From));
             ShowProblems(report);
-            StatusText = $"Moved {report.Moved.Count:N0} photo(s) to \"{target.DisplayPath}\"." +
-                         (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty);
+            Report($"Moved {report.Moved.Count:N0} photo(s) to \"{target.DisplayPath}\"." +
+                   (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty),
+                [.. report.Moved.Select(m => $"{m.From} → {m.To}"), .. report.Problems.Select(p => $"Not moved: {p.Path}: {p.Reason}")]);
         }
         finally
         {

@@ -152,10 +152,11 @@ public sealed partial class SortViewModel
 
             var queued = placement.Count;
             var where = root.IsDrive ? $"\"{DriveFolderName(root.DriveRelative)}\" in Google Drive" : $"\"{root.Name}\"";
-            StatusText = $"Queued {queued:N0} photo(s) into {months.Count:N0} month folder(s) in {where}. " +
-                         (root.IsDrive ? "Nothing is uploaded until you run the queue." : "Nothing is moved until you run the queue.") +
-                         (undated > 0 ? $" {undated:N0} photo(s) have no capture date and stay in the Inbox, selected (see Problems); sort them by hand." : string.Empty) +
-                         (problems.Count > 0 ? " Some month folders could not be created; see Problems." : string.Empty);
+            Report($"Queued {queued:N0} photo(s) into {months.Count:N0} month folder(s) in {where}. " +
+                   (root.IsDrive ? "Nothing is uploaded until you run the queue." : "Nothing is moved until you run the queue.") +
+                   (undated > 0 ? $" {undated:N0} photo(s) have no capture date and stay in the Inbox, selected (see Problems); sort them by hand." : string.Empty) +
+                   (problems.Count > 0 ? " Some month folders could not be created; see Problems." : string.Empty),
+                [.. placement, .. problems]);
         }
         finally
         {

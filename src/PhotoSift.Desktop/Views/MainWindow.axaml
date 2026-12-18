@@ -75,6 +75,20 @@
         </DataTemplate>
       </Setter>
     </Style>
+    <!-- Organize's History: "Show details (3)" as a small link-like toggle, not a box -->
+    <Style Selector="ToggleButton.historyDetails">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlHighlightAccentBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="ToggleButton.historyDetails:checked /template/ ContentPresenter, ToggleButton.historyDetails:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource SystemControlHighlightAccentBrush}" />
+    </Style>
     <!-- A video's play button in Organize's grid: darker and a little larger under the pointer, a hand cursor -->
     <Style Selector="Border.playButton">
       <Setter Property="Background" Value="#B0000000" />
@@ -627,6 +641,33 @@
                 </DockPanel>
               </Expander.Header>
               <ListBox Classes="compact problems" ItemsSource="{Binding Problems}" MaxHeight="160" />
+            </Expander>
+            <Expander x:Name="OrganizeHistory" HorizontalAlignment="Stretch" IsVisible="{Binding HasHistory}" IsExpanded="False"
+                      ToolTip.Tip="What was done since PhotoSift started, newest first. It only tells; nothing here can change your files. Click to show; Clear empties the list.">
+              <Expander.Header>
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="Clear" Command="{Binding ClearHistoryCommand}" Padding="8,0" Margin="8,0,0,0"
+                          ToolTip.Tip="Empties the list. Nothing else changes." />
+                  <TextBlock Text="{Binding HistoryHeader}" VerticalAlignment="Center" />
+                </DockPanel>
+              </Expander.Header>
+              <ScrollViewer MaxHeight="200" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding History}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:HistoryEntry">
+                      <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,1">
+                        <TextBlock Classes="muted" Text="{Binding TimeText}" Margin="0,0,10,0" VerticalAlignment="Top" />
+                        <SelectableTextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" />
+                        <ToggleButton x:Name="DetailsToggle" Grid.Column="2" IsVisible="{Binding HasDetails}" Content="{Binding DetailsHeader}"
+                                      Classes="historyDetails" Margin="10,0,0,0" VerticalAlignment="Top"
+                                      ToolTip.Tip="File by file, with full paths. Select a line and press Ctrl+C to copy it." />
+                        <ListBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="compact problems" ItemsSource="{Binding Details}"
+                                 MaxHeight="160" Margin="0,4,0,4" IsVisible="{Binding #DetailsToggle.IsChecked}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
             </Expander>
           </StackPanel>
 
