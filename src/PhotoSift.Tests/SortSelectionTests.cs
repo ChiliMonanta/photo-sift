@@ -143,6 +143,11 @@ public sealed class SortSelectionTests : IDisposable
         Assert.Equal("Inbox (6)", _vm.SelectedFolder!.Label);
         Assert.Equal("Moved 2 photos and videos to the trash. You can restore them from the trash.", _vm.StatusText);
         Assert.Equal("IMG_4.jpg", _vm.FocusedPhoto?.FileName); // the focus stays at the same place
+
+        // The History says which files went to the trash, with where they were.
+        var entry = Assert.Single(_vm.History);
+        Assert.Equal(_vm.StatusText, entry.Text);
+        Assert.Equal([$"To the trash: {_temp.PathOf("Photos/Inbox/IMG_2.jpg")}", $"To the trash: {_temp.PathOf("Photos/Inbox/IMG_3.jpg")}"], entry.Details.Order());
     }
 
     [UiFact]

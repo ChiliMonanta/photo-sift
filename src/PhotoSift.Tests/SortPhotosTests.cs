@@ -243,6 +243,39 @@ public sealed class SortViewModelTests : IDisposable
         Assert.Equal(["IMG_2.jpg"], vm.Photos.Select(p => p.FileName));
         Assert.Equal(2, Folder(vm, "Photos/Trips/Rome").PhotoCount);
         Assert.Equal("Moved 2 photo(s) into their folders.", vm.StatusText);
+
+        // The History tells what was done, newest first, file by file with full paths.
+        Assert.Equal(
+            [
+                "Ran the queue: Moved 2.",
+                "Queued 2 photo(s) for \"Photos/Trips/Rome\". Nothing is moved until you run the queue.",
+                "Created \"Rome\". Drag photos onto it, or select photos and click Move.",
+            ],
+            vm.History.Select(h => h.Text));
+        Assert.Contains($"Moved: {_temp.PathOf("Photos/Inbox/IMG_1.jpg")} → {_temp.PathOf("Photos/Trips/Rome/IMG_1.jpg")}", vm.History[0].Details);
+        Assert.Equal([_temp.PathOf("Photos/Inbox/IMG_1.jpg"), _temp.PathOf("Photos/Inbox/VID_1.mp4")], vm.History[1].Details.Order());
+        Assert.Equal([rome.Path], vm.History[2].Details);
+    }
+
+    [UiFact]
+    public async Task The_History_starts_empty_and_Clear_empties_it_without_changing_anything()
+    {
+        var vm = await OpenAsync();
+        Assert.False(vm.HasHistory);
+
+        await SelectFolderAsync(vm, Folder(vm, "Photos/Inbox"));
+        vm.Photos[0].IsSelected = true;
+        vm.MoveTarget = Folder(vm, "Photos/Trips");
+        await vm.MoveCommand.ExecuteAsync(null);
+        Assert.True(vm.HasHistory);
+        Assert.Equal("History (1)", vm.HistoryHeader);
+
+        vm.ClearHistoryCommand.Execute(null);
+
+        Assert.False(vm.HasHistory);
+        Assert.Empty(vm.History);
+        Assert.Equal(2, vm.Photos.Count); // the photo is still queued
+        Assert.True(vm.ReviewUploadCommand.CanExecute(null));
     }
 
     [UiFact]
