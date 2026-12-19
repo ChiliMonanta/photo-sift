@@ -26,9 +26,9 @@ PhotoSift finds files that are exactly the same, whatever their name, across you
 
 ### 3 · Organize and back up
 
-Drag photos from the Inbox onto folders on your computer or in Google Drive, or send them to a favorite with **Ctrl+1…9**. They wait in the **Outbox** until you run the queue: one review, then everything is moved and uploaded, each upload checked against the original. Uploaded photos can leave your computer to free space.
+Drag photos from the Inbox onto folders on your computer or in Google Drive, or send them to a favorite with **Ctrl+1…9**. They wait in the **Outbox** until you run the queue: one question, then it runs to the end by itself, step by step, each upload checked against the original. Uploaded photos can leave your computer to free space.
 
-![The review before anything is moved or uploaded](docs/images/organize-run-queue.png)
+![The one question before anything is moved or uploaded](docs/images/organize-run-queue.png)
 
 ## Safe by design
 

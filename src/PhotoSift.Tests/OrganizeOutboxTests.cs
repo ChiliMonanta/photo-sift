@@ -387,7 +387,9 @@ public sealed class OrganizeOutboxTests : IDisposable
         await vm.ReviewUploadCommand.ExecuteAsync(null);
         Assert.Contains(vm.ReviewFolders, f => f.StartsWith("Move to Photos/2024/Summer (this computer) · 1 photo(s)"));
         Assert.Contains(vm.ReviewFolders, f => f.StartsWith("Upload to 2024 / Summer (Google Drive) · 1 photo(s)"));
-        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("On this computer: the photos to move are moved into their folders first. After the upload, each of"));
+        Assert.Matches(@"^Move 1 photo\(s\) on this computer, and upload 1 \(\d+ KB\) to My Drive/Photos\?$", vm.ReviewTitle);
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("1 photo(s) are moved into their folders on this computer."));
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("Up to 1 uploaded photo(s) then go to the trash on this computer"));
         Assert.True(File.Exists(_temp.PathOf("Inbox/Camera/same-as-beach.jpg"))); // nothing before Run
 
         await vm.StartUploadCommand.ExecuteAsync(null);
@@ -474,8 +476,14 @@ public sealed class OrganizeOutboxTests : IDisposable
         await run;
 
         Assert.False(vm.IsRunningQueue);
-        Assert.True(vm.IsShowingRunReport);
+        Assert.False(vm.IsShowingRunReport); // all went well: the result closes by itself
+        Assert.False(vm.IsRunDialogVisible);
+        Assert.Equal("The queue ran", vm.RunReportTitle);
         Assert.Equal("Moved 1 · Uploaded 1 · Moved to the trash 1", vm.RunReportSummary); // the key results, no file names
+        Assert.Equal([RunStepKind.Check, RunStepKind.Move, RunStepKind.Upload, RunStepKind.Trash, RunStepKind.Read], vm.RunSteps.Select(s => s.Kind));
+        Assert.All(vm.RunSteps, s => Assert.Equal(RunStepState.Done, s.State));
+        Assert.Equal(["2 checked", "1 moved", "1 uploaded", "1 moved to the trash", ""], vm.RunSteps.Select(s => s.Detail.Split(" · ")[0]));
+        Assert.Contains("Ran the queue: Moved 1 · Uploaded 1 · Moved to the trash 1.", vm.History[0].Text);
         Assert.Empty(vm.RunReportProblems);
         Assert.False(vm.CanShowOutboxFromReport); // nothing left in the Outbox to show
         // Copy log: file by file, with full paths
@@ -483,8 +491,57 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.Contains($"Uploaded: {Fresh} → ", vm.RunReportLog);
         Assert.Contains($"Moved to the trash on this computer: {Fresh}", vm.RunReportLog);
 
-        vm.CloseRunReportCommand.Execute(null);
+    }
+
+    [UiFact]
+    public async Task Run_queue_asks_once_at_once_and_Cancel_runs_nothing()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+
+        var listings = _api.FileListings;
+
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsReviewingUpload);
+        Assert.Empty(_api.StartedUploads);
+        Assert.Equal(listings, _api.FileListings); // nothing read from Drive yet: the counts are the Outbox's
+        Assert.StartsWith("Upload 1 (", vm.ReviewTitle);
+        Assert.Equal("Show the folders (1)", vm.ReviewFoldersHeader);
+        Assert.False(vm.ReviewUploadCommand.CanExecute(null)); // asked once
+
+        vm.CancelUploadCommand.Execute(null);
+
         Assert.False(vm.IsRunDialogVisible);
+        Assert.Equal("Canceled. Nothing was moved or sent.", vm.StatusText);
+        Assert.True(File.Exists(Fresh));
+        Assert.True(vm.HasQueued);
+        Assert.True(vm.ReviewUploadCommand.CanExecute(null));
+    }
+
+    [UiFact]
+    public async Task Stop_while_checking_moves_and_sends_nothing()
+    {
+        var vm = await OpenAsync();
+        await PlaceFreshAsync(vm, "Summer");
+        await vm.ReviewUploadCommand.ExecuteAsync(null);
+        var hold = new TaskCompletionSource();
+        _api.DuringListing = _ => hold.Task; // the check waits on Drive until Stop
+
+        var run = vm.StartUploadCommand.ExecuteAsync(null);
+        Assert.Equal(RunStepState.Active, vm.RunSteps[0].State); // the checks run first, in the dialog
+        Assert.Equal("Step 1 of 4 · 3 left after this", vm.RunStepCounter);
+        Assert.Equal("Stop", vm.RunStopText);
+        vm.CancelUploadCommand.Execute(null);
+        hold.SetResult();
+        await run;
+
+        Assert.Empty(_api.StartedUploads);
+        Assert.True(File.Exists(Fresh));
+        Assert.Contains(vm.RunReportNotes, n => n.StartsWith("Stopped while checking: nothing was moved or sent"));
+        Assert.Equal([RunStepState.Warning, RunStepState.NotStarted, RunStepState.NotStarted, RunStepState.NotStarted], vm.RunSteps.Select(s => s.State));
+        Assert.True(vm.IsShowingRunReport);
+        Assert.True(vm.HasQueued); // Run queue again continues it
     }
 
     [UiFact]
@@ -496,16 +553,27 @@ public sealed class OrganizeOutboxTests : IDisposable
         await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == Fresh)]);
         await vm.ReviewUploadCommand.ExecuteAsync(null);
 
-        var run = vm.StartUploadCommand.ExecuteAsync(null);
-        Assert.Equal("Stop", vm.RunStopText);
-        Assert.True(vm.CancelUploadCommand.CanExecute(null));
-        vm.CancelUploadCommand.Execute(null);
-        await run;
+        var stopped = false;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (!stopped && e.PropertyName == nameof(vm.RunStepText) && vm.RunStepText.StartsWith("Moving 1 photo(s)"))
+            {
+                stopped = true;
+                Assert.Equal("Stop", vm.RunStopText);
+                Assert.True(vm.CancelUploadCommand.CanExecute(null));
+                vm.CancelUploadCommand.Execute(null); // Stop as the move starts
+            }
+        };
+        await vm.StartUploadCommand.ExecuteAsync(null);
 
         Assert.Null(_api.Find("fresh.jpg"));
         Assert.True(File.Exists(Fresh)); // not uploaded, so not moved to the trash either
         Assert.DoesNotContain(Fresh, _trash.Trashed);
         Assert.Contains(vm.RunReportNotes, n => n.StartsWith("Stopped: 1 photo(s) were not uploaded; they are still waiting in the Outbox."));
+        Assert.True(vm.IsShowingRunReport); // stopped: the result stays open
+        Assert.Equal("The queue stopped before the end", vm.RunReportTitle);
+        Assert.Equal([RunStepState.Done, RunStepState.Warning, RunStepState.NotStarted, RunStepState.NotStarted, RunStepState.Done],
+            vm.RunSteps.Select(s => s.State));
         Assert.True(vm.CanShowOutboxFromReport);
         vm.ShowOutboxFromReportCommand.Execute(null);
         Assert.False(vm.IsRunDialogVisible);
@@ -548,8 +616,8 @@ public sealed class OrganizeOutboxTests : IDisposable
 
         await PlaceFreshAsync(vm, "2025");
         await vm.ReviewUploadCommand.ExecuteAsync(null);
-        Assert.Contains(vm.ReviewNotes, n => n.Contains("created in Google Drive: 2025"));
         await vm.StartUploadCommand.ExecuteAsync(null);
+        Assert.Contains(vm.RunReportInfos, n => n.Contains("created in Google Drive: 2025"));
 
         Assert.Equal("My Drive/Photos/2025/fresh.jpg", _api.PathOf(_api.Find("fresh.jpg")!.Id));
         Assert.False(DriveFolder(vm, "2025").IsPlanned);
@@ -728,7 +796,8 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.True(vm.IsReviewingUpload);
         Assert.Empty(_api.StartedUploads);
         Assert.Contains(vm.ReviewFolders, f => f.StartsWith("Upload to 2024 / Summer (Google Drive) · 1 photo(s)"));
-        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("On this computer: after the upload, each of the 1 photo(s) Google Drive confirms is moved to the trash"));
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("Up to 1 uploaded photo(s) then go to the trash on this computer: each only when Google Drive confirms it"));
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("Nothing in Google Drive is changed or deleted."));
 
         await vm.StartUploadCommand.ExecuteAsync(null);
 
@@ -796,7 +865,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         var trip = vm.Photos.Single(p => p.FileName == "IMG_9.jpg");
         await vm.DropAsync(DriveFolder(vm, "Summer"), [trip]);
         await vm.ReviewUploadCommand.ExecuteAsync(null);
-        Assert.Contains(vm.ReviewNotes, n => n.Contains("each of the 2 photo(s) Google Drive confirms is moved to the trash")); // said before Run
+        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("Up to 2 uploaded photo(s) then go to the trash")); // said before Run
         Assert.True(File.Exists(Fresh));
 
         await vm.StartUploadCommand.ExecuteAsync(null);
@@ -860,8 +929,9 @@ public sealed class OrganizeOutboxTests : IDisposable
         await vm.DropAsync(LocalFolder(vm, "Summer"), [vm.Photos.Single(p => p.FileName == "beach.jpg")]);
 
         await vm.ReviewUploadCommand.ExecuteAsync(null);
-        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("1 photo(s) are not moved: their folder on this computer has a file with the same name and the same contents."));
+        Assert.Contains(vm.ReviewNotes, n => n.Contains("One whose folder already has a file with the same name and contents goes to the trash instead"));
         await vm.StartUploadCommand.ExecuteAsync(null);
+        Assert.Contains(vm.RunReportInfos, n => n.StartsWith("1 photo(s) were not moved: their folder on this computer has a file with the same name and the same contents."));
 
         Assert.Contains(_temp.PathOf("Inbox/Camera/beach.jpg"), _trash.Trashed);
         Assert.False(File.Exists(_temp.PathOf("Photos/2024/Summer/beach (2).jpg"))); // no copy made
@@ -931,9 +1001,11 @@ public sealed class OrganizeOutboxTests : IDisposable
         await SelectAsync(vm, vm.Inbox!);
         await vm.DropAsync(DriveFolder(vm, "Summer"), [vm.Photos.Single(p => p.Path == same)]); // beach.jpg is there
         await vm.ReviewUploadCommand.ExecuteAsync(null);
-        Assert.Contains(vm.ReviewNotes, n => n.StartsWith("1 photo(s) are skipped: Google Drive already has the same photo in the folder they were placed in."));
 
         await vm.StartUploadCommand.ExecuteAsync(null);
+
+        Assert.Contains(vm.RunReportInfos, n => n.StartsWith("1 photo(s) were skipped: Google Drive already has the same photo in the folder they were placed in."));
+        Assert.Equal("nothing to upload: Google Drive has them", vm.RunSteps.Single(s => s.Kind == RunStepKind.Upload).Detail.Split(" · ")[0]);
 
         Assert.Empty(_api.StartedUploads); // nothing sent
         Assert.False(File.Exists(same), vm.StatusText + " | " + string.Join(" | ", vm.Problems));

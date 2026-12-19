@@ -10,6 +10,39 @@
         Width="1100" Height="760" MinWidth="720" MinHeight="480">
 
   <Window.Styles>
+    <!-- The run dialog's steps: the one running is highlighted, the finished ones are quieter -->
+    <Style Selector="Border.runStep">
+      <Setter Property="Padding" Value="10,7" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Margin" Value="0,0,0,2" />
+    </Style>
+    <Style Selector="Border.runStep.active">
+      <Setter Property="Background">
+        <SolidColorBrush Color="{DynamicResource SystemAccentColor}" Opacity="0.1" />
+      </Setter>
+      <Setter Property="Padding" Value="10,10,10,12" />
+    </Style>
+    <Style Selector="Border.runStep.quiet TextBlock.stepTitle">
+      <Setter Property="Opacity" Value="0.75" />
+    </Style>
+    <Style Selector="TextBlock.stepTitle.active">
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Path.runSpinner">
+      <Setter Property="RenderTransform">
+        <RotateTransform />
+      </Setter>
+      <Style.Animations>
+        <Animation Duration="0:0:0.9" IterationCount="INFINITE">
+          <KeyFrame Cue="0%">
+            <Setter Property="RotateTransform.Angle" Value="0" />
+          </KeyFrame>
+          <KeyFrame Cue="100%">
+            <Setter Property="RotateTransform.Angle" Value="360" />
+          </KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
     <!-- The divider between Organize's folders and photos: a thin grip that shows under the pointer and while dragged -->
     <Style Selector="GridSplitter.treeSplitter">
       <Setter Property="Background" Value="Transparent" />
@@ -630,14 +663,14 @@
                   <TextBlock Classes="muted" Text="{Binding DriveStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                 </StackPanel>
                 <!-- Photos in the queue (the Outbox): sorting only queues them, so the tab says so until the queue runs.
-                     The review, the run and its result are in a dialog (at the end of this file). -->
+                     The question, the run and its result are in a dialog (at the end of this file). -->
                 <Border Background="#33FFA500" CornerRadius="4" Padding="8" Margin="0,4,0,0" IsVisible="{Binding HasQueued}">
                   <DockPanel>
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="8" Margin="0,0,12,0" VerticalAlignment="Center">
-                      <!-- A paused (or cut-off) upload: continues without a new review, also after a restart -->
+                      <!-- A paused (or cut-off) upload: continues without asking again, also after a restart -->
                       <Button Content="{Binding ResumeUploadText}" Command="{Binding ResumeUploadCommand}" Classes="accent"
                               IsVisible="{Binding HasPausedUpload}"
-                              ToolTip.Tip="Continues the paused upload: the photos approved in its review. Photos being sent continue where they stopped." />
+                              ToolTip.Tip="Continues the paused upload: the photos approved when the queue was run. Photos being sent continue where they stopped." />
                       <Button x:Name="OrganizeUploadButton" Content="{Binding UploadButtonText}" Command="{Binding ReviewUploadCommand}"
                               Classes.accent="{Binding !HasPausedUpload}"
                               ToolTip.Tip="Shows what will be moved and uploaded first; nothing moves and nothing is sent before Run there." />
@@ -1162,54 +1195,57 @@
       </Border>
     </Border>
 
-    <!-- Organize: running the queue. Preparing, the review (Run is the only way anything is moved or sent),
-         the run with its progress and Stop or Pause (the rest of the window is locked), and the result with its log -->
+    <!-- Organize: running the queue. One question (Run is the confirmation; nothing runs before it), then the run to the
+         end in the same dialog: every step listed, the ones done with what they did, the one running with its progress,
+         and the ones to come; Stop (Pause while uploading). Then the result, which closes by itself when all went well -->
     <Border Background="#99000000" IsVisible="{Binding Sort.IsRunDialogVisible, FallbackValue=False}">
-      <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8" Padding="20"
-              MaxWidth="900" Margin="40" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8" Padding="24,20"
+              Width="660" Margin="40" HorizontalAlignment="Center" VerticalAlignment="Center">
         <Panel DataContext="{Binding Sort}" x:DataType="vm:SortViewModel">
-          <StackPanel IsVisible="{Binding IsPreparingUpload}" Spacing="10" MinWidth="420">
-            <TextBlock Classes="heading" Text="Preparing the queue" />
-            <TextBlock Text="{Binding UploadProgressText}" TextWrapping="Wrap" />
-            <ProgressBar IsIndeterminate="True" />
-            <Button x:Name="CancelPrepareButton" Content="Cancel" Command="{Binding CancelUploadCommand}" HorizontalAlignment="Right"
-                    ToolTip.Tip="Stops preparing. Nothing was moved or sent." />
-          </StackPanel>
-
-          <DockPanel IsVisible="{Binding IsReviewingUpload}">
-            <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,12">
-              <TextBlock Classes="heading" Text="Run the queue?" />
-              <TextBlock Text="{Binding ReviewTitle}" TextWrapping="Wrap" FontWeight="SemiBold" />
-            </StackPanel>
-            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,12,0,0">
-              <Button x:Name="CancelReviewButton" Content="Cancel" Command="{Binding CancelUploadCommand}" />
-              <Button x:Name="StartUploadButton" Content="Run" Command="{Binding StartUploadCommand}" Classes="accent" />
-            </StackPanel>
-            <ItemsControl DockPanel.Dock="Bottom" ItemsSource="{Binding ReviewNotes}" Margin="0,12,0,0">
+          <!-- The question, with the counts from the Outbox -->
+          <StackPanel IsVisible="{Binding IsReviewingUpload}" Spacing="12">
+            <TextBlock Classes="heading" Text="Run the queue?" />
+            <TextBlock Text="{Binding ReviewTitle}" TextWrapping="Wrap" FontWeight="SemiBold" />
+            <ItemsControl ItemsSource="{Binding ReviewNotes}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="x:String">
-                  <TextBlock Text="{Binding}" TextWrapping="Wrap" Classes="muted" Margin="0,0,0,4" />
+                  <DockPanel Margin="0,0,0,6">
+                    <TextBlock DockPanel.Dock="Left" Text="•" Margin="2,0,10,0" />
+                    <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                  </DockPanel>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <ListBox Classes="compact" ItemsSource="{Binding ReviewFolders}" MaxHeight="320" />
-          </DockPanel>
-
-          <StackPanel IsVisible="{Binding IsRunningQueue}" Spacing="10" MinWidth="480">
-            <TextBlock Classes="heading" Text="Running the queue" />
-            <TextBlock Text="{Binding RunStepText}" TextWrapping="Wrap" FontWeight="SemiBold" />
-            <ProgressBar Minimum="0" Maximum="{Binding UploadProgressMaximum}" Value="{Binding UploadProgressValue}"
-                         IsIndeterminate="{Binding IsRunProgressIndeterminate}" />
-            <TextBlock Classes="muted" Text="{Binding UploadProgressText}" TextWrapping="Wrap" />
-            <TextBlock Classes="muted" FontSize="12" Text="{Binding UploadCurrentFile}" TextTrimming="CharacterEllipsis" />
-            <Button x:Name="StopRunButton" Content="{Binding RunStopText}" Command="{Binding CancelUploadCommand}" HorizontalAlignment="Right"
-                    ToolTip.Tip="Stop: stops after the current photo; photos not handled stay in the Outbox. Pause (while uploading): Resume upload continues, also after closing PhotoSift." />
+            <Expander Header="{Binding ReviewFoldersHeader}" HorizontalAlignment="Stretch">
+              <ListBox Classes="compact" ItemsSource="{Binding ReviewFolders}" MaxHeight="240" />
+            </Expander>
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+              <Button x:Name="CancelReviewButton" Content="Cancel" Command="{Binding CancelUploadCommand}" IsCancel="True"
+                      ToolTip.Tip="Nothing is moved or sent; the photos stay in the Outbox" />
+              <Button x:Name="StartUploadButton" Content="Run" Command="{Binding StartUploadCommand}" Classes="accent" IsDefault="True"
+                      ToolTip.Tip="Runs the queue to the end: checks the photos, moves and uploads them, then moves the uploaded ones on this computer to the trash" />
+            </StackPanel>
           </StackPanel>
 
-          <!-- The result: the key results, notes (paused, stopped) and the problems by kind; every photo only in Copy log -->
-          <DockPanel IsVisible="{Binding IsShowingRunReport}" MinWidth="480">
-            <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,12">
-              <TextBlock Classes="heading" Text="Queue result" />
+          <!-- The run and its result: every step of the run -->
+          <DockPanel IsVisible="{Binding !IsReviewingUpload}">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+              <TextBlock DockPanel.Dock="Right" Classes="muted" Text="{Binding RunStepCounter}" VerticalAlignment="Center" Margin="12,0,0,0" />
+              <Panel>
+                <TextBlock Classes="heading" Text="Running the queue" IsVisible="{Binding IsRunningQueue}" />
+                <TextBlock Classes="heading" Text="{Binding RunReportTitle}" IsVisible="{Binding !IsRunningQueue}" TextWrapping="Wrap" />
+              </Panel>
+            </DockPanel>
+
+            <!-- Running: what happens now, and Stop or Pause -->
+            <DockPanel DockPanel.Dock="Bottom" IsVisible="{Binding IsRunningQueue}" Margin="0,14,0,0">
+              <Button x:Name="StopRunButton" DockPanel.Dock="Right" Content="{Binding RunStopText}" Command="{Binding CancelUploadCommand}"
+                      ToolTip.Tip="{Binding RunStopTip}" Margin="12,0,0,0" />
+              <TextBlock Classes="muted" Text="{Binding RunFooterText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
+
+            <!-- The result: the key results, notes (paused, stopped), the problems by kind, what the checks found -->
+            <StackPanel DockPanel.Dock="Bottom" IsVisible="{Binding IsShowingRunReport}" Spacing="8" Margin="0,14,0,0">
               <TextBlock Text="{Binding RunReportSummary}" TextWrapping="Wrap" FontWeight="SemiBold" />
               <ItemsControl ItemsSource="{Binding RunReportNotes}">
                 <ItemsControl.ItemTemplate>
@@ -1218,17 +1254,78 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+              <ScrollViewer MaxHeight="300">
+                <StackPanel Spacing="6">
+                  <ItemsControl ItemsSource="{Binding RunReportProblems}" ItemTemplate="{StaticResource ProblemGroupTemplate}" />
+                  <ItemsControl ItemsSource="{Binding RunReportInfos}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="x:String">
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" Classes="muted" Margin="0,0,0,4" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </ScrollViewer>
+              <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">
+                <Button Content="Show the Outbox" Command="{Binding ShowOutboxFromReportCommand}" IsVisible="{Binding CanShowOutboxFromReport}"
+                        ToolTip.Tip="Closes this and opens the Outbox, where the photos named here are" />
+                <Button Content="Copy log" Tag="runLog" Click="OnCopyLogClick"
+                        ToolTip.Tip="Copies every photo, with its full path and what happened to it, to the clipboard" />
+                <Button x:Name="CloseRunReportButton" Content="Close" Command="{Binding CloseRunReportCommand}" Classes="accent" />
+              </StackPanel>
             </StackPanel>
-            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">
-              <Button Content="Show the Outbox" Command="{Binding ShowOutboxFromReportCommand}" IsVisible="{Binding CanShowOutboxFromReport}"
-                      ToolTip.Tip="Closes this and opens the Outbox, where the photos named here are" />
-              <Button Content="Copy log" Tag="runLog" Click="OnCopyLogClick"
-                      ToolTip.Tip="Copies every photo, with its full path and what happened to it, to the clipboard" />
-              <Button x:Name="CloseRunReportButton" Content="Close" Command="{Binding CloseRunReportCommand}" />
-            </StackPanel>
-            <ScrollViewer MaxHeight="420">
-              <ItemsControl ItemsSource="{Binding RunReportProblems}" ItemTemplate="{StaticResource ProblemGroupTemplate}" />
-            </ScrollViewer>
+
+            <!-- The steps -->
+            <ItemsControl ItemsSource="{Binding RunSteps}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:RunStepViewModel">
+                  <Border Classes="runStep" Classes.active="{Binding IsActive}" Classes.quiet="{Binding IsFinished}">
+                    <StackPanel Spacing="6">
+                      <DockPanel>
+                        <Panel DockPanel.Dock="Left" Width="20" Height="20" Margin="0,0,12,0" VerticalAlignment="Top">
+                          <!-- To come: its number -->
+                          <Panel IsVisible="{Binding IsWaiting}">
+                            <Ellipse Stroke="{DynamicResource SystemControlForegroundBaseMediumBrush}" StrokeThickness="1.5" />
+                            <TextBlock Text="{Binding Number}" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                          </Panel>
+                          <!-- Running: a circle that turns -->
+                          <Panel IsVisible="{Binding IsActive}">
+                            <Ellipse Stroke="{DynamicResource SystemControlHighlightListAccentMediumBrush}" StrokeThickness="2.5" Margin="1" />
+                            <Path Classes="runSpinner" Width="20" Height="20" Data="M10,2 A8,8 0 0 1 18,10" StrokeThickness="2.5" StrokeLineCap="Round"
+                                  Stroke="{DynamicResource SystemControlHighlightAccentBrush}" />
+                          </Panel>
+                          <!-- Done -->
+                          <Panel IsVisible="{Binding IsDone}">
+                            <Ellipse Fill="#0F7B0F" />
+                            <Path Data="M5.5,10.3 L8.5,13.3 L14.5,7" Stroke="White" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                          </Panel>
+                          <!-- Done with problems, or stopped -->
+                          <Panel IsVisible="{Binding IsWarning}">
+                            <Path Data="M10,1.8 L19,18 L1,18 Z" Fill="#C75300" />
+                            <Path Data="M10,7.5 L10,12.5" Stroke="White" StrokeThickness="2" StrokeLineCap="Round" />
+                            <Ellipse Width="2.2" Height="2.2" Fill="White" Margin="0,8.4,0,0" />
+                          </Panel>
+                          <!-- Not started (the run stopped before it) -->
+                          <Panel IsVisible="{Binding IsNotStarted}">
+                            <Ellipse Stroke="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" StrokeThickness="1.5" StrokeDashArray="2,2" />
+                            <TextBlock Text="–" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                          </Panel>
+                        </Panel>
+                        <TextBlock DockPanel.Dock="Right" Classes="muted" FontSize="13" Text="{Binding Detail}" VerticalAlignment="Center"
+                                   TextAlignment="Right" MaxWidth="220" TextWrapping="Wrap" Margin="12,0,0,0" />
+                        <TextBlock Classes="stepTitle" Classes.active="{Binding IsActive}" Text="{Binding Title}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <!-- The step running now: a bar (or one that moves when there is no count) and a text that changes -->
+                      <StackPanel IsVisible="{Binding IsActive}" Margin="32,0,0,0" Spacing="4">
+                        <ProgressBar Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}" IsIndeterminate="{Binding IsIndeterminate}" />
+                        <TextBlock Classes="muted" FontSize="13" Text="{Binding ProgressText}" IsVisible="{Binding HasProgressText}" TextWrapping="Wrap" />
+                        <TextBlock Classes="muted" FontSize="12" Text="{Binding CurrentFile}" IsVisible="{Binding HasCurrentFile}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
           </DockPanel>
         </Panel>
       </Border>
@@ -1262,7 +1359,7 @@
             <Button Content="Close PhotoSift" Command="{Binding CloseAnywayCommand}"
                     ToolTip.Tip="Closes PhotoSift. The photos stay in the Outbox; nothing is moved or uploaded." />
             <Button x:Name="RunQueueBeforeClosingButton" Content="Run the queue now" Command="{Binding RunQueueBeforeClosingCommand}" Classes="accent"
-                    ToolTip.Tip="Opens the queue's review; nothing moves and nothing is sent before Run there" />
+                    ToolTip.Tip="Asks first whether to run the queue; nothing moves and nothing is sent before Run there" />
           </StackPanel>
         </StackPanel>
       </Border>

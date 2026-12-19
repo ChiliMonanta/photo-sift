@@ -22,6 +22,30 @@ public sealed class ResultLogTests
     }
 
     [Fact]
+    public void Infos_are_shown_and_logged_but_leave_the_result_clean_while_notes_and_problems_do_not()
+    {
+        var log = new ResultLog();
+        log.Info("These folders are created in Google Drive: 2025.");
+
+        Assert.True(log.IsClean); // closes by itself
+        Assert.Equal(["These folders are created in Google Drive: 2025."], log.Infos);
+        Assert.Contains("These folders are created in Google Drive: 2025.", log.LogText);
+
+        log.Note("Paused: 3 photo(s) are not uploaded yet.");
+        Assert.False(log.IsClean);
+        var problem = new ResultLog();
+        problem.Problem(Kept, @"C:\Inbox\x.jpg", "Changed since the upload");
+        Assert.False(problem.IsClean);
+    }
+
+    [Theory]
+    [InlineData(42, "0:42")]
+    [InlineData(725, "12:05")]
+    [InlineData(3725, "1:02:05")]
+    public void A_steps_time_reads_as_minutes_and_seconds(int seconds, string expected) =>
+        Assert.Equal(expected, RunStepViewModel.Duration(TimeSpan.FromSeconds(seconds)));
+
+    [Fact]
     public void Problems_are_grouped_by_kind_with_the_most_common_reasons_and_no_file_names()
     {
         var log = new ResultLog();
