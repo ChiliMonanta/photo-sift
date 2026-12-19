@@ -19,6 +19,7 @@ namespace PhotoSift.Tests;
 /// screen): it opens a menu for that row. It used to open the tree's own menu on the button, which Avalonia refuses
 /// with an exception, and that closed PhotoSift.
 /// </summary>
+[Collection(HeadlessWindowCollection.Name)]
 public sealed class FolderMoreMenuTests
 {
     [Fact]

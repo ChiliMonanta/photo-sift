@@ -18,6 +18,7 @@ namespace PhotoSift.Tests;
 /// The divider between Organize's folder tree and its photos: the tree's width is remembered, kept within limits,
 /// and a double-click on the divider gives the usual width again.
 /// </summary>
+[Collection(HeadlessWindowCollection.Name)]
 public sealed class TreeSplitterTests
 {
     [Theory]
