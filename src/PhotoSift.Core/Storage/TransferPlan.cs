@@ -3,7 +3,11 @@ namespace PhotoSift.Core.Storage;
 /// <summary>One photo to put in a folder below a target's root.</summary>
 /// <param name="RelativeFolder">Below the root, with '/' between names; "" is the root.</param>
 /// <param name="Approved">Approved in an earlier review (a paused upload), so it can be resumed.</param>
-public sealed record TransferRequest(string LocalPath, string RelativeFolder, bool Approved);
+/// <param name="KeepOriginal">
+/// On this computer: copy it, so the original stays where it is (its photo folder keeps its photos). Targets that copy
+/// anyway (Drive) ignore it.
+/// </param>
+public sealed record TransferRequest(string LocalPath, string RelativeFolder, bool Approved, bool KeepOriginal = false);
 
 /// <summary>A request as planned: its size, its contents when the target compares them, and how to resume it.</summary>
 /// <param name="Resume">Adapter-private state for continuing an interrupted transfer (e.g. a Drive upload session); opaque to Organize.</param>

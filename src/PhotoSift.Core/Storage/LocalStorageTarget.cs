@@ -7,6 +7,8 @@ namespace PhotoSift.Core.Storage;
 /// A folder on this computer as an Organize target (docs/storage-adapters.md §4): photos are moved into its folders.
 /// It works through <see cref="PhotoSorter"/>, so moving behaves as it always has: files are only renamed, never
 /// copied and deleted (moves to another drive are refused); a taken name gets a numbered one ("IMG_1 (2).jpg");
+/// a request to keep the original (<see cref="TransferRequest.KeepOriginal"/>, from a photo folder that keeps its
+/// photos) is copied instead, checked against the original, also to another drive;
 /// nothing is overwritten; and cached hashes follow the files. A NAS mounted as a drive or folder is simply a local root.
 /// A photo whose folder has a file with its name and the same contents already is not moved (it would only become
 /// "IMG_1 (2).jpg", a duplicate): it is planned as <see cref="TransferPlan.AlreadyThere"/>, and
@@ -207,13 +209,14 @@ public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher =
     /// <summary>
     /// The photos of a plan whose folder has the same photo already (<see cref="TransferPlan.AlreadyThere"/>) go to the
     /// trash: each only when both files are read again right before and still have the same contents; others are kept
-    /// and reported. Never deletes anything permanently.
+    /// and reported. Never deletes anything permanently, and never a photo whose original is kept.
     /// </summary>
     public async Task<TrashReport> TrashAlreadyThereAsync(TransferPlan plan, CancellationToken cancellationToken)
     {
         var trashed = new List<string>();
         var problems = new List<MoveProblem>();
-        foreach (var item in plan.AlreadyThere)
+        // A photo whose original is kept (its photo folder keeps its photos) is never moved to the trash: nothing is copied.
+        foreach (var item in plan.AlreadyThere.Where(i => !i.Request.KeepOriginal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var path = item.Request.LocalPath;
@@ -251,12 +254,14 @@ public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher =
             return "The file is no longer there.";
         }
 
-        return Directory.Exists(folder) ? PhotoSorter.WhyFileCannotMove(request.LocalPath, folder) : "The target folder no longer exists.";
+        return !Directory.Exists(folder) ? "The target folder no longer exists."
+            : request.KeepOriginal ? PhotoSorter.WhyFileCannotCopy(request.LocalPath, folder)
+            : PhotoSorter.WhyFileCannotMove(request.LocalPath, folder);
     }
 
     /// <summary>
-    /// Moves the planned photos, one at a time; each is checked again right before. A cancel stops between photos:
-    /// the ones moved stay moved, and the report says so.
+    /// Moves the planned photos (or copies the ones whose original is kept), one at a time; each is checked again right
+    /// before. A cancel stops between photos: the ones moved stay moved, and the report says so.
     /// </summary>
     public Task<TransferReport> RunAsync(TransferPlan plan, IProgress<TransferProgress>? progress, CancellationToken cancellationToken) =>
         Task.Run(() => Run(plan, progress, cancellationToken), CancellationToken.None);
@@ -278,6 +283,7 @@ public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher =
             var folder = FolderPath(plan.Root, item.Request.RelativeFolder);
             var report = folder is null
                 ? new MoveReport([], [new MoveProblem(item.Request.LocalPath, $"\"{item.Request.RelativeFolder}\" is not a valid folder.")])
+                : item.Request.KeepOriginal ? Copy(item.Request.LocalPath, folder)
                 : sorter.Move([item.Request.LocalPath], folder, CancellationToken.None);
             if (report.Moved is [var file])
             {
@@ -296,6 +302,11 @@ public sealed class LocalStorageTarget(PhotoSorter sorter, IFileHasher? hasher =
         progress?.Report(new TransferProgress(plan.ToSend.Count, moved, failed, total, done, null, 0));
         return new TransferReport(outcomes, wasCanceled: false, stopReason: null, notStarted: 0);
     }
+
+    private static MoveReport Copy(string file, string folder) =>
+        PhotoSorter.CopyOne(file, folder, out var copy) is { } why
+            ? new MoveReport([], [new MoveProblem(file, why)])
+            : new MoveReport([new MovedFile(file, copy!)], []);
 
     /// <summary>Not used: photos are moved, so the original is not kept to check against.</summary>
     public Task<string?> VerifyStillThereAsync(StorageRoot root, string relativeFolder, ContentHash hash, CancellationToken cancellationToken) =>

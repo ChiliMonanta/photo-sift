@@ -365,6 +365,104 @@ public sealed class PhotoSorter(ITrashService? trash = null)
         }
     }
 
+    /// <summary>The end of a copy's name while it is written (PhotoSift's own file; it gets the photo's name once checked).</summary>
+    public const string PartialCopySuffix = ".photosift-copy";
+
+    /// <summary>
+    /// Copies a file into <paramref name="targetFolder"/>, keeping the original where it is (a photo folder that keeps
+    /// its photos). Also to another drive. The copy is written under a temporary name, read back and compared (MD5)
+    /// with what was read from the original, and only then given the photo's name, or a numbered one when the name is
+    /// taken ("IMG_1 (2).jpg"); nothing is overwritten. Its modified date is the original's. Null when copied (the copy's
+    /// path in <paramref name="destination"/>); otherwise why not, and no partial copy is left behind.
+    /// </summary>
+    public static string? CopyOne(string file, string targetFolder, out string? destination)
+    {
+        destination = null;
+        if (WhyFileCannotCopy(file, targetFolder) is { } reason)
+        {
+            return reason;
+        }
+
+        var partial = Path.Combine(targetFolder, Path.GetFileName(file) + PartialCopySuffix);
+        try
+        {
+            var modified = File.GetLastWriteTimeUtc(file);
+            string read;
+            using (var md5 = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.MD5))
+            {
+                using (var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferSize))
+                using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, CopyBufferSize))
+                {
+                    var buffer = new byte[CopyBufferSize];
+                    int n;
+                    while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        md5.AppendData(buffer, 0, n);
+                        output.Write(buffer, 0, n);
+                    }
+
+                    output.Flush(flushToDisk: true);
+                }
+
+                read = Convert.ToHexStringLower(md5.GetHashAndReset());
+            }
+
+            string written;
+            using (var check = File.OpenRead(partial))
+            {
+                written = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(check));
+            }
+
+            if (read != written)
+            {
+                TryDeletePartial(partial);
+                return "The copy did not match the original when read back, so it was discarded.";
+            }
+
+            File.SetLastWriteTimeUtc(partial, modified);
+            destination = UniquePath(Path.Combine(targetFolder, Path.GetFileName(file)));
+            MoveFile(partial, destination);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            destination = null;
+            TryDeletePartial(partial);
+            return ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// Null when <paramref name="file"/> can be copied into <paramref name="targetFolder"/> now; otherwise why not: it
+    /// is gone, or it is in that folder already. (Unlike a move, a copy can go to another drive.)
+    /// </summary>
+    public static string? WhyFileCannotCopy(string file, string targetFolder)
+    {
+        if (!File.Exists(file))
+        {
+            return "The file is no longer there.";
+        }
+
+        return PathUtil.Comparer.Equals(PathUtil.Normalize(Path.GetDirectoryName(file)!), PathUtil.Normalize(targetFolder))
+            ? "The file is already in that folder."
+            : null;
+    }
+
+    private const int CopyBufferSize = 1 << 20;
+
+    // Only PhotoSift's own unfinished copy, never a user's file.
+    private static void TryDeletePartial(string partial)
+    {
+        try
+        {
+            File.Delete(partial);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Left behind: it has PhotoSift's own name ending, and is not listed as a photo.
+        }
+    }
+
     // overwrite: false, so a file that appeared at the destination meanwhile is never replaced.
     private static void MoveFile(string from, string to) => File.Move(from, to, overwrite: false);
 

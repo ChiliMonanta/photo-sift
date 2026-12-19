@@ -182,6 +182,7 @@ public sealed partial class SortViewModel
         }
 
         PhotoFolders[PhotoFolders.IndexOf(old)] = folder;
+        MoveKeepPhotos(old, folder);
         SavePhotoFolders();
         await LoadTreeAsync(selectPath: folder);
     }
@@ -218,6 +219,7 @@ public sealed partial class SortViewModel
         }
 
         PhotoFolders.Remove(folder);
+        MoveKeepPhotos(folder, null);
         SavePhotoFolders();
         await LoadTreeAsync(null, keepStatus: true);
         var queued = Moves.Count(i => PathUtil.Comparer.Equals(PathUtil.Normalize(i.RootId), PathUtil.Normalize(folder)));

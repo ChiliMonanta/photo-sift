@@ -186,7 +186,8 @@ This generalizes `UploadPlan`, `UploadReport`, and `MoveReport`.
 
 ```csharp
 /// One photo to put in a folder below the root.
-public sealed record TransferRequest(string LocalPath, string RelativeFolder, bool Approved);
+/// KeepOriginal: on this computer, copy it (the original stays; its photo folder keeps its photos). Drive ignores it.
+public sealed record TransferRequest(string LocalPath, string RelativeFolder, bool Approved, bool KeepOriginal = false);
 
 public sealed class TransferPlan
 {
@@ -242,8 +243,8 @@ Id: `"local"`. It wraps `PhotoSorter`; move the logic rather than duplicating it
 | `UnavailableReason` | Null when `Directory.Exists(root.RootId)`; otherwise "The folder no longer exists or is not accessible." |
 | `ReadAsync` | Walks the root like `LocalFileSource` and `PhotoSorter.CountContents`: skips hidden and system folders and symbolic links/junctions, keeps media files only (`MediaFormats`), and leaves `Hash` null. Unreadable folders go to `problems`. |
 | `CreateFolderAsync` | `PhotoSorter.CreateFolder(parentPath, name)` for each missing segment. |
-| `PlanAsync` | For each request: the file is missing → Problem "⚠ Missing"; the target folder is gone → Problem (the photo stays queued, SPEC §12); the file is already in that folder → Problem "already in that folder"; another drive (volume) → Problem "Files are only moved within the same drive." (see §4.1). No hashing, `AlreadyThere` and `Identical` are empty, and `FoldersToCreate` is empty. |
-| `RunAsync` | `PhotoSorter.Move` grouped by folder. A name clash gets a numbered name (`IMG_1 (2).jpg`), `overwrite: false`, and the hash cache entry moves with the file. It returns one `TransferOutcome` per file, with `Destination` = the new path. The report is also convertible to `MoveReport` (`ToMoveReport`), so the photos moved follow in the Outbox and moves made at once report like the rest. |
+| `PlanAsync` | For each request: the file is missing → Problem "⚠ Missing"; the target folder is gone → Problem (the photo stays queued, SPEC §12); the file is already in that folder → Problem "already in that folder"; another drive (volume) → Problem "Files are only moved within the same drive." (see §4.1), except for a request with `KeepOriginal` (a copy, which may go to another drive). No hashing, `AlreadyThere` and `Identical` are empty, and `FoldersToCreate` is empty. |
+| `RunAsync` | `PhotoSorter.Move` grouped by folder; a request with `KeepOriginal` is copied instead (`PhotoSorter.CopyOne`: written as `<name>.photosift-copy`, flushed, read back and compared by MD5 with the bytes read from the original, then renamed to its final, numbered if needed, name with the original's modified date; nothing is overwritten). `TrashAlreadyThereAsync` never trashes a `KeepOriginal` request. A name clash gets a numbered name (`IMG_1 (2).jpg`), `overwrite: false`, and the hash cache entry moves with the file. It returns one `TransferOutcome` per file, with `Destination` = the new path. The report is also convertible to `MoveReport` (`ToMoveReport`), so the photos moved follow in the Outbox and moves made at once report like the rest. |
 | `VerifyStillThereAsync` | Not used (`Mode == Move`). It throws `NotSupportedException`. |
 
 A NAS mounted as a drive letter or mount point is simply a local root, and nothing NAS-specific is needed.

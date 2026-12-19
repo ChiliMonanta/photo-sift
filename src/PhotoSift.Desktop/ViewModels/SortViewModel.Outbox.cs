@@ -101,6 +101,7 @@ public sealed partial class SortViewModel
 
     private void NotifyOutboxCommands()
     {
+        ToggleKeepPhotosCommand.NotifyCanExecuteChanged();
         ReviewUploadCommand.NotifyCanExecuteChanged();
         BackToInboxCommand.NotifyCanExecuteChanged();
         ClearUploadedCommand.NotifyCanExecuteChanged();
@@ -187,9 +188,15 @@ public sealed partial class SortViewModel
         var moves = Moves;
         var waiting = Uploads;
         var parts = new List<string>();
-        if (moves.Count > 0)
+        var copies = moves.Count(KeepsOriginal);
+        if (moves.Count - copies > 0)
         {
-            parts.Add($"move {moves.Count:N0}");
+            parts.Add($"move {moves.Count - copies:N0}");
+        }
+
+        if (copies > 0)
+        {
+            parts.Add($"copy {copies:N0}");
         }
 
         if (waiting.Count > 0)
@@ -498,11 +505,11 @@ public sealed partial class SortViewModel
         ReviewFolders.Clear();
         ReviewNotes.Clear();
         var planned = PlannedDriveFolders.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var folder in moves.GroupBy(Outbox.LocalFolderOf, PathUtil.Comparer)
-                     .Select(g => (Name: LocalFolderName(g.Key), Count: g.Count()))
-                     .OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase))
+        foreach (var folder in moves.GroupBy(i => (Folder: Outbox.LocalFolderOf(i), Copy: KeepsOriginal(i)))
+                     .Select(g => (Name: LocalFolderName(g.Key.Folder), g.Key.Copy, Count: g.Count()))
+                     .OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(g => g.Copy))
         {
-            ReviewFolders.Add($"Move to {folder.Name} (this computer) · {folder.Count:N0} photo(s)");
+            ReviewFolders.Add($"{(folder.Copy ? "Copy" : "Move")} to {folder.Name} (this computer) · {folder.Count:N0} photo(s)");
         }
 
         foreach (var folder in uploads.GroupBy(i => i.RelativeFolder, StringComparer.OrdinalIgnoreCase)
@@ -515,11 +522,20 @@ public sealed partial class SortViewModel
 
         ReviewFoldersHeader = $"Show the folders ({ReviewFolders.Count:N0})";
         var parts = new List<string>();
-        if (moves.Count > 0)
+        var copying = moves.Where(KeepsOriginal).ToList();
+        var moving = moves.Count - copying.Count;
+        if (moving > 0)
         {
-            parts.Add($"move {moves.Count:N0} photo(s) on this computer");
-            ReviewNotes.Add($"{moves.Count:N0} photo(s) are moved into their folders on this computer. One whose folder already has a file " +
+            parts.Add($"move {moving:N0} photo(s) on this computer");
+            ReviewNotes.Add($"{moving:N0} photo(s) are moved into their folders on this computer. One whose folder already has a file " +
                             "with the same name and contents goes to the trash instead, after both are checked again right before.");
+        }
+
+        if (copying.Count > 0)
+        {
+            parts.Add($"copy {copying.Count:N0} photo(s) on this computer");
+            ReviewNotes.Add($"{copying.Count:N0} photo(s) are copied into their folders on this computer, and also stay where they are: " +
+                            $"{KeepingNames(copying)} {KeepVerb(copying)} its photos. One whose folder already has the same photo is not copied.");
         }
 
         if (uploads.Count > 0)
@@ -529,10 +545,16 @@ public sealed partial class SortViewModel
                             "each to the folder it was placed in. Photos Google Drive has there already are not uploaded again.");
         }
 
-        if (uploads.Count + uploaded.Count is var leaving and > 0)
+        var staying = uploads.Concat(uploaded).Where(KeepsOriginal).ToList();
+        if (uploads.Count + uploaded.Count - staying.Count is var leaving and > 0)
         {
             ReviewNotes.Add($"Up to {leaving:N0} uploaded photo(s) then go to the trash on this computer: each only when Google Drive confirms it " +
                             "has it and it is unchanged since. Not deleted: they can be restored from the trash.");
+        }
+
+        if (staying.Count > 0)
+        {
+            ReviewNotes.Add($"{staying.Count:N0} uploaded photo(s) stay on this computer: {KeepingNames(staying)} {KeepVerb(staying)} its photos.");
         }
 
         if (Uploads.Count > 0 && !CanSendUploads)
@@ -594,12 +616,14 @@ public sealed partial class SortViewModel
         OnPropertyChanged(nameof(HasProblems));
         var sending = CanSendUploads;
         var uploads = sending ? Uploads.Count : 0;
+        var keptCopies = Moves.Count(KeepsOriginal);
+        var leaving = sending ? Uploads.Concat(UploadedItems).Count(i => !KeepsOriginal(i)) : 0;
         SetUpSteps(
             (RunStepKind.Check, uploads > 0 ? "Check the photos and what Google Drive has" : "Check the photos", string.Empty),
-            Moves.Count > 0 ? (RunStepKind.Move, $"Move {Moves.Count:N0} photo(s) into their folders on this computer", string.Empty) : null,
+            Moves.Count > 0 ? (RunStepKind.Move, MoveStepTitle(Moves.Count - keptCopies, keptCopies), string.Empty) : null,
             uploads > 0 ? (RunStepKind.Upload, $"Upload {uploads:N0} photo(s) to {DriveStorageRoot!.DisplayPath}", Formatting.FileSize(SizeOf(Uploads))) : null,
-            sending && uploads + UploadedItems.Count > 0
-                ? (RunStepKind.Trash, "Check again, then move the uploaded photos on this computer to the trash", $"up to {uploads + UploadedItems.Count:N0}")
+            leaving > 0
+                ? (RunStepKind.Trash, "Check again, then move the uploaded photos on this computer to the trash", $"up to {leaving:N0}")
                 : null,
             (RunStepKind.Read, "Read the folders again", string.Empty));
         StartRun();
@@ -704,7 +728,7 @@ public sealed partial class SortViewModel
                     continue;
                 }
 
-                var requests = waiting.Select(i => new TransferRequest(i.LocalPath, i.RelativeFolder, i.Approved)).ToList();
+                var requests = waiting.Select(i => new TransferRequest(i.LocalPath, i.RelativeFolder, i.Approved, KeepsOriginal(i))).ToList();
                 var plan = await Task.Run(() => target.PlanAsync(root, requests, status, run.Token), run.Token);
                 plans.Add((target, plan));
                 TellWhatTheCheckFound(target, plan);
@@ -734,7 +758,9 @@ public sealed partial class SortViewModel
         EndStep(RunStepKind.Check, $"{checkedCount:N0} checked" + (problems > 0 ? $" · {problems:N0} cannot go" : string.Empty), problems > 0);
         if (Step(RunStepKind.Move) is { } move)
         {
-            move.Title = $"Move {plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Move).Sum(p => p.Plan.ToSend.Count):N0} photo(s) into their folders on this computer";
+            var toSend = plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Move).SelectMany(p => p.Plan.ToSend).ToList();
+            var copying = toSend.Count(i => i.Request.KeepOriginal);
+            move.Title = MoveStepTitle(toSend.Count - copying, copying);
         }
 
         var sendCount = plans.Where(p => p.Target.Capabilities.Mode == TransferMode.Copy).Sum(p => p.Plan.ToSend.Count);
@@ -758,8 +784,17 @@ public sealed partial class SortViewModel
 
         if (plan.AlreadyThere.Count > 0 && target.Capabilities.Mode == TransferMode.Move)
         {
-            _run?.Info($"{plan.AlreadyThere.Count:N0} photo(s) were not moved: their folder on this computer has a file with the same name and the same contents. " +
-                       "Each went to the trash instead (it can be restored from there), after both files were checked again right before.");
+            if (plan.AlreadyThere.Count(i => !i.Request.KeepOriginal) is var trashed and > 0)
+            {
+                _run?.Info($"{trashed:N0} photo(s) were not moved: their folder on this computer has a file with the same name and the same contents. " +
+                           "Each went to the trash instead (it can be restored from there), after both files were checked again right before.");
+            }
+
+            if (plan.AlreadyThere.Count(i => i.Request.KeepOriginal) is var kept and > 0)
+            {
+                _run?.Info($"{kept:N0} photo(s) were not copied: their folder on this computer has a file with the same name and the same contents. " +
+                           "They stay where they are.");
+            }
         }
         else if (plan.AlreadyThere.Count > 0)
         {
@@ -801,7 +836,10 @@ public sealed partial class SortViewModel
         var run = new CancellationTokenSource();
         _uploadRun = run;
         var total = plans.Sum(p => p.Plan.ToSend.Count);
-        BeginStep(RunStepKind.Move, $"Moving {total:N0} photo(s) into their folders on this computer", stoppable: true, total: total);
+        var keep = plans.SelectMany(p => p.Plan.ToSend.Concat(p.Plan.AlreadyThere)).Where(i => i.Request.KeepOriginal)
+            .Select(i => i.Request.LocalPath).ToHashSet(PathUtil.Comparer);
+        var copyCount = plans.Sum(p => p.Plan.ToSend.Count(i => i.Request.KeepOriginal));
+        BeginStep(RunStepKind.Move, MoveStepText(total - copyCount, copyCount), stoppable: true, total: total);
         var moved = new List<MovedFile>();
         var problems = new List<MoveProblem>();
         var notMoved = 0;
@@ -826,7 +864,14 @@ public sealed partial class SortViewModel
             before += plan.ToSend.Count;
             foreach (var file in done.Moved)
             {
-                _run?.Count("Moved", $"Moved: {file.From} → {file.To}");
+                if (keep.Contains(file.From))
+                {
+                    _run?.Count("Copied", $"Copied (the original stays): {file.From} → {file.To}");
+                }
+                else
+                {
+                    _run?.Count("Moved", $"Moved: {file.From} → {file.To}");
+                }
             }
         }
 
@@ -838,7 +883,13 @@ public sealed partial class SortViewModel
 
         // Photos whose folder has the same photo already (same name and contents): to the trash, not moved.
         var duplicates = new List<string>();
-        if (!run.IsCancellationRequested && plans.Sum(p => p.Plan.AlreadyThere.Count) is var same and > 0)
+        var notCopied = plans.SelectMany(p => p.Plan.AlreadyThere).Where(i => i.Request.KeepOriginal).Select(i => i.Request.LocalPath).ToList();
+        foreach (var file in notCopied)
+        {
+            _run?.Count("Already in their folder", $"Already in its folder (same name and contents), not copied; it stays where it is: {file}");
+        }
+
+        if (!run.IsCancellationRequested && plans.Sum(p => p.Plan.AlreadyThere.Count(i => !i.Request.KeepOriginal)) is var same and > 0)
         {
             ShowRunStep($"Moving {same:N0} photo(s) already in their folder to the trash", stoppable: false);
             foreach (var (target, plan) in plans.Where(p => p.Plan.AlreadyThere.Count > 0))
@@ -858,7 +909,8 @@ public sealed partial class SortViewModel
             }
         }
 
-        outbox.Remove(moved.Select(m => m.From).Concat(duplicates));
+        outbox.Remove(moved.Select(m => m.From).Concat(duplicates).Concat(notCopied));
+        var copied = moved.Count(m => keep.Contains(m.From));
         foreach (var problem in problems)
         {
             ReportProblem(NotMoved, problem.Path, problem.Reason, $"{problem.Path}: {problem.Reason}");
@@ -866,10 +918,12 @@ public sealed partial class SortViewModel
 
         if (Inbox is { } inbox)
         {
-            await TrashEmptiedInboxFoldersAsync(inbox, moved.Select(m => m.From).Concat(duplicates).Where(IsInInboxOnly));
+            await TrashEmptiedInboxFoldersAsync(inbox, moved.Select(m => m.From).Where(f => !keep.Contains(f)).Concat(duplicates).Where(IsInInboxOnly));
         }
 
-        var text = $"Moved {moved.Count:N0} photo(s) into their folders." +
+        var text = (moved.Count - copied > 0 || copied == 0 ? $"Moved {moved.Count - copied:N0} photo(s) into their folders." : string.Empty) +
+                   (copied > 0 ? $"{(moved.Count - copied > 0 ? " " : string.Empty)}Copied {copied:N0} photo(s) into their folders; the originals stay where they are." : string.Empty) +
+                   (notCopied.Count > 0 ? $" {notCopied.Count:N0} were already in their folder and were not copied." : string.Empty) +
                    (duplicates.Count > 0 ? $" {duplicates.Count:N0} were already in their folder (same name and contents) and went to the trash." : string.Empty) +
                    (problems.Count > 0 ? $" {problems.Count:N0} could not be moved and stay in the Outbox; see Problems." : string.Empty) +
                    (notMoved > 0 ? $" Stopped: {notMoved:N0} were not moved and stay in the Outbox." : string.Empty);
@@ -877,7 +931,9 @@ public sealed partial class SortViewModel
         EndStep(RunStepKind.Move,
             string.Join(" · ", new[]
             {
-                $"{moved.Count:N0} moved",
+                moved.Count - copied > 0 || copied == 0 ? $"{moved.Count - copied:N0} moved" : string.Empty,
+                copied > 0 ? $"{copied:N0} copied" : string.Empty,
+                notCopied.Count > 0 ? $"{notCopied.Count:N0} already there, not copied" : string.Empty,
                 duplicates.Count > 0 ? $"{duplicates.Count:N0} already there, to the trash" : string.Empty,
                 problems.Count > 0 ? $"{problems.Count:N0} not moved" : string.Empty,
                 notMoved > 0 ? "stopped" : string.Empty,
@@ -1004,6 +1060,28 @@ public sealed partial class SortViewModel
     }
 
     private bool CanStartUpload() => IsReviewingUpload;
+
+    /// <summary>"keeps" for one photo folder, "keep" for several.</summary>
+    private string KeepVerb(IEnumerable<OutboxItem> items) =>
+        items.Select(i => KeepingName(i.LocalPath)).Distinct(StringComparer.CurrentCultureIgnoreCase).Count() > 1 ? "keep" : "keeps";
+
+    /// <summary>"Move 12 photo(s) into their folders on this computer", "Copy 3 …", "Move 12 and copy 3 …".</summary>
+    private static string MoveStepTitle(int moves, int copies) =>
+        (moves, copies) switch
+        {
+            (_, 0) => $"Move {moves:N0} photo(s) into their folders on this computer",
+            (0, _) => $"Copy {copies:N0} photo(s) into their folders on this computer",
+            _ => $"Move {moves:N0} and copy {copies:N0} photo(s) into their folders on this computer",
+        };
+
+    /// <summary>"Moving 12 photo(s) …", "Copying 3 …", "Moving 12 and copying 3 …": the step running now.</summary>
+    private static string MoveStepText(int moves, int copies) =>
+        (moves, copies) switch
+        {
+            (_, 0) => $"Moving {moves:N0} photo(s) into their folders on this computer",
+            (0, _) => $"Copying {copies:N0} photo(s) into their folders on this computer",
+            _ => $"Moving {moves:N0} and copying {copies:N0} photo(s) into their folders on this computer",
+        };
 
     /// <summary>
     /// Photos skipped because the target has their contents: done when it has them in the very folder they were placed
@@ -1453,6 +1531,26 @@ public sealed partial class SortViewModel
             return string.Empty;
         }
 
+        // From a photo folder that keeps its photos: uploaded, and they stay on this computer (never to the trash).
+        var staying = UploadedItems.Where(KeepsOriginal).ToList();
+        if (staying.Count > 0)
+        {
+            outbox.Remove(staying.Select(i => i.LocalPath));
+            foreach (var item in staying)
+            {
+                _run?.Count("Uploaded, kept on this computer", $"Uploaded, and it stays on this computer ({KeepingName(item.LocalPath)} keeps its photos): {item.LocalPath}");
+            }
+        }
+
+        var stayText = staying.Count > 0
+            ? $"{staying.Count:N0} uploaded photo(s) stay on this computer: {KeepingNames(staying)} {KeepVerb(staying)} its photos."
+            : string.Empty;
+        if (UploadedItems.Count == 0)
+        {
+            EndStep(RunStepKind.Trash, "nothing to move to the trash");
+            return stayText;
+        }
+
         var kept = 0;
         var run = new CancellationTokenSource();
         _uploadRun = run;
@@ -1543,6 +1641,7 @@ public sealed partial class SortViewModel
                 kept > 0 || stopped > 0);
 
             return $"Moved {report.Trashed.Count:N0} uploaded photo(s) on this computer to the trash (they can be restored from there)." +
+                   (stayText.Length > 0 ? " " + stayText : string.Empty) +
                    (kept > 0 ? $" {kept:N0} were kept on this computer; see Problems." : string.Empty) +
                    (stopped > 0 ? $" Stopped: {stopped:N0} were not checked and stay on this computer." : string.Empty);
         }
