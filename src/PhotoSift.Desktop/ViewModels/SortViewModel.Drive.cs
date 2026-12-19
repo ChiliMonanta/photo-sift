@@ -41,8 +41,10 @@ public sealed partial class SortViewModel
     internal const string DrivePathPrefix = "drive:/";
 
     private readonly OrganizeDrive? _drive;
-    // The Drive folder's folder structure, read when the tab is shown and on Refresh (no files).
+    // The Drive folder's folder structure, read when the tab is shown and on Refresh (no files). While it is read for
+    // the first time, the folders found so far (_listingComplete is false), so they can be shown and used meanwhile.
     private StorageListing? _listing;
+    private bool _listingComplete;
     private string? _listingAccount;
 
     // The photos in Drive of the Drive folder shown now, read from Drive when it was opened; only that one folder's.
@@ -171,6 +173,13 @@ public sealed partial class SortViewModel
     /// </summary>
     public Task UpdateDriveStatusAsync(bool readDrive = false)
     {
+        // Still reading the same Drive folder: it goes on (a large one takes a while); the tree shows what was found.
+        if (!readDrive && !_driveTask.IsCompleted && DriveFolder is { } reading && LoadPairing() == reading)
+        {
+            BuildDriveTree();
+            return _driveTask;
+        }
+
         _driveRun?.Cancel();
         var run = new CancellationTokenSource();
         _driveRun = run;
@@ -192,17 +201,60 @@ public sealed partial class SortViewModel
         OpenOutbox();
         var token = run.Token;
         IsReadingDrive = true;
+        if (DriveRoot is { } reading)
+        {
+            reading.IsReading = true;
+        }
         try
         {
             // Only the folder structure: a folder's photos are read from Drive when it is opened.
-            if (readDrive || _listing is null || _listing.Root != root || _listingAccount != account.PermissionId)
+            if (readDrive || _listing is null || !_listingComplete || _listing.Root != root || _listingAccount != account.PermissionId)
             {
-                DriveStatusText = "Reading the Google Drive folder's folders…";
-                _listing = null;
+                // Read again while the tree shows the last reading: that stays in use until the new one is done.
+                // Otherwise the Drive folder is shown at once, and its folders as they are found.
+                var shown = _listing is { } last && _listingComplete && last.Root == root && _listingAccount == account.PermissionId && DriveRoot is not null;
+                var readUtc = DateTime.UtcNow;
+                var foundSoFar = new List<StorageFolder> { new(string.Empty, string.Empty, [], root.RootId) };
+                if (!shown)
+                {
+                    _listing = new StorageListing(root, readUtc, foundSoFar);
+                    _listingComplete = false;
+                    _listingAccount = account.PermissionId;
+                    BuildDriveTree();
+                    HasDriveStatus = true;
+                }
+
+                DriveStatusText = ReadingText(root, 0, shown);
+                var finished = false;
+                var found = new Progress<IReadOnlyList<StorageFolder>>(batch =>
+                {
+                    if (finished || token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    foundSoFar.AddRange(batch);
+                    DriveStatusText = ReadingText(root, foundSoFar.Count - 1, shown);
+                    if (!shown)
+                    {
+                        _listing = new StorageListing(root, readUtc, foundSoFar);
+                        AddDriveFolders(batch);
+                    }
+                });
                 var readProblems = new List<string>();
-                var listing = await Task.Run(() => target.ReadFoldersAsync(root, readProblems, token), token);
+                StorageListing listing;
+                try
+                {
+                    listing = await Task.Run(() => target.ReadFoldersAsync(root, readProblems, token, found), token);
+                }
+                finally
+                {
+                    finished = true;
+                }
+
                 token.ThrowIfCancellationRequested();
                 _listing = listing;
+                _listingComplete = true;
                 foreach (var problem in readProblems.Where(p => !Problems.Contains(p)))
                 {
                     AddProblem(problem);
@@ -224,6 +276,11 @@ public sealed partial class SortViewModel
         }
         catch (Exception ex)
         {
+            if (!_listingComplete)
+            {
+                _listing = null; // only some of its folders were found
+            }
+
             ClearDriveStatus();
             DriveStatusText = ex is StorageException { Kind: StorageErrorKind.NotFound }
                 ? $"{root.DisplayPath} is no longer in Google Drive. Choose another folder with + Add → Another Google Drive folder…."
@@ -234,8 +291,53 @@ public sealed partial class SortViewModel
             if (ReferenceEquals(_driveRun, run))
             {
                 IsReadingDrive = false;
+                if (DriveRoot is { } shownRoot)
+                {
+                    shownRoot.IsReading = false;
+                }
             }
         }
+    }
+
+    /// <summary>The status line while the Drive folder's folders are read: how many were found so far.</summary>
+    private static string ReadingText(StorageRoot root, int found, bool shown) =>
+        $"Reading {root.DisplayPath} from Google Drive: {found:N0} folder(s) so far… " +
+        (shown ? "The folders shown are from the last reading until it is done."
+               : "Its folders appear as they are found; you can use them meanwhile.");
+
+    /// <summary>
+    /// Folders just found while the Drive folder is read for the first time: added to the tree where they belong (a
+    /// folder comes after its parent), closed unless they were open before.
+    /// </summary>
+    private void AddDriveFolders(IReadOnlyList<StorageFolder> found)
+    {
+        if (DriveRoot is not { } root)
+        {
+            return;
+        }
+
+        var byPath = Walk(root).ToDictionary(f => f.DriveRelative, StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in found)
+        {
+            var slash = folder.RelativePath.LastIndexOf('/');
+            if (byPath.ContainsKey(folder.RelativePath) ||
+                !byPath.TryGetValue(slash < 0 ? string.Empty : folder.RelativePath[..slash], out var parent))
+            {
+                continue;
+            }
+
+            var row = new SortFolderViewModel(DrivePathOf(folder.RelativePath), folder.Name, parent, 0)
+            {
+                IsDrive = true,
+                DriveRelative = folder.RelativePath,
+            };
+            row.IsExpanded = _driveExpanded.Contains(row.Path);
+            InsertSorted(parent.Children, row);
+            byPath[folder.RelativePath] = row;
+        }
+
+        UpdateDriveCounts();
+        RebuildAllFolders();
     }
 
     /// <summary>Hides everything about Drive (not connected, no Drive folder chosen, or it could not be read).</summary>
@@ -366,6 +468,8 @@ public sealed partial class SortViewModel
         {
             folder.IsExpanded = folder.Parent is null || _driveExpanded.Contains(folder.Path);
         }
+
+        root.IsReading = IsReadingDrive;
 
         var wasSelected = old is not null && SelectedFolder is { IsDrive: true };
         if (old is not null)

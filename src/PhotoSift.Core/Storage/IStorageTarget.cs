@@ -59,8 +59,10 @@ public interface IStorageTarget
     /// <summary>
     /// Reads the root's folder structure only (no files where the target can tell them apart cheaply, as Drive can):
     /// for showing the folders. A folder's files are read with <see cref="ReadFilesAsync"/> when it is opened.
+    /// <paramref name="found"/> may get the folders found so far while it reads (a folder after its parent), to show them.
     /// </summary>
-    Task<StorageListing> ReadFoldersAsync(StorageRoot root, IList<string> problems, CancellationToken cancellationToken) =>
+    Task<StorageListing> ReadFoldersAsync(
+        StorageRoot root, IList<string> problems, CancellationToken cancellationToken, IProgress<IReadOnlyList<StorageFolder>>? found = null) =>
         ReadAsync(root, null, problems, cancellationToken);
 
     /// <summary>Reads one folder's photos and videos now (not its subfolders'), from a listing made by <see cref="ReadFoldersAsync"/>.</summary>

@@ -28,7 +28,7 @@ public sealed class GoogleDriveStorageTargetTests : StorageTargetContractTests
         _photosId = _api.AddFolder("Photos");
         // One file at a time, so a cancel after the first photo always finds the others not done.
         _target = new GoogleDriveStorageTarget(_session,
-            new DriveUploader(_journal, chunkSize: Chunk, parallelUploads: 1), () => Temp.PathOf("Library"));
+            new DriveUploader(_journal, chunkSize: Chunk, parallelUploads: 1), () => Temp.PathOf("Library"), folderRetryWait: TimeSpan.Zero);
         _root = GoogleDriveStorageTarget.RootFor(_api.Account.PermissionId, _photosId, "My Drive/Photos");
     }
 
@@ -200,6 +200,91 @@ public sealed class GoogleDriveStorageTargetTests : StorageTargetContractTests
         var a = Assert.Single(files);
         Assert.Equal(("a.jpg", "2024"), (a.Name, a.RelativeFolder));
         Assert.NotNull(a.Hash);
+    }
+
+    /// <summary>Photos/A1…A4, each with B1…B4 inside, each with C1 inside: 4 + 16 + 16 folders.</summary>
+    private void AddManyFolders()
+    {
+        for (var a = 1; a <= 4; a++)
+        {
+            var aId = _api.AddFolder($"A{a}", _photosId);
+            for (var b = 1; b <= 4; b++)
+            {
+                _api.AddFolder("C1", _api.AddFolder($"B{b}", aId));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Several_folders_are_listed_at_a_time_and_the_ones_found_are_reported_parents_first()
+    {
+        AddManyFolders();
+        var atOnce = 0;
+        var most = 0;
+        _api.DuringListing = async _ =>
+        {
+            var now = Interlocked.Increment(ref atOnce);
+            InterlockedMax(ref most, now);
+            await Task.Delay(20);
+            Interlocked.Decrement(ref atOnce);
+        };
+        var reported = new ConcurrentQueue<string>();
+        var found = new SyncProgress<IReadOnlyList<StorageFolder>>(batch =>
+        {
+            foreach (var folder in batch)
+            {
+                reported.Enqueue(folder.RelativePath);
+            }
+        });
+
+        var folders = await _target.ReadFoldersAsync(_root, new List<string>(), CancellationToken.None, found);
+
+        Assert.Equal(37, folders.Folders.Count);
+        Assert.Equal(GoogleDriveStorageTarget.ParallelFolderRequests, most);
+        Assert.Equal(folders.Folders.Keys.Where(k => k.Length > 0).Order(), reported.Order());
+        var order = reported.ToList();
+        Assert.All(order.Where(p => p.Contains('/')), p => Assert.True(order.IndexOf(p[..p.LastIndexOf('/')]) < order.IndexOf(p), p));
+    }
+
+    [Fact]
+    public async Task A_folder_Drive_asks_to_slow_down_for_is_listed_again_later_and_the_reading_goes_on()
+    {
+        AddManyFolders();
+        var a2 = _api.Items.Single(i => i.Name == "A2").Id;
+        _api.FailListingOnceFor.Add(a2);
+
+        var folders = await _target.ReadFoldersAsync(_root, new List<string>(), CancellationToken.None);
+
+        Assert.Equal(37, folders.Folders.Count);
+        Assert.Contains("A2/B3/C1", folders.Folders.Keys);
+    }
+
+    [Fact]
+    public async Task A_folder_that_keeps_failing_fails_the_reading()
+    {
+        AddManyFolders();
+        _api.FailListingFor.Add(_api.Items.Single(i => i.Name == "A3").Id);
+
+        var error = await Assert.ThrowsAsync<StorageException>(() => _target.ReadFoldersAsync(_root, new List<string>(), CancellationToken.None));
+
+        Assert.Equal(StorageErrorKind.Transient, error.Kind);
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        for (var current = target; value > current; current = target)
+        {
+            if (Interlocked.CompareExchange(ref target, value, current) == current)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Reports at once, on the reading's own thread (Progress&lt;T&gt; would post them later).</summary>
+    private sealed class SyncProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 
     [Fact]
