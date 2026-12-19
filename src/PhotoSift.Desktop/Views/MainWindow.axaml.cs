@@ -374,16 +374,28 @@ public partial class MainWindow : Window
     {
         if (Sort is { } sort && e.Source is Button { DataContext: SortFolderViewModel folder } button && button.Classes.Contains("folderMore"))
         {
-            // ⋯ on the Inbox or a photo folder: its menu (the tree's, which acts on the selected folder)
+            // ⋯ on the Inbox, a photo folder or the Drive folder: a menu of its own, for that row. (The tree's menu can't be
+            // opened here: Avalonia only opens a context menu on the control it is attached to, and throws otherwise.)
             e.Handled = true;
-            sort.SelectedFolder = folder;
-            SortFolderTree.ContextMenu?.Open(button);
+            OpenSourceMenu(sort, folder, button);
         }
         else if (Sort is { } favorites && e.Source is Button { DataContext: SortFolderViewModel starred } star && star.Classes.Contains("folderStar"))
         {
             e.Handled = true;
             favorites.ToggleFavorite(starred);
         }
+    }
+
+    /// <summary>The ⋯ menu on the Inbox, a photo folder or the Drive folder: Change folder… and Remove from Organize.</summary>
+    private static void OpenSourceMenu(SortViewModel sort, SortFolderViewModel folder, Control target)
+    {
+        var change = new MenuItem { Header = "Change folder…", Command = sort.ChangeSourceCommand, CommandParameter = folder };
+        var remove = new MenuItem { Header = "Remove from Organize", Command = sort.RemoveSourceCommand, CommandParameter = folder };
+        ToolTip.SetTip(remove, "Takes it out of Organize. No file or folder is changed, on this computer or in Google Drive; add it again with + Add.");
+        var menu = new ContextMenu { Items = { change, remove }, Placement = PlacementMode.BottomEdgeAlignedRight };
+        menu.Closed += (_, _) => target.ContextMenu = null;
+        target.ContextMenu = menu;
+        menu.Open(target);
     }
 
     private static bool IsFolderStar(object? source) =>
