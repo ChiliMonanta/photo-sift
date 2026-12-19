@@ -805,6 +805,10 @@
                         <!-- The Inbox, the photo folders and the Drive folder: ⋯ opens Change folder… and Remove from Organize (handled in code) -->
                         <Button DockPanel.Dock="Right" Classes="folderStar folderMore" Content="⋯" ToolTip.Tip="Change folder… or Remove from Organize"
                                 IsVisible="{Binding IsSource}" Focusable="False" Margin="6,0,0,0" />
+                        <!-- The Drive folder while its folders are read: folders still appear below it -->
+                        <ProgressBar DockPanel.Dock="Right" IsIndeterminate="True" Width="40" MinWidth="0" Margin="6,0,0,0"
+                                     VerticalAlignment="Center" IsVisible="{Binding IsReading}"
+                                     ToolTip.Tip="Reading this folder's folders from Google Drive; more appear as they are found." />
                         <!-- A closed folder: "→ 12 inside" (outlined) photos waiting in the folders inside it, at any depth -->
                         <Border DockPanel.Dock="Right" Classes="driveBadge inside"
                                 IsVisible="{Binding HasInsideBadge}" Margin="6,0,0,0" VerticalAlignment="Center"

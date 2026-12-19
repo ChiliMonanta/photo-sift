@@ -77,7 +77,7 @@ public sealed class OrganizeOutboxTests : IDisposable
             },
             inboxFolder: () => _temp.PathOf("Inbox"),
             drive: new OrganizeDrive(_session, new Md5FileHasher(), _ => Task.FromResult<DriveFolderChoice?>(choice),
-                new GoogleDriveStorageTarget(_session, new DriveUploader(_journal, chunkSize: Chunk), () => _temp.PathOf("Photos"))));
+                new GoogleDriveStorageTarget(_session, new DriveUploader(_journal, chunkSize: Chunk), () => _temp.PathOf("Photos"), TimeSpan.Zero)));
         await vm.InitializeAsync();
         await vm.PhotosTask;
         await vm.DriveTask;
@@ -136,6 +136,54 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.True(beach.IsDriveOnly);
         beach.IsSelected = true;
         Assert.False(beach.IsSelected); // read-only here
+    }
+
+    [UiFact]
+    public async Task While_the_Drive_folder_is_read_it_is_shown_with_the_folders_found_so_far()
+    {
+        var vm = await OpenAsync(choose: false);
+        var hold = new TaskCompletionSource();
+        _api.DuringListing = id => id == _summerId ? hold.Task : Task.CompletedTask;
+
+        var choosing = vm.ChangeDriveFolderCommand.ExecuteAsync(null);
+        for (var i = 0; i < 500 && !vm.Folders.SelectMany(Walk).Any(f => f.IsDrive && f.DriveRelative == "2024"); i++)
+        {
+            await Task.Delay(10);
+        }
+
+        // Summer's folders are still being read: the Drive folder is there, reading, with 2024 already in it.
+        var root = DriveRoot(vm);
+        Assert.True(root.IsReading);
+        Assert.True(vm.IsReadingDrive);
+        Assert.Equal("2024", DriveFolderAt(vm, "2024").Name);
+        Assert.Contains("folder(s) so far", vm.DriveStatusText);
+
+        // Something else updates the tree meanwhile: the reading goes on (it is not started again).
+        var update = vm.UpdateDriveStatusAsync();
+        Assert.False(update.IsCompleted);
+        Assert.True(DriveRoot(vm).IsReading);
+
+        hold.SetResult();
+        await choosing;
+        await vm.DriveTask;
+
+        Assert.False(DriveRoot(vm).IsReading);
+        Assert.False(vm.IsReadingDrive);
+        Assert.Equal("2024", DriveFolderAt(vm, "2024/Summer").Parent!.Name);
+        Assert.StartsWith("My Drive/Photos: 2 folder(s)", vm.DriveStatusText);
+    }
+
+    [UiFact]
+    public async Task A_Drive_folder_that_cannot_be_read_to_the_end_is_not_shown_half()
+    {
+        var vm = await OpenAsync(choose: false);
+        _api.FailListingFor.Add(_summerId);
+
+        await vm.ChangeDriveFolderCommand.ExecuteAsync(null);
+        await vm.DriveTask;
+
+        Assert.DoesNotContain(vm.Folders, f => f.IsDrive);
+        Assert.StartsWith("The Google Drive folder could not be read", vm.DriveStatusText);
     }
 
     [UiFact]

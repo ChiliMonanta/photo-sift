@@ -15,7 +15,12 @@ namespace PhotoSift.Core.Storage;
 /// The folder the upload journal keys this target's uploads by, with the account and the root (the photo folder in
 /// Organize), so a paused upload resumes. Null uses the root alone.
 /// </param>
-public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploader uploader, Func<string?>? journalScope = null)
+/// <param name="folderRetryWait">
+/// While reading the folder structure: how long to wait before listing a folder again after it failed, times the
+/// tries so far (2, 4, 6 seconds by default).
+/// </param>
+public sealed class GoogleDriveStorageTarget(
+    IDriveSession session, DriveUploader uploader, Func<string?>? journalScope = null, TimeSpan? folderRetryWait = null)
     : IStorageTarget
 {
     public const string TargetId = "gdrive";
@@ -117,25 +122,69 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
         return new StorageListing(root, readUtc, folders.Select(f => new StorageFolder(f.Key, f.Value.Name, f.Value.Files, f.Value.Id)).ToList());
     }
 
+    /// <summary>How many folders are listed at the same time while reading the folder structure.</summary>
+    /// <remarks>
+    /// Each request takes a few hundred milliseconds, so one at a time makes a Drive folder with thousands of folders
+    /// take minutes. Six at a time is far below Drive's limit for one user (about 12,000 requests a minute), and
+    /// fewer are used when Drive asks to slow down (see <see cref="ReadFoldersAsync"/>).
+    /// </remarks>
+    public const int ParallelFolderRequests = 6;
+
+    /// <summary>How often one folder is listed again after Drive or the network failed for it (after the client's own retries).</summary>
+    private const int FolderRetries = 3;
+
+    /// <summary>How often the folders found so far are reported while reading.</summary>
+    private static readonly TimeSpan FoundInterval = TimeSpan.FromMilliseconds(250);
+
     /// <summary>
-    /// Reads the folder structure only: one request per folder, asking Drive for folders alone, so no file is listed.
-    /// Folders whose names differ only by case are one, as in <see cref="ReadAsync"/>.
+    /// Reads the folder structure only: one request per folder, asking Drive for folders alone, so no file is listed;
+    /// <see cref="ParallelFolderRequests"/> folders at a time. When Drive asks to slow down (or a request fails on the
+    /// way), that folder is listed again later and fewer are listed at a time, down to one. Folders whose names differ
+    /// only by case are one, as in <see cref="ReadAsync"/>. <paramref name="found"/> gets the folders found so far, a
+    /// few times a second, in an order where a folder comes after its parent.
     /// </summary>
-    public async Task<StorageListing> ReadFoldersAsync(StorageRoot root, IList<string> problems, CancellationToken cancellationToken)
+    public async Task<StorageListing> ReadFoldersAsync(
+        StorageRoot root, IList<string> problems, CancellationToken cancellationToken, IProgress<IReadOnlyList<StorageFolder>>? found = null)
     {
         var readUtc = DateTime.UtcNow;
         var folders = new Dictionary<string, (string Name, string Id)>(StringComparer.OrdinalIgnoreCase)
         {
             [string.Empty] = (string.Empty, root.RootId),
         };
-        var pending = new Queue<(string Id, string Path)>([(root.RootId, string.Empty)]);
+        var pending = new Queue<(string Id, string Path, int Tries)>([(root.RootId, string.Empty, 0)]);
         var visited = new HashSet<string>(StringComparer.Ordinal) { root.RootId };
+        var parallel = ParallelFolderRequests;
+        var unreported = new List<StorageFolder>();
+        var lastReport = new System.Diagnostics.Stopwatch(); // the first ones at once
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var running = new List<Task<((string Id, string Path, int Tries) Folder, IReadOnlyList<DriveItem>? Children, Exception? Error)>>();
         try
         {
-            while (pending.TryDequeue(out var current))
+            while (pending.Count > 0 || running.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                foreach (var child in await Api.ListChildrenAsync(current.Id, foldersOnly: true, cancellationToken).ConfigureAwait(false))
+                while (running.Count < parallel && pending.TryDequeue(out var next))
+                {
+                    running.Add(ListAsync(next, stop.Token));
+                }
+
+                var done = await Task.WhenAny(running).ConfigureAwait(false);
+                running.Remove(done);
+                var (current, children, error) = await done.ConfigureAwait(false);
+                if (error is not null)
+                {
+                    // Drive asked to slow down, or the network failed: fewer at a time, and this folder again later.
+                    if (current.Tries >= FolderRetries)
+                    {
+                        throw error;
+                    }
+
+                    parallel = Math.Max(1, parallel / 2);
+                    running.Add(ListAsync(current with { Tries = current.Tries + 1 }, stop.Token));
+                    continue;
+                }
+
+                foreach (var child in children!)
                 {
                     if (!child.IsFolder || !visited.Add(child.Id))
                     {
@@ -150,7 +199,15 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
                     }
 
                     folders[path] = (child.Name, child.Id);
-                    pending.Enqueue((child.Id, path));
+                    unreported.Add(new StorageFolder(path, child.Name, [], child.Id));
+                    pending.Enqueue((child.Id, path, 0));
+                }
+
+                if (found is not null && unreported.Count > 0 && (!lastReport.IsRunning || lastReport.Elapsed >= FoundInterval))
+                {
+                    found.Report(unreported);
+                    unreported = [];
+                    lastReport.Restart();
                 }
             }
         }
@@ -158,9 +215,45 @@ public sealed class GoogleDriveStorageTarget(IDriveSession session, DriveUploade
         {
             throw error;
         }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false); // the requests still running when one failed
+        }
+
+        if (found is not null && unreported.Count > 0)
+        {
+            found.Report(unreported);
+        }
 
         return new StorageListing(root, readUtc, folders.Select(f => new StorageFolder(f.Key, f.Value.Name, [], f.Value.Id)).ToList());
+
+        async Task<((string Id, string Path, int Tries), IReadOnlyList<DriveItem>?, Exception?)> ListAsync(
+            (string Id, string Path, int Tries) folder, CancellationToken token)
+        {
+            try
+            {
+                if (folder.Tries > 0)
+                {
+                    await Task.Delay((folderRetryWait ?? TimeSpan.FromSeconds(2)) * folder.Tries, token).ConfigureAwait(false);
+                }
+
+                return (folder, await Api.ListChildrenAsync(folder.Id, foldersOnly: true, token).ConfigureAwait(false), null);
+            }
+            catch (Exception ex) when (IsWorthRetrying(ex, token))
+            {
+                return (folder, null, ex);
+            }
+        }
     }
+
+    /// <summary>Drive asked to slow down or failed for a moment, or the network did (also a request that timed out).</summary>
+    private static bool IsWorthRetrying(Exception ex, CancellationToken token) => ex switch
+    {
+        DriveApiException api => api.IsTransient,
+        HttpRequestException => true,
+        OperationCanceledException => !token.IsCancellationRequested, // HttpClient's timeout
+        _ => false,
+    };
 
     /// <summary>Reads one Drive folder's photos and videos now (metadata only), with Google's checksums.</summary>
     public async Task<IReadOnlyList<StorageEntry>> ReadFilesAsync(StorageRoot root, StorageFolder folder, CancellationToken cancellationToken)

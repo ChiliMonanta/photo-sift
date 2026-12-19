@@ -1425,6 +1425,10 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
     [ObservableProperty]
     public partial bool IsDropTarget { get; set; }
 
+    /// <summary>The Drive folder's row while its folders are read from Google Drive (a small progress bar).</summary>
+    [ObservableProperty]
+    public partial bool IsReading { get; set; }
+
     public string Label => PhotoCount > 0 ? $"{Name} ({PhotoCount:N0})" : Name;
 
     /// <summary>A temporary row for a folder that is not created yet (New folder).</summary>

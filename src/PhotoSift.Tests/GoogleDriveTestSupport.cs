@@ -156,12 +156,30 @@ public sealed class FakeDriveApi : IDriveApi
             throw new DriveApiException(500, "Internal error (simulated).");
         }
 
-        IReadOnlyList<DriveItem> children = _items.Values
+        if (FailListingOnceFor.Remove(folderId))
+        {
+            throw new DriveApiException(429, "Rate limit exceeded (simulated).");
+        }
+
+        IReadOnlyList<DriveItem> Children() => _items.Values
             .Where(i => i.Parents.Contains(folderId) && !i.Trashed && (!foldersOnly || i.IsFolder))
             .OrderBy(i => i.Name, StringComparer.Ordinal)
             .ToList();
-        return Task.FromResult(children);
+
+        return DuringListing is { } during ? AfterAsync() : Task.FromResult(Children());
+
+        async Task<IReadOnlyList<DriveItem>> AfterAsync()
+        {
+            await during(folderId);
+            return Children();
+        }
     }
+
+    /// <summary>Awaited while a folder's children are listed (e.g. to hold one, or to count how many are listed at once).</summary>
+    public Func<string, Task>? DuringListing { get; set; }
+
+    /// <summary>Folders whose listing fails once, as when Google asks to slow down (429), and then works.</summary>
+    public HashSet<string> FailListingOnceFor { get; } = [];
 
     // ---- Uploads ----------------------------------------------------------------------------
 
