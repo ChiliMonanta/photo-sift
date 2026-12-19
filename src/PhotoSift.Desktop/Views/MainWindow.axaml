@@ -10,6 +10,32 @@
         Width="1100" Height="760" MinWidth="720" MinHeight="480">
 
   <Window.Styles>
+    <!-- The divider between Organize's folders and photos: a thin grip that shows under the pointer and while dragged -->
+    <Style Selector="GridSplitter.treeSplitter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Cursor" Value="SizeWestEast" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="Transparent">
+            <Border x:Name="PART_Grip" Width="4" CornerRadius="2" Margin="0,8" HorizontalAlignment="Center"
+                    Background="{DynamicResource SystemControlHighlightAccentBrush}" Opacity="0">
+              <Border.Transitions>
+                <Transitions>
+                  <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                </Transitions>
+              </Border.Transitions>
+            </Border>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="GridSplitter.treeSplitter:pointerover /template/ Border#PART_Grip">
+      <Setter Property="Opacity" Value="0.55" />
+    </Style>
+    <Style Selector="GridSplitter.treeSplitter:pressed /template/ Border#PART_Grip">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
     <!-- Small borderless icon buttons above the folder tree in Sort photos -->
     <Style Selector="Button.treeTool">
       <Setter Property="Background" Value="Transparent" />
@@ -682,7 +708,7 @@
             </Expander>
           </StackPanel>
 
-          <Grid ColumnDefinitions="300,12,*">
+          <Grid x:Name="SortColumns" ColumnDefinitions="300,12,*">
             <!-- Folders -->
             <Border Classes="card">
               <DockPanel>
@@ -862,6 +888,9 @@
             </Border>
 
             <!-- Photos in the selected folder (virtualized: previews load only for shown photos) -->
+            <!-- The divider: drag to make the tree wider or narrower (remembered); double-click for the usual width -->
+            <GridSplitter Grid.Column="1" x:Name="SortTreeSplitter" Classes="treeSplitter" ResizeDirection="Columns"
+                          ToolTip.Tip="Drag to make the folders wider or narrower. Double-click for the usual width." />
             <Border Grid.Column="2" Classes="card">
               <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">

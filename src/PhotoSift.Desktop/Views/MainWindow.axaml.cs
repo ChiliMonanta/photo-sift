@@ -105,6 +105,7 @@ public partial class MainWindow : Window
             RenameFolderMenuItem.InputGesture = new KeyGesture(Key.Enter); // as in Finder
         }
 
+        SetUpTreeSplitter();
         DataContextChanged += (_, _) =>
         {
             if ((DataContext as MainWindowViewModel)?.Import is { } import)
@@ -129,6 +130,7 @@ public partial class MainWindow : Window
 
             if (Sort is { } sort)
             {
+                ApplyTreeWidth(sort);
                 sort.FocusTreeRequested += () => FocusSelectedFolder();
                 sort.CloseConfirmed += () =>
                 {
@@ -172,6 +174,34 @@ public partial class MainWindow : Window
     }
 
     private SortViewModel? Sort => (DataContext as MainWindowViewModel)?.Sort;
+
+    /// <summary>The divider between Organize's folders and photos: its width is remembered, and a double-click resets it.</summary>
+    private void SetUpTreeSplitter()
+    {
+        var tree = SortColumns.ColumnDefinitions[0];
+        tree.MinWidth = SortViewModel.MinTreeWidth;
+        tree.MaxWidth = SortViewModel.MaxTreeWidth;
+        SortColumns.ColumnDefinitions[2].MinWidth = 320; // the photos always keep room for a couple of tiles
+        SortTreeSplitter.DragCompleted += (_, _) =>
+        {
+            if (Sort is { } sort)
+            {
+                sort.TreeWidth = tree.ActualWidth;
+                ApplyTreeWidth(sort);
+            }
+        };
+        SortTreeSplitter.DoubleTapped += (_, e) =>
+        {
+            if (Sort is { } sort)
+            {
+                sort.TreeWidth = SortViewModel.DefaultTreeWidth;
+                ApplyTreeWidth(sort);
+                e.Handled = true;
+            }
+        };
+    }
+
+    private void ApplyTreeWidth(SortViewModel sort) => SortColumns.ColumnDefinitions[0].Width = new GridLength(sort.TreeWidth);
 
     // Set when the user chose Close PhotoSift in the question about the queue, so closing does not ask again.
     private bool _closeConfirmed;
