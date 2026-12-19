@@ -19,7 +19,7 @@ Organize (SPEC §12) currently talks to two destinations through unrelated code 
 
 Stage 1 puts both behind one interface, `IStorageTarget`, so that:
 
-* `Outbox`, the review, and running the queue work on "a target", not on "local or Drive".
+* `Outbox`, the question, and running the queue work on "a target", not on "local or Drive".
 * A new provider is one new adapter class plus its tests, with no changes to Organize.
 
 ### Non-goals in stage 1

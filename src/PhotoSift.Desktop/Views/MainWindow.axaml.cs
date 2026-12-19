@@ -256,8 +256,7 @@ public partial class MainWindow : Window
     /// <summary>The button to focus when a part of the queue dialog opens, or null.</summary>
     private Button? RunDialogFocus(SortViewModel sort, string? property) => property switch
     {
-        nameof(SortViewModel.IsPreparingUpload) when sort.IsPreparingUpload => CancelPrepareButton,
-        nameof(SortViewModel.IsReviewingUpload) when sort.IsReviewingUpload => CancelReviewButton,
+        nameof(SortViewModel.IsReviewingUpload) when sort.IsReviewingUpload => StartUploadButton, // Enter runs it
         nameof(SortViewModel.IsRunningQueue) when sort.IsRunningQueue => StopRunButton,
         nameof(SortViewModel.IsShowingRunReport) when sort.IsShowingRunReport => CloseRunReportButton,
         _ => null,

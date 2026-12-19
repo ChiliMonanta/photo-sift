@@ -24,6 +24,7 @@ public sealed class ResultLog
     private readonly List<(string Label, int Count)> _counts = [];
     private readonly List<(ProblemKind Kind, List<string> Reasons)> _problems = [];
     private readonly List<string> _notes = [];
+    private readonly List<string> _infos = [];
     private readonly StringBuilder _log = new();
 
     /// <summary>Counts a result ("Moved"), shown in the key results in the order first counted; with a line for the log.</summary>
@@ -67,9 +68,24 @@ public sealed class ResultLog
         _log.AppendLine(note);
     }
 
+    /// <summary>
+    /// Something worth knowing that needs nothing done (e.g. folders created in Drive, photos Drive had already); shown
+    /// in the result, and in the log, but a result with only these closes by itself.
+    /// </summary>
+    public void Info(string info)
+    {
+        _infos.Add(info);
+        _log.AppendLine(info);
+    }
+
     public int ProblemCount => _problems.Sum(p => p.Reasons.Count);
 
     public IReadOnlyList<string> Notes => _notes;
+
+    public IReadOnlyList<string> Infos => _infos;
+
+    /// <summary>Nothing went wrong and nothing stopped: no problems and no notes (paused, stopped, failed).</summary>
+    public bool IsClean => ProblemCount == 0 && _notes.Count == 0;
 
     /// <summary>"Moved 12 · Uploaded 40 · Problems 2", or <paramref name="nothing"/> when nothing was counted.</summary>
     public string KeyResults(string nothing)
