@@ -15,9 +15,9 @@ public partial class MainWindow : Window
     /// <summary>Photos dragged within PhotoSift; never offered to other apps.</summary>
     private static readonly DataFormat<DraggedPhotos> PhotosFormat = DataFormat.CreateInProcessFormat<DraggedPhotos>("PhotoSift.Photos");
 
-    /// <summary>A folder dragged within the Sort photos tree.</summary>
-    private static readonly DataFormat<DraggedSortFolder> SortFolderFormat =
-        DataFormat.CreateInProcessFormat<DraggedSortFolder>("PhotoSift.SortFolder");
+    /// <summary>Folders dragged in Organize: one from the tree, or one or more folder tiles from the photo grid.</summary>
+    private static readonly DataFormat<DraggedSortFolders> SortFolderFormat =
+        DataFormat.CreateInProcessFormat<DraggedSortFolders>("PhotoSift.SortFolders");
 
     /// <summary>How long a dragged item must stay over a closed folder before it opens.</summary>
     private static readonly TimeSpan HoverToOpen = TimeSpan.FromMilliseconds(700);
@@ -39,6 +39,12 @@ public partial class MainWindow : Window
     private KeyModifiers _pressedModifiers;
     private PointerPressedEventArgs? _folderPressed;
     private Point _folderPressedAt;
+
+    // A press on a folder tile in the photo grid: a click, a double-click (opens it) or the start of a drag.
+    private PointerPressedEventArgs? _tilePressed;
+    private Point _tilePressedAt;
+    private SortFolderViewModel? _pressedTile;
+    private KeyModifiers _tilePressedModifiers;
     private SortFolderViewModel? _pressedSortFolder;
     private SortFolderViewModel? _hoverFolder;
     private DateTime _hoverSince;
@@ -70,6 +76,14 @@ public partial class MainWindow : Window
         SortFolderTree.AddHandler(DragDrop.DragOverEvent, OnFolderDragOver);
         SortFolderTree.AddHandler(DragDrop.DragLeaveEvent, OnFolderDragLeave);
         SortFolderTree.AddHandler(DragDrop.DropEvent, OnFolderDrop);
+
+        // The folder tiles in the photo grid: click, double-click to open, drag, and drop photos or folders on them.
+        SortFolderTiles.AddHandler(PointerPressedEvent, OnFolderTilePointerPressed, RoutingStrategies.Tunnel);
+        SortFolderTiles.AddHandler(PointerMovedEvent, OnFolderTilePointerMoved, RoutingStrategies.Tunnel);
+        SortFolderTiles.AddHandler(PointerReleasedEvent, OnFolderTilePointerReleased, RoutingStrategies.Tunnel);
+        SortFolderTiles.AddHandler(DragDrop.DragOverEvent, OnFolderDragOver);
+        SortFolderTiles.AddHandler(DragDrop.DragLeaveEvent, OnFolderDragLeave);
+        SortFolderTiles.AddHandler(DragDrop.DropEvent, OnFolderDrop);
 
         // Typing folder names in the tree, and its keys and right-click menu.
         SortFolderTree.AddHandler(KeyDownEvent, OnFolderNameKeyDown, RoutingStrategies.Tunnel);
@@ -126,6 +140,11 @@ public partial class MainWindow : Window
                     if (e.PropertyName == nameof(SortViewModel.EditingFolder) && sort.EditingFolder is { } folder)
                     {
                         Dispatcher.UIThread.Post(() => FocusFolderName(folder), DispatcherPriority.Loaded);
+                    }
+                    else if (e.PropertyName == nameof(SortViewModel.SelectedFolder))
+                    {
+                        // Opened from a folder tile, Up or a favorite: the tree shows it too (opened above, scrolled to).
+                        ShowSelectedFolderInTree();
                     }
                     else if (e.PropertyName == nameof(SortViewModel.IsConfirmingEmptyOutbox) && sort.IsConfirmingEmptyOutbox)
                     {
@@ -223,6 +242,28 @@ public partial class MainWindow : Window
             box.Focus();
             box.SelectAll();
         }
+    }
+
+    /// <summary>Scrolls the tree to the selected folder's row, without taking the keyboard focus (once its row exists).</summary>
+    private void ShowSelectedFolderInTree(int attempts = 10)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Sort?.SelectedFolder is not { } folder)
+            {
+                return;
+            }
+
+            if (SortFolderTree.TreeContainerFromItem(folder) is Control row)
+            {
+                // Its own line, not the folders open below it.
+                (row.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => c.Name == "PART_HeaderPresenter") ?? row).BringIntoView();
+            }
+            else if (attempts > 1)
+            {
+                ShowSelectedFolderInTree(attempts - 1);
+            }
+        }, DispatcherPriority.Loaded);
     }
 
     /// <summary>
@@ -443,7 +484,7 @@ public partial class MainWindow : Window
 
         _folderPressed = null;
         var data = new DataTransfer();
-        data.Add(DataTransferItem.Create(SortFolderFormat, new DraggedSortFolder(folder)));
+        data.Add(DataTransferItem.Create(SortFolderFormat, new DraggedSortFolders([folder])));
         try
         {
             await DragDrop.DoDragDropAsync(pressed, data, DragDropEffects.Move);
@@ -637,6 +678,10 @@ public partial class MainWindow : Window
         {
             sort.SelectNoneCommand.Execute(null);
         }
+        else if (e.Key == Key.Back && e.KeyModifiers == KeyModifiers.None && sort.GoUpCommand.CanExecute(null))
+        {
+            sort.GoUpCommand.Execute(null);
+        }
         else if (e.Key == Key.Delete && sort.DeletePhotosCommand.CanExecute(null))
         {
             // Like File Explorer: to the trash at once, without asking.
@@ -675,6 +720,10 @@ public partial class MainWindow : Window
         var photos = sort.StartDrag(photo, IsCtrl(_pressedModifiers));
         var data = new DataTransfer();
         data.Add(DataTransferItem.Create(PhotosFormat, new DraggedPhotos(photos)));
+        if (sort.DraggableSelectedTiles is { Count: > 0 } tiles)
+        {
+            data.Add(DataTransferItem.Create(SortFolderFormat, new DraggedSortFolders(tiles, FromGrid: true))); // folders selected too
+        }
         try
         {
             await DragDrop.DoDragDropAsync(pressed, data, DragDropEffects.Move);
@@ -682,6 +731,86 @@ public partial class MainWindow : Window
         finally
         {
             sort.ShowDropTarget(null);
+        }
+    }
+
+    /// <summary>The folder tile under the pointer in the photo grid.</summary>
+    private static SortFolderViewModel? FolderTileAt(object? source) =>
+        (source as Visual)?.GetSelfAndVisualAncestors().OfType<Border>()
+            .FirstOrDefault(b => b.Classes.Contains("folderTile"))?.DataContext as SortFolderViewModel;
+
+    /// <summary>A press on a folder tile: a double-click opens the folder; otherwise a click or a drag may follow.</summary>
+    private void OnFolderTilePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        _tilePressed = null;
+        if (Sort is not { } sort || !e.GetCurrentPoint(SortFolderTiles).Properties.IsLeftButtonPressed ||
+            FolderTileAt(e.Source) is not { } folder)
+        {
+            return;
+        }
+
+        SortPhotoArea.Focus();
+        e.Handled = true;
+        if (e.ClickCount == 2 && !IsCtrl(e.KeyModifiers) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            sort.OpenFolderTile(folder);
+            return;
+        }
+
+        _tilePressed = e;
+        _tilePressedAt = e.GetPosition(SortFolderTiles);
+        _pressedTile = folder;
+        _tilePressedModifiers = e.KeyModifiers;
+    }
+
+    /// <summary>A press and release on a folder tile without a drag: select it, as a photo.</summary>
+    private void OnFolderTilePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_tilePressed is null || _pressedTile is not { } folder || Sort is not { } sort)
+        {
+            return;
+        }
+
+        _tilePressed = null;
+        sort.ClickFolderTile(folder, IsCtrl(_tilePressedModifiers), _tilePressedModifiers.HasFlag(KeyModifiers.Shift));
+        e.Handled = true;
+    }
+
+    /// <summary>Dragging folder tiles (the selected ones): onto a folder in the tree, a favorite or another tile.</summary>
+    private async void OnFolderTilePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_tilePressed is not { } pressed || _pressedTile is not { } folder || Sort is not { } sort)
+        {
+            return;
+        }
+
+        var delta = e.GetPosition(SortFolderTiles) - _tilePressedAt;
+        if (Math.Abs(delta.X) < DragThreshold && Math.Abs(delta.Y) < DragThreshold)
+        {
+            return;
+        }
+
+        _tilePressed = null;
+        var folders = sort.StartFolderTileDrag(folder, IsCtrl(_tilePressedModifiers));
+        if (folders.Count == 0)
+        {
+            return; // Drive folders are not moved
+        }
+
+        var data = new DataTransfer();
+        data.Add(DataTransferItem.Create(SortFolderFormat, new DraggedSortFolders(folders, FromGrid: true)));
+        if (sort.SelectedPhotos is { Count: > 0 } selectedPhotos)
+        {
+            data.Add(DataTransferItem.Create(PhotosFormat, new DraggedPhotos(selectedPhotos))); // photos selected too
+        }
+        try
+        {
+            await DragDrop.DoDragDropAsync(pressed, data, DragDropEffects.Move);
+        }
+        finally
+        {
+            sort.ShowFolderDropTarget(null, null);
+            _hoverFolder = null;
         }
     }
 
@@ -693,17 +822,9 @@ public partial class MainWindow : Window
             OpenOnHover(target);
         }
 
-        bool canDrop;
-        if (e.DataTransfer.TryGetValue(SortFolderFormat) is { } dragged)
-        {
-            canDrop = Sort?.CanDropFolderOn(dragged.Folder, target) == true;
-            Sort?.ShowFolderDropTarget(dragged.Folder, target);
-        }
-        else
-        {
-            canDrop = e.DataTransfer.Contains(PhotosFormat) && Sort?.CanDropOn(target) == true;
-            Sort?.ShowDropTarget(canDrop ? target : null);
-        }
+        var (folders, photos, _) = Dragged(e);
+        var canDrop = Sort?.CanDropSelectionOn(folders, photos, target) == true;
+        Sort?.ShowSelectionDropTarget(folders, photos, target);
 
         e.DragEffects = canDrop ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
@@ -720,15 +841,11 @@ public partial class MainWindow : Window
     {
         e.Handled = true;
         _hoverFolder = null;
-        if (Sort is { } folderSort && FolderAt(e) is { } folderTarget && e.DataTransfer.TryGetValue(SortFolderFormat) is { } draggedFolder)
+        var (folders, photos, fromGrid) = Dragged(e);
+        if (Sort is { } sort && FolderAt(e) is { } target && sort.CanDropSelectionOn(folders, photos, target))
         {
             e.DragEffects = DragDropEffects.Move;
-            await folderSort.DropFolderAsync(draggedFolder.Folder, folderTarget);
-        }
-        else if (Sort is { } sort && FolderAt(e) is { } target && e.DataTransfer.TryGetValue(PhotosFormat) is { } dragged)
-        {
-            e.DragEffects = DragDropEffects.Move;
-            await sort.DropAsync(target, dragged.Photos);
+            await sort.DropSelectionAsync(folders, photos, target, fromGrid);
         }
         else
         {
@@ -737,11 +854,20 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>The folder of the tree item, or of the favorite, under the pointer.</summary>
+    /// <summary>The folders and photos being dragged (either may be none), and whether from the photo grid.</summary>
+    private static (IReadOnlyList<SortFolderViewModel> Folders, IReadOnlyList<SortPhotoViewModel> Photos, bool FromGrid) Dragged(DragEventArgs e)
+    {
+        var folders = e.DataTransfer.TryGetValue(SortFolderFormat);
+        var photos = e.DataTransfer.TryGetValue(PhotosFormat);
+        return (folders?.Folders ?? [], photos?.Photos ?? [], folders?.FromGrid ?? false);
+    }
+
+    /// <summary>The folder of the tree item, the folder tile or the favorite under the pointer.</summary>
     private static SortFolderViewModel? FolderAt(DragEventArgs e) =>
         (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Control>().Select(c => c switch
         {
             TreeViewItem { DataContext: SortFolderViewModel folder } => folder,
+            Border { DataContext: SortFolderViewModel tile } border when border.Classes.Contains("folderTile") => tile,
             { DataContext: SortFavoriteViewModel favorite } => favorite.Folder,
             _ => null,
         }).FirstOrDefault(f => f is not null);
@@ -750,7 +876,7 @@ public partial class MainWindow : Window
     private static T? ItemAt<T>(object? source) where T : class =>
         (source as Visual)?.GetSelfAndVisualAncestors().OfType<TreeViewItem>().FirstOrDefault()?.DataContext as T;
 
-    private sealed record DraggedSortFolder(SortFolderViewModel Folder);
+    private sealed record DraggedSortFolders(IReadOnlyList<SortFolderViewModel> Folders, bool FromGrid = false);
 
     private sealed record DraggedPhotos(IReadOnlyList<SortPhotoViewModel> Photos);
 }

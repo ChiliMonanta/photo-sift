@@ -574,6 +574,44 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task Folder_tiles_selected_in_the_grid_and_dropped_on_Drive_queue_each_folders_photos_and_the_grid_stays()
+    {
+        _temp.WriteImage("Photos/2024/Autumn/leaves.jpg", seed: 22);
+        var vm = await OpenAsync();
+        var y2024 = LocalFolder(vm, "2024");
+        await SelectAsync(vm, y2024);
+        Assert.True(vm.ShowsFolderTiles);
+        Assert.Equal(["Autumn", "Summer"], y2024.Children.Select(f => f.Name));
+
+        vm.ClickFolderTile(LocalFolder(vm, "Autumn"), ctrl: false, shift: false);
+        vm.ClickFolderTile(LocalFolder(vm, "Summer"), ctrl: true, shift: false);
+        var dragged = vm.StartFolderTileDrag(LocalFolder(vm, "Summer"));
+        Assert.True(vm.CanDropFoldersOn(dragged, DriveRoot(vm)));
+        await vm.DropFoldersAsync(dragged, DriveRoot(vm), fromGrid: true);
+
+        Assert.Equal(1, DriveFolderAt(vm, "Autumn").WaitingCount);
+        Assert.Equal(2, DriveFolderAt(vm, "Summer").WaitingCount);
+        Assert.Same(y2024, vm.SelectedFolder); // still in 2024
+        Assert.True(File.Exists(_temp.PathOf("Photos/2024/Autumn/leaves.jpg"))); // nothing moves on this computer
+    }
+
+    [UiFact]
+    public async Task A_Drive_folder_shows_its_folders_as_tiles_which_cannot_be_dragged()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, DriveRoot(vm));
+
+        Assert.True(vm.ShowsFolderTiles);
+        var y2024 = Assert.Single(DriveRoot(vm).Children);
+        Assert.Empty(vm.StartFolderTileDrag(y2024));
+
+        vm.OpenFolderTile(y2024);
+        await vm.PhotosTask;
+        Assert.Same(y2024, vm.SelectedFolder);
+        Assert.Equal("↑ Photos (Google Drive)", vm.UpText);
+    }
+
+    [UiFact]
     public async Task A_folder_dropped_on_Drive_merges_into_the_Drive_folders_with_the_same_names()
     {
         // This computer: Photos/2024/Summer/{beach.jpg, new.jpg}; Drive: Photos/2024/Summer/beach.jpg (the same photo).

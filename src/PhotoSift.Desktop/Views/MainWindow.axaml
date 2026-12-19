@@ -34,6 +34,17 @@
     <Style Selector="Border.photoTile.selected:pointerover">
       <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentMediumBrush}" />
     </Style>
+    <!-- A folder tile in the photo grid: a large folder (dashed when planned in Google Drive) -->
+    <Style Selector="Path.folderTileIcon">
+      <Setter Property="Fill" Value="#F2C45A" />
+      <Setter Property="Stroke" Value="#C89A2E" />
+      <Setter Property="StrokeThickness" Value="0.5" />
+      <Setter Property="StrokeJoin" Value="Round" />
+    </Style>
+    <Style Selector="Path.folderTileIcon.planned">
+      <Setter Property="Fill" Value="Transparent" />
+      <Setter Property="StrokeDashArray" Value="2,1.5" />
+    </Style>
     <Style Selector="Border.photoTile.focused">
       <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
     </Style>
@@ -882,7 +893,13 @@
                             ToolTip.Tip="Moves the selected photos and videos to the trash, where they can be restored (also the Delete key)." />
                   </StackPanel>
                   <StackPanel Spacing="2">
-                    <TextBlock Classes="heading" Text="{Binding SelectedFolder.DisplayPath, FallbackValue=''}" TextWrapping="Wrap" />
+                    <DockPanel>
+                      <!-- Up: back to the folder above (the tree follows); also Backspace -->
+                      <Button DockPanel.Dock="Left" Content="{Binding UpText}" Command="{Binding GoUpCommand}" IsVisible="{Binding HasParentFolder}"
+                              Margin="0,0,8,0" Padding="8,1" VerticalAlignment="Center"
+                              ToolTip.Tip="Shows the folder above this one (also Backspace)" />
+                      <TextBlock Classes="heading" Text="{Binding SelectedFolder.DisplayPath, FallbackValue=''}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
                     <TextBlock Classes="muted" Text="{Binding SelectionText}" />
                   </StackPanel>
                 </DockPanel>
@@ -912,6 +929,56 @@
                 <!-- Focusable, so the arrow keys, Space, Enter, Ctrl+A, Esc and Delete work on the photos -->
                 <Border x:Name="SortPhotoArea" Focusable="True" Background="Transparent" FocusAdorner="{x:Null}">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                  <!-- The shown folder's subfolders (not in the Inbox or the Outbox): double-click to open, drag onto a
+                       folder (several with Ctrl/Shift), or drop photos and folders on them. Handled in code. -->
+                  <ItemsControl x:Name="SortFolderTiles" ItemsSource="{Binding SelectedFolder.Children, FallbackValue={x:Null}}"
+                                IsVisible="{Binding ShowsFolderTiles}" DragDrop.AllowDrop="True">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <WrapPanel />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SortFolderViewModel">
+                        <Border Classes="photoTile folderTile" Classes.selected="{Binding IsTileSelected}" IsVisible="{Binding !IsNew}"
+                                Width="156" Height="176" Margin="0,0,8,8" Padding="4" CornerRadius="4" BorderThickness="2"
+                                ToolTip.Tip="{Binding DisplayPath}">
+                          <Panel>
+                            <DockPanel>
+                              <TextBlock DockPanel.Dock="Bottom" Text="{Binding Label}" TextTrimming="CharacterEllipsis"
+                                         FontSize="12" Margin="2,4,2,0" />
+                              <Panel Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
+                                <Viewbox Width="92" Height="80" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                  <Panel>
+                                    <Path Classes="folderTileIcon" Classes.planned="{Binding IsPlanned}"
+                                          Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" />
+                                  </Panel>
+                                </Viewbox>
+                                <TextBlock Text="☁" IsVisible="{Binding IsDrive}" FontSize="18" Margin="0,0,0,10"
+                                           HorizontalAlignment="Center" VerticalAlignment="Bottom" Foreground="#FFFFFF"
+                                           ToolTip.Tip="A folder in Google Drive" />
+                              </Panel>
+                            </DockPanel>
+                            <!-- Photos waiting to go here, or into the folders inside it -->
+                            <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" Spacing="2">
+                              <Border Classes="driveBadge upload"
+                                      IsVisible="{Binding HasDriveBadge}" ToolTip.Tip="{Binding DriveToolTip}">
+                                <TextBlock Text="{Binding DriveBadge}" />
+                              </Border>
+                              <Border Classes="driveBadge inside" IsVisible="{Binding HasInsideWaiting}"
+                                      ToolTip.Tip="{Binding InsideToolTip}">
+                                <TextBlock Text="{Binding InsideBadge}" />
+                              </Border>
+                            </StackPanel>
+                            <!-- Dragged photos or folders can be dropped here -->
+                            <Border CornerRadius="3" IsHitTestVisible="False"
+                                    Background="{Binding IsDropTarget, Converter={x:Static svc:DropTargetBrush.Converter}}" />
+                          </Panel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
                   <ItemsRepeater x:Name="SortPhotoGrid" ItemsSource="{Binding Photos}">
                     <ItemsRepeater.Layout>
                       <UniformGridLayout MinItemWidth="156" MinItemHeight="176" MinRowSpacing="8" MinColumnSpacing="8" />
@@ -963,6 +1030,7 @@
                       </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                   </ItemsRepeater>
+                  </StackPanel>
                 </ScrollViewer>
                 </Border>
               </DockPanel>

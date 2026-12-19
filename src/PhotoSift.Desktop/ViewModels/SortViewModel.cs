@@ -353,6 +353,7 @@ public sealed partial class SortViewModel : ObservableObject
         }
 
         var value = newValue;
+        OnShownFolderChangedForTiles(oldValue);
         if (oldValue is not null)
         {
             oldValue.IsCurrent = false;
@@ -516,8 +517,13 @@ public sealed partial class SortViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private void SelectAll() => Select(_ => true);
 
+    /// <summary>Select none (also Esc): no photo and no folder tile.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private void SelectNone() => Select(_ => false);
+    private void SelectNone()
+    {
+        Select(_ => false);
+        ClearFolderTiles();
+    }
 
     /// <summary>
     /// A click on a photo, as in file managers: only it is selected; with Ctrl it is added or
@@ -538,6 +544,7 @@ public sealed partial class SortViewModel : ObservableObject
         else
         {
             Select(p => ReferenceEquals(p, photo));
+            ClearFolderTiles();
             _anchor = photo;
         }
 
@@ -832,6 +839,7 @@ public sealed partial class SortViewModel : ObservableObject
             else
             {
                 Select(p => ReferenceEquals(p, pressed));
+                ClearFolderTiles();
             }
 
             _anchor = pressed;
@@ -1281,6 +1289,8 @@ public sealed partial class SortViewModel : ObservableObject
         SelectionText = Photos.Count == 0
             ? SelectedFolder is null ? string.Empty
                 : SelectedFolder.IsOutbox ? "Nothing in the Outbox. Drag photos onto a Google Drive folder to place them there."
+                : SelectedFolder is { IsSpecial: false, Children.Count: > 0 }
+                    ? "No photos or videos directly in this folder. Double-click a folder to open it."
                 : "No photos or videos in this folder."
             : $"{selected:N0} of {Photos.Count:N0} selected";
         MoveCommand.NotifyCanExecuteChanged();
@@ -1425,6 +1435,10 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
     [ObservableProperty]
     public partial bool IsDropTarget { get; set; }
 
+    /// <summary>Selected as a tile in the photo grid (the folder shown is its parent).</summary>
+    [ObservableProperty]
+    public partial bool IsTileSelected { get; set; }
+
     /// <summary>The Drive folder's row while its folders are read from Google Drive (a small progress bar).</summary>
     [ObservableProperty]
     public partial bool IsReading { get; set; }
@@ -1472,13 +1486,16 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
 
     /// <summary>Photos queued for the folders inside this one, at any depth (not for this folder itself).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(InsideBadge), nameof(HasInsideBadge), nameof(InsideToolTip))]
+    [NotifyPropertyChangedFor(nameof(InsideBadge), nameof(HasInsideBadge), nameof(InsideToolTip), nameof(HasInsideWaiting))]
     public partial int InsideWaitingCount { get; set; }
 
     /// <summary>"→ 12 inside" (outlined): photos waiting further down, shown while the folder is closed, so they are not hidden in the tree.</summary>
     public string InsideBadge => $"{(IsDrive ? "↑" : "→")} {InsideWaitingCount:N0} inside";
 
     public bool HasInsideBadge => !IsExpanded && InsideWaitingCount > 0;
+
+    /// <summary>Photos wait to go into folders inside it (its tile in the photo grid says so, open or not).</summary>
+    public bool HasInsideWaiting => InsideWaitingCount > 0;
 
     public string InsideToolTip => IsDrive
         ? $"{InsideWaitingCount:N0} photo(s) waiting to be uploaded to folders inside {Name}. Open it to see where."
