@@ -10,6 +10,32 @@ namespace PhotoSift.Desktop.ViewModels;
 public sealed partial class SortViewModel
 {
     private const string ViewSettingPrefix = "sort.view:";
+    private const string TreeWidthSetting = "sort.treeWidth";
+
+    /// <summary>The folder tree's width at first, and after a double-click on the divider.</summary>
+    public const double DefaultTreeWidth = 300;
+
+    /// <summary>The narrowest and widest the tree can be dragged to.</summary>
+    public const double MinTreeWidth = 220, MaxTreeWidth = 700;
+
+    /// <summary>
+    /// The folder tree's width, set by dragging the divider between it and the photos (remembered; kept between
+    /// <see cref="MinTreeWidth"/> and <see cref="MaxTreeWidth"/>).
+    /// </summary>
+    public double TreeWidth
+    {
+        get => _settings?.GetSetting(TreeWidthSetting) is { } saved &&
+               double.TryParse(saved, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var width) &&
+               double.IsFinite(width)
+            ? Math.Clamp(width, MinTreeWidth, MaxTreeWidth)
+            : DefaultTreeWidth;
+        set
+        {
+            var width = Math.Round(Math.Clamp(double.IsFinite(value) ? value : DefaultTreeWidth, MinTreeWidth, MaxTreeWidth));
+            _settings?.SetSetting(TreeWidthSetting, width.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            OnPropertyChanged();
+        }
+    }
 
     // Open folders read from the settings at start-up; used once, by the first reading of the tree.
     private HashSet<string>? _restoredExpanded;
