@@ -63,7 +63,10 @@ public sealed class FolderMoreMenuTests
                 var menu = Assert.IsType<ContextMenu>(button.ContextMenu);
                 Assert.True(menu.IsOpen);
                 var items = menu.Items.OfType<MenuItem>().ToList();
-                Assert.Equal(["Change folder…", "Remove from Organize"], items.Select(i => i.Header));
+                // A photo folder also has Keep photos in this folder (unchecked by default); the Inbox always moves.
+                Assert.Equal(row.IsInbox ? ["Change folder…", "Remove from Organize"] : ["Change folder…", "Remove from Organize", "Keep photos in this folder"],
+                    items.Select(i => i.Header));
+                Assert.All(items.Skip(2), i => Assert.False(i.IsChecked));
                 Assert.All(items, i => Assert.Same(row, i.CommandParameter));
                 Assert.Same(selected, sort.SelectedFolder); // it acts on the row; the photos shown stay
 
