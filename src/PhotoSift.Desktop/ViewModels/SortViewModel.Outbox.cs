@@ -305,7 +305,9 @@ public sealed partial class SortViewModel
 
     /// <summary>
     /// A folder on this computer dropped on a Drive folder: its photos and its subfolders' photos are queued for a
-    /// folder with its name inside the Drive folder, keeping the subfolders. New Drive folders are planned.
+    /// folder with its name inside the Drive folder, keeping the subfolders. New Drive folders are planned. A photo
+    /// in it that was queued on its own before (for another folder) keeps its place; one queued with the folder
+    /// before (a Drive folder of the same name and subfolder) goes along with the folder again.
     /// </summary>
     private async Task PlaceFolderAsync(SortFolderViewModel folder, SortFolderViewModel target)
     {
@@ -314,9 +316,11 @@ public sealed partial class SortViewModel
             return;
         }
 
-        var files = await Task.Run(() => ListInboxFiles(folder.Path, PhotoFolders.ToList(), problems: null)
+        var all = await Task.Run(() => ListInboxFiles(folder.Path, PhotoFolders.ToList(), problems: null)
             .Where(f => !IsInside(f.FullName, Inbox?.Path, folder.Path))
             .ToList());
+        var kept = all.Where(f => outbox.Find(f.FullName) is { } item && !IsQueuedWithFolder(item, folder)).ToList();
+        var files = all.Except(kept).ToList();
         var top = target.DriveRelative.Length == 0 ? folder.Name : $"{target.DriveRelative}/{folder.Name}";
         var queuedLines = new List<string>();
         foreach (var group in files.GroupBy(f => Path.GetDirectoryName(f.FullName)!, PathUtil.Comparer))
@@ -344,9 +348,33 @@ public sealed partial class SortViewModel
         }
 
         Report($"Queued \"{folder.Name}\" with {files.Count:N0} photo(s) for \"{DriveFolderName(target.DriveRelative)}\" in Google Drive. " +
+               (kept.Count > 0 ? $"{kept.Count:N0} photo(s) in it already queued elsewhere keep their place. " : string.Empty) +
                "Nothing is uploaded until you run the queue.",
-            queuedLines);
+            [.. queuedLines, .. kept.Select(f => $"Keeps its place: {QueuedLine(outbox.Find(f.FullName)!)}")]);
     }
+
+    /// <summary>
+    /// Whether a queued photo in <paramref name="folder"/> went there with the folder (dropped on a Drive folder
+    /// before): it waits for a Drive folder that ends with the folder's name and the photo's subfolder in it.
+    /// </summary>
+    private bool IsQueuedWithFolder(OutboxItem item, SortFolderViewModel folder)
+    {
+        if (DriveStorageRoot is not { } root || !item.IsFor(root) || item.Status != OutboxStatus.Waiting)
+        {
+            return false;
+        }
+
+        var relative = Path.GetRelativePath(folder.Path, Path.GetDirectoryName(item.LocalPath)!).Replace(Path.DirectorySeparatorChar, '/');
+        var tail = relative == "." ? folder.Name : $"{folder.Name}/{relative}";
+        return string.Equals(item.RelativeFolder, tail, StringComparison.OrdinalIgnoreCase) ||
+               item.RelativeFolder.EndsWith("/" + tail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A History detail line for a photo in the Outbox: where it is queued for.</summary>
+    private string QueuedLine(OutboxItem item) =>
+        DriveStorageRoot is { } root && item.IsFor(root) ? QueuedLine(item.LocalPath, item.RelativeFolder, null)
+        : item.TargetId == _localTarget.Id ? QueuedLine(item.LocalPath, null, Path.Combine(item.RootId, item.RelativeFolder))
+        : item.LocalPath;
 
     /// <summary>
     /// Whether a file is an Inbox photo: in the Inbox folder, and not in a photo folder (one can be inside it). Only
