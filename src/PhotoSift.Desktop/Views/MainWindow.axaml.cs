@@ -456,13 +456,29 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>The ⋯ menu on the Inbox, a photo folder or the Drive folder: Change folder… and Remove from Organize.</summary>
+    /// <summary>The ⋯ menu on the Inbox, a photo folder or the Drive folder: Change folder… and Remove from Organize (and on a photo folder, Keep photos in this folder).</summary>
     private static void OpenSourceMenu(SortViewModel sort, SortFolderViewModel folder, Control target)
     {
         var change = new MenuItem { Header = "Change folder…", Command = sort.ChangeSourceCommand, CommandParameter = folder };
         var remove = new MenuItem { Header = "Remove from Organize", Command = sort.RemoveSourceCommand, CommandParameter = folder };
         ToolTip.SetTip(remove, "Takes it out of Organize. No file or folder is changed, on this computer or in Google Drive; add it again with + Add.");
         var menu = new ContextMenu { Items = { change, remove }, Placement = PlacementMode.BottomEdgeAlignedRight };
+        if (folder is { Parent: null, IsSpecial: false, IsDrive: false })
+        {
+            // A photo folder: whether moves out of it and uploads copy its photos (they stay in it).
+            var keep = new MenuItem
+            {
+                Header = "Keep photos in this folder",
+                ToggleType = MenuItemToggleType.CheckBox,
+                IsChecked = folder.KeepsPhotos,
+                Command = sort.ToggleKeepPhotosCommand,
+                CommandParameter = folder,
+            };
+            ToolTip.SetTip(keep, SortViewModel.KeepPhotosTip);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(keep);
+        }
+
         menu.Closed += (_, _) => target.ContextMenu = null;
         target.ContextMenu = menu;
         menu.Open(target);

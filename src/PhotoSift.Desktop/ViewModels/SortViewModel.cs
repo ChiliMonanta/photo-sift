@@ -73,6 +73,7 @@ public sealed partial class SortViewModel : ObservableObject
         _openLink = openLink;
         _launcher = launcher;
         LoadSources();
+        LoadKeepPhotos();
         ShowInfo = settings?.GetSetting(InfoSetting) != "off";
         LoadFavorites();
     }
@@ -99,7 +100,9 @@ public sealed partial class SortViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(NewFolderCommand), nameof(MoveCommand), nameof(RenameFolderCommand),
         nameof(DeleteFolderCommand), nameof(AddFavoriteCommand), nameof(RemoveSelectedFavoriteCommand))]
-    [NotifyPropertyChangedFor(nameof(IsSelectedFolderFavorite), nameof(IsSelectedFolderSource))]
+    [NotifyPropertyChangedFor(nameof(IsSelectedFolderFavorite), nameof(IsSelectedFolderSource), nameof(IsSelectedPhotoFolder),
+        nameof(SelectedFolderKeepsPhotos))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleKeepPhotosCommand))]
     public partial SortFolderViewModel? SelectedFolder { get; set; }
 
     /// <summary>The selected row is the Inbox or a photo folder (it can be changed or removed from Organize).</summary>
@@ -871,7 +874,7 @@ public sealed partial class SortViewModel : ObservableObject
     public bool CanDropFolderOn(SortFolderViewModel? folder, SortFolderViewModel? target) =>
         !IsBusy && !IsReviewingUpload && EditingFolder is null && folder is { Parent: not null, IsNew: false, IsDrive: false } &&
         target is { IsNew: false, IsSpecial: false } &&
-        (target.IsDrive || PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) is null);
+        (target.IsDrive || PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) is null && WhyFolderKeptHere(folder, target) is null);
 
     /// <summary>Marks the folder a dragged folder would be moved into (null when it is over no allowed folder).</summary>
     public void ShowFolderDropTarget(SortFolderViewModel? folder, SortFolderViewModel? target)
@@ -902,7 +905,7 @@ public sealed partial class SortViewModel : ObservableObject
             return;
         }
 
-        if (PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) is { } problem)
+        if ((PhotoSorter.WhyFolderCannotMove(folder.Path, target.Path) ?? WhyFolderKeptHere(folder, target)) is { } problem)
         {
             Report($"\"{folder.Name}\" was not moved: {problem}", [folder.Path]);
             return;
@@ -952,6 +955,11 @@ public sealed partial class SortViewModel : ObservableObject
     private async Task MoveFilesAsync(SortFolderViewModel target, IReadOnlyList<SortPhotoViewModel> selected)
     {
         var source = SelectedFolder!;
+        if (WhyKeptHere(selected.Select(p => p.Path)) is { } kept)
+        {
+            Report($"Nothing was moved: {kept}", selected.Select(p => p.Path));
+            return;
+        }
 
         IsBusy = true;
         Problems.Clear();
@@ -1051,6 +1059,11 @@ public sealed partial class SortViewModel : ObservableObject
                     problems.Add($"The photo folder {photoFolder} could not be read: {ex.Message}");
                     roots.Add(new SortFolderViewModel(photoFolder, name, null, 0));
                 }
+            }
+
+            foreach (var root in roots)
+            {
+                root.KeepsPhotos = KeepsPhotos(root.Path);
             }
 
             var inbox = inboxPath is null
@@ -1439,6 +1452,10 @@ public sealed partial class SortFolderViewModel(string path, string name, SortFo
     [ObservableProperty]
     public partial bool IsTileSelected { get; set; }
 
+    /// <summary>A photo folder that keeps its photos: photos moved out of it or uploaded are copied (a mark on its row).</summary>
+    [ObservableProperty]
+    public partial bool KeepsPhotos { get; set; }
+
     /// <summary>The Drive folder's row while its folders are read from Google Drive (a small progress bar).</summary>
     [ObservableProperty]
     public partial bool IsReading { get; set; }
@@ -1561,6 +1578,11 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     [NotifyPropertyChangedFor(nameof(StatusMark), nameof(StatusToolTip), nameof(ToolTip))]
     public partial bool IsQueuedMove { get; set; }
 
+    /// <summary>Queued from a photo folder that keeps its photos: copied (or uploaded) when the queue runs, and it stays where it is.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusMark), nameof(StatusToolTip), nameof(ToolTip))]
+    public partial bool KeepsOriginal { get; set; }
+
     /// <summary>Queued: waiting to be moved or uploaded; shown as a placeholder in the folder it goes to.</summary>
     public bool IsPlaceholder => Placement is { Status: OutboxStatus.Waiting };
 
@@ -1602,7 +1624,9 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
             ? $"{Path}{Environment.NewLine}" + (Placement switch
             {
                 { Status: OutboxStatus.Done } => $"Uploaded to {destination} in Google Drive",
+                not null when IsQueuedMove && KeepsOriginal => $"Copied to {destination} when the queue runs; it stays where it is",
                 not null when IsQueuedMove => $"Moved to {destination} when the queue runs",
+                not null when KeepsOriginal => $"Uploaded to {destination} in Google Drive when the queue runs; it stays on this computer",
                 _ => $"Uploaded to {destination} in Google Drive when the queue runs",
             })
             : Path;
@@ -1614,6 +1638,7 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     {
         { Status: OutboxStatus.Done } => "✓ Uploaded",
         not null when IsMissing => "⚠ Missing",
+        not null when IsQueuedMove && KeepsOriginal => "→ Waiting to copy",
         not null when IsQueuedMove => "→ Waiting to move",
         not null => "↑ Not uploaded",
         _ => string.Empty,
@@ -1623,7 +1648,11 @@ public sealed partial class SortPhotoViewModel(string path, ThumbnailLoader thum
     {
         { Status: OutboxStatus.Done } => "Uploaded to Google Drive; Drive confirmed its contents",
         not null when IsMissing => "No longer on this computer, so it cannot be uploaded. Take it out with Back to Inbox.",
+        not null when IsQueuedMove && KeepsOriginal =>
+            "Queued: copied into its folder when you run the queue; its photo folder keeps its photos, so it stays there too. Back to Inbox takes it out.",
         not null when IsQueuedMove => "Queued: moved into its folder when you run the queue. Back to Inbox takes it out.",
+        not null when KeepsOriginal =>
+            "Queued for a Google Drive folder; not uploaded yet. Its photo folder keeps its photos, so it stays on this computer after the upload.",
         not null => "Queued for a Google Drive folder; not uploaded yet. Nothing is sent until you run the queue.",
         _ => string.Empty,
     };

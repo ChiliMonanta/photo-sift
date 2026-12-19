@@ -634,6 +634,7 @@ public sealed partial class SortViewModel
         var photo = NewPhoto(placed.LocalPath, file.Exists ? file.Length : 0, file.Exists ? file.LastWriteTimeUtc : default);
         photo.Placement = placed;
         photo.IsQueuedMove = IsMove(placed);
+        photo.KeepsOriginal = KeepsOriginal(placed);
         photo.Destination = DestinationOf(placed);
         photo.IsMissing = !file.Exists;
         return photo;

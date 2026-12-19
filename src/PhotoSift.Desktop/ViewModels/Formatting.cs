@@ -16,6 +16,14 @@ internal static class Formatting
         return unit == 0 ? $"{bytes} B" : $"{size:0.#} {units[unit]}";
     }
 
+    /// <summary>"A", "A and B", "A, B and C".</summary>
+    public static string JoinWithAnd(IReadOnlyList<string> names) => names.Count switch
+    {
+        0 => string.Empty,
+        1 => names[0],
+        _ => $"{string.Join(", ", names.Take(names.Count - 1))} and {names[^1]}",
+    };
+
     /// <summary>A rough remaining time for a transfer, e.g. "about 5 min left".</summary>
     public static string TimeLeft(double seconds) => seconds switch
     {
