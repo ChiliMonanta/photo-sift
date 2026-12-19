@@ -574,6 +574,36 @@ public sealed class OrganizeOutboxTests : IDisposable
     }
 
     [UiFact]
+    public async Task A_photo_queued_on_its_own_keeps_its_place_when_its_folder_is_dropped_on_Drive_after()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, LocalFolder(vm, "Summer"));
+        await vm.DropAsync(DriveRoot(vm), [vm.Photos.Single(p => p.Path.EndsWith("new.jpg"))]); // to the Drive folder itself
+
+        await vm.DropFolderAsync(LocalFolder(vm, "Summer"), DriveRoot(vm));
+
+        Assert.Equal(1, DriveFolderAt(vm, "Summer").WaitingCount); // beach.jpg only
+        Assert.Equal(1, DriveRoot(vm).WaitingCount); // new.jpg stays where it was dropped
+        Assert.Contains("1 photo(s) in it already queued elsewhere keep their place", vm.StatusText);
+        var entry = vm.History[0];
+        Assert.Contains(entry.Details, d => d.StartsWith("Keeps its place: " + _temp.PathOf("Photos/2024/Summer/new.jpg")));
+    }
+
+    [UiFact]
+    public async Task A_folder_dropped_on_Drive_again_takes_the_photos_it_queued_before_along()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, LocalFolder(vm, "Photos"));
+        await vm.DropFolderAsync(LocalFolder(vm, "Summer"), DriveRoot(vm));
+        Assert.Equal(2, DriveFolderAt(vm, "Summer").WaitingCount);
+
+        await vm.DropFolderAsync(LocalFolder(vm, "Summer"), DriveFolderAt(vm, "2024")); // changed my mind
+
+        Assert.Equal(2, DriveFolderAt(vm, "2024/Summer").WaitingCount);
+        Assert.DoesNotContain("keep their place", vm.StatusText);
+    }
+
+    [UiFact]
     public async Task Folder_tiles_selected_in_the_grid_and_dropped_on_Drive_queue_each_folders_photos_and_the_grid_stays()
     {
         _temp.WriteImage("Photos/2024/Autumn/leaves.jpg", seed: 22);
