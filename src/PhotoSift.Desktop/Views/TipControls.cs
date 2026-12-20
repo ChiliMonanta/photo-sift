@@ -8,7 +8,8 @@ namespace PhotoSift.Desktop.Views;
 
 /// <summary>
 /// A help tip: a light box with a text and a ✕ that closes it (remembered). The ⓘ next to the section
-/// (<see cref="TipToggle"/>) shows it again.
+/// (<see cref="TipToggle"/>) shows it again. <see cref="Details"/> adds content under the text (e.g. a legend),
+/// closed and shown with it.
 /// </summary>
 public sealed class Tip : Border
 {
@@ -16,7 +17,11 @@ public sealed class Tip : Border
 
     public static readonly StyledProperty<string> TextProperty = AvaloniaProperty.Register<Tip, string>(nameof(Text), string.Empty);
 
+    public static readonly StyledProperty<Control?> DetailsProperty = AvaloniaProperty.Register<Tip, Control?>(nameof(Details));
+
     private readonly TextBlock _text = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.8 };
+
+    private readonly Decorator _details = new() { IsVisible = false };
 
     public Tip()
     {
@@ -39,7 +44,7 @@ public sealed class Tip : Border
         ToolTip.SetTip(close, "Hide this tip (click ⓘ to show it again)");
         close.Click += (_, _) => Tips.Current.Hide(Key);
         DockPanel.SetDock(close, Dock.Right);
-        Child = new DockPanel { Children = { close, _text } };
+        Child = new DockPanel { Children = { close, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _text, _details } } } };
         IsVisible = false;
     }
 
@@ -56,12 +61,24 @@ public sealed class Tip : Border
         set => SetValue(TextProperty, value);
     }
 
+    /// <summary>Content under the text (it keeps its own data context and visibility).</summary>
+    public Control? Details
+    {
+        get => GetValue(DetailsProperty);
+        set => SetValue(DetailsProperty, value);
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == TextProperty)
         {
             _text.Text = Text;
+        }
+        else if (change.Property == DetailsProperty)
+        {
+            _details.Child = Details;
+            _details.IsVisible = Details is not null;
         }
         else if (change.Property == KeyProperty)
         {
