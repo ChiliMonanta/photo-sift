@@ -151,6 +151,73 @@ public sealed class SortSelectionTests : IDisposable
     }
 
     [UiFact]
+    public async Task Delete_shows_its_progress_photo_by_photo_in_a_dialog()
+    {
+        await OpenAsync();
+        _vm.TrashDialogDelay = TimeSpan.Zero;
+        _vm.ClickPhoto(Photo(2), ctrl: false, shift: false);
+        _vm.ClickPhoto(Photo(4), ctrl: false, shift: true);
+        var seen = new List<string>();
+        _trash.BeforeTrash = path =>
+            seen.Add($"{_vm.IsTrashDialogVisible} {_vm.TrashDone}/{_vm.TrashTotal} {_vm.TrashProgressText} · {_vm.TrashCurrentFile}");
+
+        await _vm.DeletePhotosCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+        [
+            "True 0/3 0 of 3 photos and videos · IMG_2.jpg",
+            "True 1/3 1 of 3 photos and videos · IMG_3.jpg",
+            "True 2/3 2 of 3 photos and videos · IMG_4.jpg",
+        ], seen);
+        Assert.False(_vm.IsTrashDialogVisible);
+        Assert.False(_vm.IsTrashingPhotos);
+        Assert.Equal("Moved 3 photos and videos to the trash. You can restore them from the trash.", _vm.StatusText);
+    }
+
+    [UiFact]
+    public async Task A_quick_Delete_does_not_flash_the_dialog()
+    {
+        await OpenAsync();
+        _vm.ClickPhoto(Photo(2), ctrl: false, shift: false);
+        var seen = new List<(bool Trashing, bool Dialog)>();
+        _trash.BeforeTrash = _ => seen.Add((_vm.IsTrashingPhotos, _vm.IsTrashDialogVisible));
+
+        await _vm.DeletePhotosCommand.ExecuteAsync(null);
+        await Task.Delay(_vm.TrashDialogDelay * 2); // the dialog does not appear afterwards either
+
+        Assert.Equal([(true, false)], seen);
+        Assert.False(_vm.IsTrashDialogVisible);
+    }
+
+    [UiFact]
+    public async Task Cancel_stops_Delete_after_the_photo_being_moved()
+    {
+        await OpenAsync();
+        _vm.TrashDialogDelay = TimeSpan.Zero;
+        _vm.ClickPhoto(Photo(1), ctrl: false, shift: false);
+        _vm.ClickPhoto(Photo(4), ctrl: false, shift: true);
+        _trash.BeforeTrash = path =>
+        {
+            if (path.EndsWith("IMG_2.jpg", StringComparison.Ordinal))
+            {
+                _vm.CancelTrashCommand.Execute(null);
+                Assert.Equal("Stopping after this photo…", _vm.TrashProgressText);
+            }
+        };
+
+        await _vm.DeletePhotosCommand.ExecuteAsync(null);
+
+        // IMG_2 was being moved when Cancel was clicked: it is moved; IMG_3 and IMG_4 are not touched.
+        Assert.Equal([_temp.PathOf("Photos/Inbox/IMG_1.jpg"), _temp.PathOf("Photos/Inbox/IMG_2.jpg")], _trash.Trashed.Order());
+        Assert.True(File.Exists(_temp.PathOf("Photos/Inbox/IMG_3.jpg")));
+        Assert.Equal(6, _vm.Photos.Count);
+        Assert.Equal("Inbox (6)", _vm.SelectedFolder!.Label);
+        Assert.Equal("Moved 2 photos and videos to the trash. You can restore them from the trash. Stopped: the other 2 were not moved.", _vm.StatusText);
+        Assert.False(_vm.IsTrashDialogVisible);
+        Assert.False(_vm.IsBusy);
+    }
+
+    [UiFact]
     public async Task After_Delete_the_next_photo_is_selected_so_Delete_works_again()
     {
         await OpenAsync();

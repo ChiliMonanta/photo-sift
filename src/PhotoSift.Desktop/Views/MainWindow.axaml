@@ -1362,6 +1362,22 @@
       </Border>
     </Border>
 
+    <!-- Organize: Delete moving photos to the trash, with its progress and Cancel (the rest of the window is locked).
+         It appears only once it takes a moment, so deleting a photo or two does not flash it -->
+    <Border Background="#99000000" IsVisible="{Binding Sort.IsTrashDialogVisible, FallbackValue=False}">
+      <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8" Padding="20"
+              MaxWidth="640" Margin="40" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel DataContext="{Binding Sort}" x:DataType="vm:SortViewModel" Spacing="10" MinWidth="420">
+          <TextBlock Classes="heading" Text="Moving photos to the trash" />
+          <TextBlock Text="{Binding TrashProgressText}" TextWrapping="Wrap" />
+          <ProgressBar Minimum="0" Maximum="{Binding TrashTotal}" Value="{Binding TrashDone}" />
+          <TextBlock Classes="muted" FontSize="12" Text="{Binding TrashCurrentFile}" TextTrimming="CharacterEllipsis" />
+          <Button x:Name="CancelTrashButton" Content="Cancel" Command="{Binding CancelTrashCommand}" HorizontalAlignment="Right" IsCancel="True"
+                  ToolTip.Tip="Stops after the photo being moved. Photos moved already stay in the trash, where they can be restored." />
+        </StackPanel>
+      </Border>
+    </Border>
+
     <!-- Closing PhotoSift with photos in the Organize queue: run it first, close anyway (the queue is kept), or stay -->
     <Border Background="#99000000" IsVisible="{Binding Sort.IsAskingToClose, FallbackValue=False}">
       <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8" Padding="20"
