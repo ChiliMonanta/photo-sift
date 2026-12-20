@@ -151,10 +151,11 @@ public sealed class SortSelectionTests : IDisposable
     }
 
     [UiFact]
-    public async Task Delete_shows_its_progress_photo_by_photo_in_a_dialog()
+    public async Task Delete_shows_its_progress_batch_by_batch_in_a_dialog()
     {
         await OpenAsync();
         _vm.TrashDialogDelay = TimeSpan.Zero;
+        _vm.TrashBatchSize = 2;
         _vm.ClickPhoto(Photo(2), ctrl: false, shift: false);
         _vm.ClickPhoto(Photo(4), ctrl: false, shift: true);
         var seen = new List<string>();
@@ -163,10 +164,11 @@ public sealed class SortSelectionTests : IDisposable
 
         await _vm.DeletePhotosCommand.ExecuteAsync(null);
 
+        // The fake trash takes a batch one file at a time: IMG_2 and IMG_3 are the first batch.
         Assert.Equal(
         [
-            "True 0/3 0 of 3 photos and videos · IMG_2.jpg",
-            "True 1/3 1 of 3 photos and videos · IMG_3.jpg",
+            "True 0/3 0 of 3 photos and videos · IMG_2.jpg … IMG_3.jpg",
+            "True 0/3 0 of 3 photos and videos · IMG_2.jpg … IMG_3.jpg",
             "True 2/3 2 of 3 photos and videos · IMG_4.jpg",
         ], seen);
         Assert.False(_vm.IsTrashDialogVisible);
@@ -190,24 +192,25 @@ public sealed class SortSelectionTests : IDisposable
     }
 
     [UiFact]
-    public async Task Cancel_stops_Delete_after_the_photo_being_moved()
+    public async Task Cancel_stops_Delete_after_the_batch_being_moved()
     {
         await OpenAsync();
         _vm.TrashDialogDelay = TimeSpan.Zero;
+        _vm.TrashBatchSize = 2;
         _vm.ClickPhoto(Photo(1), ctrl: false, shift: false);
         _vm.ClickPhoto(Photo(4), ctrl: false, shift: true);
         _trash.BeforeTrash = path =>
         {
-            if (path.EndsWith("IMG_2.jpg", StringComparison.Ordinal))
+            if (path.EndsWith("IMG_1.jpg", StringComparison.Ordinal))
             {
                 _vm.CancelTrashCommand.Execute(null);
-                Assert.Equal("Stopping after this photo…", _vm.TrashProgressText);
+                Assert.Equal("Stopping after the photos being moved…", _vm.TrashProgressText);
             }
         };
 
         await _vm.DeletePhotosCommand.ExecuteAsync(null);
 
-        // IMG_2 was being moved when Cancel was clicked: it is moved; IMG_3 and IMG_4 are not touched.
+        // IMG_1 and IMG_2 were being moved when Cancel was clicked: they are moved; IMG_3 and IMG_4 are not touched.
         Assert.Equal([_temp.PathOf("Photos/Inbox/IMG_1.jpg"), _temp.PathOf("Photos/Inbox/IMG_2.jpg")], _trash.Trashed.Order());
         Assert.True(File.Exists(_temp.PathOf("Photos/Inbox/IMG_3.jpg")));
         Assert.Equal(6, _vm.Photos.Count);

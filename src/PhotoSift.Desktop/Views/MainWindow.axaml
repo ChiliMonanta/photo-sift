@@ -1373,7 +1373,7 @@
           <ProgressBar Minimum="0" Maximum="{Binding TrashTotal}" Value="{Binding TrashDone}" />
           <TextBlock Classes="muted" FontSize="12" Text="{Binding TrashCurrentFile}" TextTrimming="CharacterEllipsis" />
           <Button x:Name="CancelTrashButton" Content="Cancel" Command="{Binding CancelTrashCommand}" HorizontalAlignment="Right" IsCancel="True"
-                  ToolTip.Tip="Stops after the photo being moved. Photos moved already stay in the trash, where they can be restored." />
+                  ToolTip.Tip="Stops after the photos being moved now. Photos moved already stay in the trash, where they can be restored." />
         </StackPanel>
       </Border>
     </Border>
