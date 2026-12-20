@@ -730,9 +730,41 @@ public sealed partial class SortViewModel : ObservableObject
 
     // ---- Deleting photos -----------------------------------------------------------------
 
+    /// <summary>While Delete moves photos to the trash (the window is locked meanwhile: <see cref="IsBusy"/>).</summary>
+    [ObservableProperty]
+    public partial bool IsTrashingPhotos { get; private set; }
+
+    /// <summary>
+    /// The dialog with the progress and Cancel while Delete moves photos to the trash. It appears only once that
+    /// has taken longer than <see cref="TrashDialogDelay"/>, so deleting a photo or two does not flash it.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsTrashDialogVisible { get; private set; }
+
+    /// <summary>Photos handled so far (moved to the trash, or kept), of <see cref="TrashTotal"/>.</summary>
+    [ObservableProperty]
+    public partial int TrashDone { get; private set; }
+
+    [ObservableProperty]
+    public partial int TrashTotal { get; private set; } = 1;
+
+    /// <summary>"12 of 340 photos and videos", or that it stops after the photo being handled.</summary>
+    [ObservableProperty]
+    public partial string TrashProgressText { get; private set; } = string.Empty;
+
+    /// <summary>The name of the photo being moved to the trash.</summary>
+    [ObservableProperty]
+    public partial string TrashCurrentFile { get; private set; } = string.Empty;
+
+    /// <summary>How long Delete runs before its dialog appears (see <see cref="IsTrashDialogVisible"/>).</summary>
+    public TimeSpan TrashDialogDelay { get; set; } = TimeSpan.FromMilliseconds(300);
+
+    private CancellationTokenSource? _trashCancel;
+
     /// <summary>
     /// The Delete key: moves the selected photos to the OS trash at once, without asking, like
     /// File Explorer. They can be restored from the trash; nothing is deleted permanently.
+    /// One photo at a time, with the progress shown and Cancel between photos.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanDeletePhotos))]
     private async Task DeletePhotosAsync()
@@ -746,10 +778,43 @@ public sealed partial class SortViewModel : ObservableObject
         IsBusy = true;
         Problems.Clear();
         OnPropertyChanged(nameof(HasProblems));
+        using var cancel = new CancellationTokenSource();
+        _trashCancel = cancel;
         try
         {
             var focusIndex = FocusedPhoto is { } focused ? Photos.IndexOf(focused) : -1;
-            var report = await _sorter.MoveFilesToTrashAsync(photos.Select(p => new ShownFile(p.Path, p.Size, p.LastWriteUtc)).ToList());
+            TrashTotal = photos.Count;
+            IsTrashingPhotos = true;
+            _ = ShowTrashDialogLaterAsync(cancel);
+            var trashedPaths = new List<string>();
+            var kept = new List<MoveProblem>();
+            var handled = 0;
+            foreach (var photo in photos)
+            {
+                if (cancel.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                ShowTrashProgress(handled, photo.FileName);
+                try
+                {
+                    // Not canceled in the middle of a photo: Cancel stops after the one being handled.
+                    var one = await _sorter.MoveFilesToTrashAsync([new ShownFile(photo.Path, photo.Size, photo.LastWriteUtc)]);
+                    trashedPaths.AddRange(one.Trashed);
+                    kept.AddRange(one.Problems);
+                }
+                catch (Exception ex)
+                {
+                    kept.Add(new MoveProblem(photo.Path, ex.Message));
+                }
+
+                handled++;
+            }
+
+            ShowTrashProgress(handled, string.Empty);
+            var report = new TrashReport(trashedPaths, kept);
+            var notHandled = photos.Count - handled;
             var trashed = report.Trashed.ToHashSet(PathUtil.Comparer);
             RemovePhotos(photos.Where(p => trashed.Contains(p.Path)).ToList(), focusIndex);
             folder.PhotoCount -= trashed.Count;
@@ -768,7 +833,8 @@ public sealed partial class SortViewModel : ObservableObject
                        ? $"Moved \"{photos.First(p => trashed.Contains(p.Path)).FileName}\" to the trash."
                        : $"Moved {trashed.Count:N0} photos and videos to the trash.") +
                    (trashed.Count switch { 0 => string.Empty, 1 => " You can restore it from the trash.", _ => " You can restore them from the trash." }) +
-                   (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty),
+                   (report.Problems.Count > 0 ? $" {report.Problems.Count:N0} could not be moved; see Problems." : string.Empty) +
+                   (notHandled > 0 ? $" Stopped: the other {notHandled:N0} were not moved." : string.Empty),
                 [.. report.Trashed.Select(p => $"To the trash: {p}"), .. report.Problems.Select(p => $"Kept: {p.Path}: {p.Reason}")]);
         }
         catch (Exception ex)
@@ -777,8 +843,45 @@ public sealed partial class SortViewModel : ObservableObject
         }
         finally
         {
+            _trashCancel = null;
+            IsTrashingPhotos = false;
+            IsTrashDialogVisible = false;
             IsBusy = false;
             UpdateSelection();
+        }
+    }
+
+    private async Task ShowTrashDialogLaterAsync(CancellationTokenSource run)
+    {
+        if (TrashDialogDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(TrashDialogDelay);
+        }
+
+        if (IsTrashingPhotos && ReferenceEquals(_trashCancel, run))
+        {
+            IsTrashDialogVisible = true;
+        }
+    }
+
+    private void ShowTrashProgress(int handled, string currentFile)
+    {
+        TrashDone = handled;
+        TrashCurrentFile = currentFile;
+        if (_trashCancel is not { IsCancellationRequested: true })
+        {
+            TrashProgressText = $"{handled:N0} of {TrashTotal:N0} photos and videos";
+        }
+    }
+
+    /// <summary>Cancel in the dialog: stops after the photo being moved; those moved already stay in the trash.</summary>
+    [RelayCommand]
+    private void CancelTrash()
+    {
+        if (_trashCancel is { IsCancellationRequested: false } cancel)
+        {
+            cancel.Cancel();
+            TrashProgressText = "Stopping after this photo…";
         }
     }
 
