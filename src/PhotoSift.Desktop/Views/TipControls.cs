@@ -44,7 +44,8 @@ public sealed class Tip : Border
         ToolTip.SetTip(close, "Hide this tip (click ⓘ to show it again)");
         close.Click += (_, _) => Tips.Current.Hide(Key);
         DockPanel.SetDock(close, Dock.Right);
-        Child = new DockPanel { Children = { close, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _text, _details } } } };
+        // The details use the whole width, under the ✕ too.
+        Child = new StackPanel { Children = { new DockPanel { Children = { close, _text } }, _details } };
         IsVisible = false;
     }
 
