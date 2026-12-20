@@ -271,6 +271,23 @@
     <Style Selector="Border.favorite.current">
       <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
     </Style>
+    <!-- The legend in Organize's tree tip: the marks in a column, their meaning in the tip's own text beside them -->
+    <Style Selector="StackPanel.legend TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Opacity" Value="0.8" />
+    </Style>
+    <Style Selector="StackPanel.legend Border.driveBadge > TextBlock">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Panel.legendMark">
+      <Setter Property="DockPanel.Dock" Value="Left" />
+      <Setter Property="Width" Value="80" />
+    </Style>
+    <Style Selector="Panel.legendMark > :is(Control)">
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
     <Style Selector="TextBlock.muted">
       <Setter Property="Opacity" Value="0.7" />
     </Style>
@@ -786,30 +803,37 @@
                 <views:Tip DockPanel.Dock="Bottom" Key="sort.tree" Margin="0,8,0,0"
                            Text="Right-click a folder for New folder, Rename (F2) and Delete folder. Click ☆ to make it a favorite.">
                   <views:Tip.Details>
-                    <WrapPanel Margin="0,6,0,0">
-                      <WrapPanel.IsVisible>
+                    <!-- Each mark as it looks in the tree, with what it means in the tip's own text -->
+                    <StackPanel Classes="legend" Margin="0,8,0,0" Spacing="5">
+                      <StackPanel.IsVisible>
                         <MultiBinding Converter="{x:Static BoolConverters.Or}">
                           <Binding Path="HasDriveStatus" />
                           <Binding Path="HasQueued" />
                         </MultiBinding>
-                      </WrapPanel.IsVisible>
-                      <Border Classes="driveBadge upload" Margin="0,0,6,4" IsVisible="{Binding HasDriveStatus}"><TextBlock Text="↑ Waiting to upload" /></Border>
-                      <Border Classes="driveBadge upload" Margin="0,0,6,4"><TextBlock Text="→ Waiting to move" /></Border>
-                      <Border Classes="driveBadge inside" Margin="0,0,6,4"
-                              ToolTip.Tip="Shown on a closed folder: photos waiting to go into the folders inside it (→ to be moved, ↑ to be uploaded). Open it to see where.">
-                        <TextBlock Text="3 inside: further down" />
-                      </Border>
-                      <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4" IsVisible="{Binding HasDriveStatus}">
-                        <Path Classes="folderIcon" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" VerticalAlignment="Center" />
-                        <TextBlock Classes="muted" FontSize="12" Text="In Google Drive" VerticalAlignment="Center" Margin="0,0,6,0" />
-                      </StackPanel>
-                      <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,4" IsVisible="{Binding HasDriveStatus}">
-                        <Path Classes="folderIcon" StrokeDashArray="2,1.5" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" VerticalAlignment="Center" />
-                        <TextBlock Classes="muted" FontSize="12" Text="Planned (created on upload)" VerticalAlignment="Center" />
-                      </StackPanel>
-                      <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
-                                 Text="Photos dropped on a folder wait in the Outbox. Nothing is moved or sent until you run the queue." />
-                    </WrapPanel>
+                      </StackPanel.IsVisible>
+                      <Border Height="1" Background="#26000000" Margin="0,0,4,3" />
+                      <DockPanel>
+                        <Panel Classes="legendMark"><Border Classes="driveBadge upload"><TextBlock Text="→ 3" /></Border></Panel>
+                        <TextBlock Text="To be moved here" />
+                      </DockPanel>
+                      <DockPanel IsVisible="{Binding HasDriveStatus}">
+                        <Panel Classes="legendMark"><Border Classes="driveBadge upload"><TextBlock Text="↑ 3" /></Border></Panel>
+                        <TextBlock Text="To be uploaded here" />
+                      </DockPanel>
+                      <DockPanel ToolTip.Tip="Shown on a closed folder: photos waiting to go into the folders inside it (→ to be moved, ↑ to be uploaded). Open it to see where.">
+                        <Panel Classes="legendMark"><Border Classes="driveBadge inside"><TextBlock Text="→ 3 inside" /></Border></Panel>
+                        <TextBlock Text="Waiting further down" />
+                      </DockPanel>
+                      <DockPanel IsVisible="{Binding HasDriveStatus}">
+                        <Panel Classes="legendMark"><Path Classes="folderIcon" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" /></Panel>
+                        <TextBlock Text="In Google Drive" />
+                      </DockPanel>
+                      <DockPanel IsVisible="{Binding HasDriveStatus}">
+                        <Panel Classes="legendMark"><Path Classes="folderIcon" StrokeDashArray="2,1.5" Data="M1,2.5 L5.5,2.5 L7,4 L14.5,4 L14.5,12.5 L1,12.5 Z" /></Panel>
+                        <TextBlock Text="Created when the queue runs" />
+                      </DockPanel>
+                      <TextBlock Margin="0,3,0,0" Text="Nothing is moved or sent until you run the queue." />
+                    </StackPanel>
                   </views:Tip.Details>
                 </views:Tip>
                 <!-- Favorites: shortcuts to drop photos on, or Ctrl+1 … 9 (built-in drag and drop as in the tree) -->
