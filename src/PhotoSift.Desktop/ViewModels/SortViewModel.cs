@@ -752,19 +752,25 @@ public sealed partial class SortViewModel : ObservableObject
     [ObservableProperty]
     public partial string TrashProgressText { get; private set; } = string.Empty;
 
-    /// <summary>The name of the photo being moved to the trash.</summary>
+    /// <summary>The photos being moved to the trash: "IMG_1.jpg", or "IMG_1.jpg … IMG_25.jpg" for a batch.</summary>
     [ObservableProperty]
     public partial string TrashCurrentFile { get; private set; } = string.Empty;
 
     /// <summary>How long Delete runs before its dialog appears (see <see cref="IsTrashDialogVisible"/>).</summary>
     public TimeSpan TrashDialogDelay { get; set; } = TimeSpan.FromMilliseconds(300);
 
+    /// <summary>
+    /// How many photos Delete hands to the trash in one call: far faster than one at a time (on macOS and Linux each
+    /// call starts a process), and small enough for the progress to move and Cancel to stop soon.
+    /// </summary>
+    public int TrashBatchSize { get; set; } = 25;
+
     private CancellationTokenSource? _trashCancel;
 
     /// <summary>
     /// The Delete key: moves the selected photos to the OS trash at once, without asking, like
     /// File Explorer. They can be restored from the trash; nothing is deleted permanently.
-    /// One photo at a time, with the progress shown and Cancel between photos.
+    /// A batch of photos at a time (<see cref="TrashBatchSize"/>), with the progress shown and Cancel between batches.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanDeletePhotos))]
     private async Task DeletePhotosAsync()
@@ -789,27 +795,27 @@ public sealed partial class SortViewModel : ObservableObject
             var trashedPaths = new List<string>();
             var kept = new List<MoveProblem>();
             var handled = 0;
-            foreach (var photo in photos)
+            foreach (var batch in photos.Chunk(Math.Max(1, TrashBatchSize)))
             {
                 if (cancel.IsCancellationRequested)
                 {
                     break;
                 }
 
-                ShowTrashProgress(handled, photo.FileName);
+                ShowTrashProgress(handled, batch.Length == 1 ? batch[0].FileName : $"{batch[0].FileName} … {batch[^1].FileName}");
                 try
                 {
-                    // Not canceled in the middle of a photo: Cancel stops after the one being handled.
-                    var one = await _sorter.MoveFilesToTrashAsync([new ShownFile(photo.Path, photo.Size, photo.LastWriteUtc)]);
-                    trashedPaths.AddRange(one.Trashed);
-                    kept.AddRange(one.Problems);
+                    // Not canceled in the middle of a batch: Cancel stops after the photos being handled.
+                    var done = await _sorter.MoveFilesToTrashAsync(batch.Select(p => new ShownFile(p.Path, p.Size, p.LastWriteUtc)).ToList());
+                    trashedPaths.AddRange(done.Trashed);
+                    kept.AddRange(done.Problems);
                 }
                 catch (Exception ex)
                 {
-                    kept.Add(new MoveProblem(photo.Path, ex.Message));
+                    kept.AddRange(batch.Select(p => new MoveProblem(p.Path, ex.Message)));
                 }
 
-                handled++;
+                handled += batch.Length;
             }
 
             ShowTrashProgress(handled, string.Empty);
@@ -874,14 +880,14 @@ public sealed partial class SortViewModel : ObservableObject
         }
     }
 
-    /// <summary>Cancel in the dialog: stops after the photo being moved; those moved already stay in the trash.</summary>
+    /// <summary>Cancel in the dialog: stops after the photos being moved; those moved already stay in the trash.</summary>
     [RelayCommand]
     private void CancelTrash()
     {
         if (_trashCancel is { IsCancellationRequested: false } cancel)
         {
             cancel.Cancel();
-            TrashProgressText = "Stopping after this photo…";
+            TrashProgressText = "Stopping after the photos being moved…";
         }
     }
 

@@ -227,6 +227,8 @@ public sealed class PhotoSorter(ITrashService? trash = null)
     /// <summary>
     /// Moves files to the OS trash, where they can be restored. A file that changed since it was
     /// shown (size or date), or is gone, is kept and reported; so is one the trash did not take.
+    /// The files that are ready go to the trash in one call (much faster than one at a time); each is
+    /// checked afterwards, and one still there is tried on its own, to report why it was not moved.
     /// </summary>
     public async Task<TrashReport> MoveFilesToTrashAsync(IEnumerable<ShownFile> files, CancellationToken cancellationToken = default)
     {
@@ -237,6 +239,7 @@ public sealed class PhotoSorter(ITrashService? trash = null)
 
         var trashed = new List<string>();
         var problems = new List<MoveProblem>();
+        var ready = new List<string>();
         foreach (var file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -253,20 +256,44 @@ public sealed class PhotoSorter(ITrashService? trash = null)
                 continue;
             }
 
+            ready.Add(file.Path);
+        }
+
+        if (ready.Count > 1)
+        {
             try
             {
-                await trash.MoveToTrashAsync(file.Path, cancellationToken).ConfigureAwait(false);
-                if (File.Exists(file.Path))
-                {
-                    problems.Add(new MoveProblem(file.Path, "The file is still there; it could not be moved to the trash."));
-                    continue;
-                }
-
-                trashed.Add(file.Path);
+                await trash.MoveManyToTrashAsync(ready, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                problems.Add(new MoveProblem(file.Path, ex.Message));
+                // The files still there are tried one at a time below, which says why each was not moved.
+            }
+        }
+
+        foreach (var path in ready)
+        {
+            if (ready.Count > 1 && !File.Exists(path))
+            {
+                trashed.Add(path);
+                continue;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await trash.MoveToTrashAsync(path, cancellationToken).ConfigureAwait(false);
+                if (File.Exists(path))
+                {
+                    problems.Add(new MoveProblem(path, "The file is still there; it could not be moved to the trash."));
+                    continue;
+                }
+
+                trashed.Add(path);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                problems.Add(new MoveProblem(path, ex.Message));
             }
         }
 

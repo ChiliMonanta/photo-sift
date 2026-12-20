@@ -51,18 +51,46 @@ public sealed class WindowsRecycleBinService : ITrashService
     public Task MoveToTrashAsync(string path, CancellationToken cancellationToken = default) =>
         Task.Run(() => MoveToRecycleBin(Path.GetFullPath(path)), cancellationToken);
 
-    private static void MoveToRecycleBin(string path)
+    /// <summary>
+    /// One SHFileOperation for all the files (it takes a list). Only files on local fixed drives are passed;
+    /// the caller tries any file still there on its own, which says why.
+    /// </summary>
+    public Task MoveManyToTrashAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default) =>
+        Task.Run(() =>
+        {
+            var local = paths.Select(Path.GetFullPath).Where(IsOnLocalFixedDrive).ToList();
+            if (local.Count > 0)
+            {
+                Run(string.Concat(local.Select(p => p + "\0")) + "\0");
+            }
+        }, cancellationToken);
+
+    private static bool IsOnLocalFixedDrive(string path)
     {
         var root = Path.GetPathRoot(path);
-        if (string.IsNullOrEmpty(root) || root.StartsWith(@"\\", StringComparison.Ordinal) ||
-            new DriveInfo(root).DriveType != DriveType.Fixed)
+        return !string.IsNullOrEmpty(root) && !root.StartsWith(@"\\", StringComparison.Ordinal) &&
+               new DriveInfo(root).DriveType == DriveType.Fixed;
+    }
+
+    private static void MoveToRecycleBin(string path)
+    {
+        if (!IsOnLocalFixedDrive(path))
         {
             throw new IOException("The Recycle Bin is only used for files on local fixed drives; the file was left in place.");
         }
 
+        Run(path + "\0\0");
+        if (File.Exists(path))
+        {
+            throw new IOException("The file is still present after moving it to the Recycle Bin.");
+        }
+    }
+
+    /// <summary>SHFileOperation with <paramref name="from"/>: paths each ended by \0, and one more \0 at the end.</summary>
+    private static void Run(string from)
+    {
         var flags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI |
                              FOF_NO_CONNECTED_ELEMENTS | FOF_WANTNUKEWARNING);
-        var from = path + "\0\0";
 
         int result;
         bool aborted;
@@ -87,11 +115,6 @@ public sealed class WindowsRecycleBinService : ITrashService
         if (result != 0)
         {
             throw new IOException($"Windows could not move the file to the Recycle Bin (error 0x{result:X}).");
-        }
-
-        if (File.Exists(path))
-        {
-            throw new IOException("The file is still present after moving it to the Recycle Bin.");
         }
     }
 
@@ -140,6 +163,20 @@ public sealed class MacTrashService : ITrashService
             ["-e", "on run argv", "-e", "tell application \"Finder\" to delete (POSIX file (item 1 of argv))", "-e", "end run", Path.GetFullPath(path)],
             path,
             cancellationToken);
+
+    /// <summary>One osascript, and one Finder delete, for all the files.</summary>
+    public Task MoveManyToTrashAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default) =>
+        ProcessRunner.RunAsync(
+            "osascript",
+            ["-e", "on run argv",
+             "-e", "set theFiles to {}",
+             "-e", "repeat with p in argv",
+             "-e", "set end of theFiles to (POSIX file (contents of p))",
+             "-e", "end repeat",
+             "-e", "tell application \"Finder\" to delete theFiles",
+             "-e", "end run",
+             .. paths.Select(Path.GetFullPath)],
+            cancellationToken);
 }
 
 /// <summary>Moves files to the freedesktop.org trash with <c>gio trash</c>.</summary>
@@ -147,6 +184,10 @@ public sealed class LinuxGioTrashService : ITrashService
 {
     public Task MoveToTrashAsync(string path, CancellationToken cancellationToken = default) =>
         ProcessRunner.RunTrashCommandAsync("gio", ["trash", "--", Path.GetFullPath(path)], path, cancellationToken);
+
+    /// <summary>One <c>gio trash</c> for all the files.</summary>
+    public Task MoveManyToTrashAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default) =>
+        ProcessRunner.RunAsync("gio", ["trash", "--", .. paths.Select(Path.GetFullPath)], cancellationToken);
 }
 
 public sealed class UnsupportedTrashService : ITrashService
@@ -158,6 +199,16 @@ public sealed class UnsupportedTrashService : ITrashService
 internal static class ProcessRunner
 {
     public static async Task RunTrashCommandAsync(string fileName, IEnumerable<string> arguments, string path, CancellationToken cancellationToken)
+    {
+        await RunAsync(fileName, arguments, cancellationToken).ConfigureAwait(false);
+        if (File.Exists(path))
+        {
+            throw new IOException("The file is still present after moving it to the trash.");
+        }
+    }
+
+    /// <summary>Runs a trash command; throws with its error output when it fails.</summary>
+    public static async Task RunAsync(string fileName, IEnumerable<string> arguments, CancellationToken cancellationToken)
     {
         var startInfo = new ProcessStartInfo(fileName)
         {
@@ -181,11 +232,6 @@ internal static class ProcessRunner
         {
             var message = (await stderr.ConfigureAwait(false)).Trim();
             throw new IOException($"'{fileName}' failed with exit code {process.ExitCode}: {message}");
-        }
-
-        if (File.Exists(path))
-        {
-            throw new IOException("The file is still present after moving it to the trash.");
         }
     }
 }
