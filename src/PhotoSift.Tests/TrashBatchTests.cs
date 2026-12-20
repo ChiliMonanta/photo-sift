@@ -89,10 +89,9 @@ public sealed class TrashBatchTests : IDisposable
 
         var files = Write(3);
 
-        var report = await new PhotoSorter(trash: TrashServiceFactory.Create()).MoveFilesToTrashAsync(files);
+        // The batch call itself (without PhotoSorter, which would try a file left behind on its own) takes them all.
+        await TrashServiceFactory.Create().MoveManyToTrashAsync(files.Select(f => f.Path).ToList());
 
-        Assert.Empty(report.Problems);
-        Assert.Equal([Path(1), Path(2), Path(3)], report.Trashed);
         Assert.All(files, f => Assert.False(File.Exists(f.Path)));
     }
 
