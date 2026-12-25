@@ -51,6 +51,13 @@ public interface IImportSource : IDisposable
 public static class ImportHints
 {
     /// <summary>
+    /// A hidden folder or file, which is not imported: its name starts with a dot. On Android these hold the phone's
+    /// own caches and trash, e.g. <c>Pictures/.thumbnails</c> (small previews it makes again), <c>.trashed-…</c>
+    /// (photos in its trash) and <c>.pending-…</c> (files still being written), not the user's photos.
+    /// </summary>
+    public static bool IsHidden(string name) => name.StartsWith('.');
+
+    /// <summary>
     /// The first line of the notice shown after Check when an iPhone seems to convert while copying
     /// (<see cref="SeemsToConvert"/>); always shown. <see cref="ConvertingIPhoneDetails"/> can be folded away.
     /// </summary>

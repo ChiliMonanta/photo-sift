@@ -40,9 +40,10 @@ public sealed class FolderImportSource : IRemovableImportSource
             cancellationToken.ThrowIfCancellationRequested();
             foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
             {
-                if (entry.LinkTarget is not null)
+                if (entry.LinkTarget is not null || ImportHints.IsHidden(entry.Name) ||
+                    (entry.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0)
                 {
-                    continue;
+                    continue; // links are not followed; hidden folders and files are caches and the like
                 }
 
                 if (entry is DirectoryInfo subdirectory)

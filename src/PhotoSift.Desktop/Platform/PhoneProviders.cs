@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using PhotoSift.Core.Import;
 #if WINDOWS
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using MediaDevices;
@@ -207,8 +209,14 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
             _writable = true;
         }
 
+        // Deleting the file's own object is one call; deleting by path first searches its folder entry by entry,
+        // which takes seconds in a folder of thousands of files. The path is used only when the object cannot be.
         var file = _files.Find(item.Key);
-        device.DeleteFile(item.Key);
+        if (file is null || !PhoneFileDelete.TryDelete(file))
+        {
+            device.DeleteFile(item.Key);
+        }
+
         if (!IsGone(file, item.Key))
         {
             throw new IOException("The phone did not delete the file.");
@@ -273,6 +281,11 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
                     cancellationToken.ThrowIfCancellationRequested();
                     foreach (var entry in directory.EnumerateFileSystemInfos())
                     {
+                        if (ImportHints.IsHidden(entry.Name))
+                        {
+                            continue; // the phone's caches and trash, such as Pictures/.thumbnails
+                        }
+
                         if (entry is MediaDirectoryInfo subdirectory)
                         {
                             pending.Push(subdirectory);
@@ -301,5 +314,83 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
         { Kind: DateTimeKind.Utc } utc => utc,
         { } local => local.ToUniversalTime(),
     };
+}
+
+/// <summary>
+/// Deletes a phone file by its own object, as <see cref="MediaDevice.DeleteFile"/> does once it has found the path.
+/// MediaDevices 2.0.0 keeps that step internal (<c>Item.Delete</c>, run on the device's worker thread), so it is
+/// reached through reflection; when it is not there (another version of MediaDevices), nothing is deleted and the
+/// caller deletes by path. The test <c>PhoneFileDeleteTests</c> fails when it is missing.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public static class PhoneFileDelete
+{
+    private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    private static readonly FieldInfo? ItemField = typeof(MediaFileSystemInfo).GetField("item", Instance);
+    private static readonly FieldInfo? WorkerField = typeof(MediaFileSystemInfo).GetField("mainWorker", Instance);
+    private static readonly MethodInfo? DeleteMethod = ItemField?.FieldType.GetMethod("Delete", Instance, [typeof(bool)]);
+    private static readonly MethodInfo? InvokeMethod = WorkerField?.FieldType.GetMethod(
+        "Invoke", Instance, [typeof(Action), typeof(int), typeof(string), typeof(string)]);
+
+    /// <summary>Whether this version of MediaDevices has the internal delete.</summary>
+    public static bool IsAvailable => ItemField is not null && WorkerField is not null && DeleteMethod is not null && InvokeMethod is not null;
+
+    /// <summary>
+    /// Deletes <paramref name="file"/> from the phone. False when this cannot be done this way (nothing was deleted);
+    /// the phone's own errors are thrown as they are.
+    /// </summary>
+    public static bool TryDelete(MediaFileInfo file)
+    {
+        if (!IsAvailable || ItemField!.GetValue(file) is not { } item || WorkerField!.GetValue(file) is not { } worker)
+        {
+            return false;
+        }
+
+        void Delete()
+        {
+            try
+            {
+                DeleteMethod!.Invoke(item, [false]);
+            }
+            catch (TargetInvocationException ex)
+            {
+                ExceptionDispatchInfo.Throw(Unwrap(ex));
+            }
+        }
+
+        try
+        {
+            InvokeMethod!.Invoke(worker, [(Action)Delete, 0, string.Empty, string.Empty]);
+        }
+        catch (TargetInvocationException ex)
+        {
+            ExceptionDispatchInfo.Throw(Unwrap(ex));
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The error itself: reflection wraps it in a <see cref="TargetInvocationException"/>, and the worker thread wraps
+    /// errors other than file errors (e.g. the phone's COM errors) in an <see cref="AggregateException"/>, last.
+    /// </summary>
+    private static Exception Unwrap(Exception ex)
+    {
+        while (true)
+        {
+            switch (ex)
+            {
+                case TargetInvocationException { InnerException: { } inner }:
+                    ex = inner;
+                    break;
+                case AggregateException { InnerExceptions.Count: > 0 } aggregate:
+                    ex = aggregate.InnerExceptions[^1];
+                    break;
+                default:
+                    return ex;
+            }
+        }
+    }
 }
 #endif
