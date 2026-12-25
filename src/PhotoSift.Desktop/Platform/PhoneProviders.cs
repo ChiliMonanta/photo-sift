@@ -224,22 +224,23 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
     }, cancellationToken);
 
     /// <summary>
-    /// Whether a deleted file is gone. Asking its object is quick; searching for its path reads the whole folder,
-    /// so that is done only when the object does not say that the file is missing.
+    /// Whether a file the phone just reported deleted is gone. Its object was read when its folder was listed on this
+    /// connection; when it no longer answers at all, the file is gone. Phones answer that differently (not found,
+    /// invalid parameter, …), so any error counts. Only when the object still answers is its path searched, which
+    /// reads its folder entry by entry and takes seconds in a folder of thousands of files.
     /// </summary>
     private bool IsGone(MediaFileInfo? file, string path)
     {
-        try
+        if (file is not null)
         {
-            file?.Refresh();
-        }
-        catch (FileNotFoundException)
-        {
-            return true;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // The object cannot tell: search for the path below, which decides.
+            try
+            {
+                file.Refresh();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return true;
+            }
         }
 
         return !device.FileExists(path);
