@@ -153,6 +153,12 @@ public partial class MainWindow : Window
                         // Cancel has the focus: Enter never forgets the sorting by accident.
                         Dispatcher.UIThread.Post(() => CancelEmptyOutboxButton.Focus(), DispatcherPriority.Loaded);
                     }
+                    else if (e.PropertyName == nameof(SortViewModel.IsHistoryOpen))
+                    {
+                        // Close has the focus (Esc closes too); afterwards the focus goes back to History on the status line.
+                        Control button = sort.IsHistoryOpen ? CloseHistoryButton : OrganizeHistoryButton;
+                        Dispatcher.UIThread.Post(() => button.Focus(), DispatcherPriority.Loaded);
+                    }
                     else if (e.PropertyName == nameof(SortViewModel.IsAskingToClose) && sort.IsAskingToClose)
                     {
                         Dispatcher.UIThread.Post(() => RunQueueBeforeClosingButton.Focus(), DispatcherPriority.Loaded);
