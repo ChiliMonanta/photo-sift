@@ -1009,18 +1009,6 @@
                     <TextBlock Classes="muted" Text="{Binding SelectionText}" />
                   </StackPanel>
                 </DockPanel>
-                <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-                  <TextBlock DockPanel.Dock="Left" Text="Move selected to" VerticalAlignment="Center" Margin="0,0,8,0" />
-                  <Button DockPanel.Dock="Right" Content="Move" Command="{Binding MoveCommand}" Classes="accent" Margin="8,0,0,0" />
-                  <ComboBox ItemsSource="{Binding AllFolders}" SelectedItem="{Binding MoveTarget}" HorizontalAlignment="Stretch"
-                            PlaceholderText="Choose a folder">
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="vm:SortFolderViewModel">
-                        <TextBlock Text="{Binding DisplayPath}" />
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
-                </DockPanel>
                 <!-- Info bar: the focused photo's size, date, place and camera (or a summary of the selection) -->
                 <Border x:Name="SortInfoBar" DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="8,4" CornerRadius="4"
                         Background="{DynamicResource SystemControlBackgroundBaseLowBrush}" IsVisible="{Binding IsInfoBarVisible}">

@@ -320,7 +320,6 @@ public sealed class SortSelectionTests : IDisposable
         var rome = Assert.Single(inbox.Children);
         Assert.Equal("Rome", rome.Name);
         Assert.False(rome.IsNew);
-        Assert.Same(rome, _vm.MoveTarget);
         Assert.Contains(rome, _vm.AllFolders);
     }
 

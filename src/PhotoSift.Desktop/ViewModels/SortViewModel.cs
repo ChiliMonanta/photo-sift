@@ -98,7 +98,7 @@ public sealed partial class SortViewModel : ObservableObject
     private void ClearProblems() => Problems.Clear();
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(NewFolderCommand), nameof(MoveCommand), nameof(RenameFolderCommand),
+    [NotifyCanExecuteChangedFor(nameof(NewFolderCommand), nameof(RenameFolderCommand),
         nameof(DeleteFolderCommand), nameof(AddFavoriteCommand), nameof(RemoveSelectedFavoriteCommand))]
     [NotifyPropertyChangedFor(nameof(IsSelectedFolderFavorite), nameof(IsSelectedFolderSource), nameof(IsSelectedPhotoFolder),
         nameof(SelectedFolderKeepsPhotos))]
@@ -107,10 +107,6 @@ public sealed partial class SortViewModel : ObservableObject
 
     /// <summary>The selected row is the Inbox or a photo folder (it can be changed or removed from Organize).</summary>
     public bool IsSelectedFolderSource => SelectedFolder is { IsSource: true };
-
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(MoveCommand))]
-    public partial SortFolderViewModel? MoveTarget { get; set; }
 
     /// <summary>The folder whose name is being typed in the tree (a new one, or one being renamed), or null.</summary>
     [ObservableProperty]
@@ -129,7 +125,7 @@ public sealed partial class SortViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(AddPhotoFolderCommand), nameof(AddInboxCommand), nameof(ChangeSourceCommand), nameof(RemoveSourceCommand), nameof(RefreshCommand), nameof(NewFolderCommand),
-        nameof(MoveCommand), nameof(SelectAllCommand), nameof(SelectNoneCommand),
+        nameof(SelectAllCommand), nameof(SelectNoneCommand),
         nameof(RenameFolderCommand), nameof(DeleteFolderCommand), nameof(ConfirmDeleteCommand), nameof(DeletePhotosCommand))]
     public partial bool IsBusy { get; private set; }
 
@@ -268,8 +264,7 @@ public sealed partial class SortViewModel : ObservableObject
                 var created = new SortFolderViewModel(path, name, parent, 0);
                 InsertSorted(parent.Children, created);
                 RebuildAllFolders();
-                MoveTarget = created;
-                Report($"Created \"{name}\". Drag photos onto it, or select photos and click Move.", [path]);
+                Report($"Created \"{name}\". Drag photos onto it.", [path]);
             }
             else
             {
@@ -927,11 +922,6 @@ public sealed partial class SortViewModel : ObservableObject
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanMove))]
-    private Task MoveAsync() => MoveToAsync(MoveTarget!, Photos.Where(p => p.IsSelected).ToList());
-
-    private bool CanMove() => SelectedCount > 0 && CanDropOn(MoveTarget);
-
     // ---- Drag and drop -------------------------------------------------------------------
 
     /// <summary>
@@ -1226,7 +1216,7 @@ public sealed partial class SortViewModel : ObservableObject
             {
                 StatusText = IsEmpty
                     ? "Add an Inbox, a photo folder or a Google Drive folder with + Add to start."
-                    : "Drag photos onto a folder, or select them, choose a folder under \"Move selected to\", and click Move.";
+                    : "Drag photos onto a folder to sort them. Hold Ctrl or Shift to select several.";
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1415,7 +1405,6 @@ public sealed partial class SortViewModel : ObservableObject
                     ? "No photos or videos directly in this folder. Double-click a folder to open it."
                 : "No photos or videos in this folder."
             : $"{selected:N0} of {Photos.Count:N0} selected";
-        MoveCommand.NotifyCanExecuteChanged();
         DeletePhotosCommand.NotifyCanExecuteChanged();
         NotifyOutboxCommands();
         UpdateInfo();
@@ -1437,15 +1426,12 @@ public sealed partial class SortViewModel : ObservableObject
 
     private void RebuildAllFolders()
     {
-        var target = MoveTarget;
         AllFolders.Clear();
         foreach (var root in Folders.Where(f => !f.IsSpecial)) // the photo folder, then the Drive folder
         {
             AddWithChildren(root);
         }
 
-        // The same folder, also when its row was built again (Drive folders are, after placing photos).
-        MoveTarget = target is null ? null : AllFolders.FirstOrDefault(f => PathUtil.Comparer.Equals(f.Path, target.Path));
         ResolveFavorites();
         UpdateSortByDateTargets();
 

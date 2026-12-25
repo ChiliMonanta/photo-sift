@@ -117,8 +117,7 @@ public sealed class OrganizeInboxTests : IDisposable
             photo.IsSelected = true;
         }
 
-        vm.MoveTarget = Folder(vm, "Trips");
-        await vm.MoveCommand.ExecuteAsync(null);
+        await vm.DropAsync(Folder(vm, "Trips"), vm.Photos.Where(p => p.IsSelected).ToList());
         await vm.RunQueueAsync();
 
         Assert.True(File.Exists(_temp.PathOf("Pictures/Photos/2025/Trips/IMG_1.jpg")));
@@ -139,8 +138,7 @@ public sealed class OrganizeInboxTests : IDisposable
         await SelectInboxAsync(vm);
         vm.SelectAllCommand.Execute(null);
 
-        vm.MoveTarget = Folder(vm, "Trips");
-        await vm.MoveCommand.ExecuteAsync(null);
+        await vm.DropAsync(Folder(vm, "Trips"), vm.Photos.Where(p => p.IsSelected).ToList());
         await vm.RunQueueAsync();
 
         Assert.Equal(0, vm.Inbox!.PhotoCount);
@@ -161,8 +159,7 @@ public sealed class OrganizeInboxTests : IDisposable
             photo.IsSelected = true;
         }
 
-        vm.MoveTarget = Folder(vm, "Trips");
-        await vm.MoveCommand.ExecuteAsync(null);
+        await vm.DropAsync(Folder(vm, "Trips"), vm.Photos.Where(p => p.IsSelected).ToList());
         await vm.RunQueueAsync();
 
         Assert.True(File.Exists(_temp.PathOf("Pictures/Pixel 8/DCIM/Camera/notes.txt")));
@@ -191,8 +188,7 @@ public sealed class OrganizeInboxTests : IDisposable
         await SelectAsync(vm, Folder(vm, "Summer"));
         vm.SelectAllCommand.Execute(null);
 
-        vm.MoveTarget = Folder(vm, "Trips");
-        await vm.MoveCommand.ExecuteAsync(null);
+        await vm.DropAsync(Folder(vm, "Trips"), vm.Photos.Where(p => p.IsSelected).ToList());
         await vm.RunQueueAsync();
 
         Assert.True(Directory.Exists(_temp.PathOf("Pictures/Photos/2024/Summer"))); // empty, but a library folder
