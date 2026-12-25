@@ -266,9 +266,7 @@ public sealed partial class SortViewModel
             BuildDriveTree();
             HasDriveStatus = true;
             MergeDrivePhotos();
-            var folders = _listing.Folders.Count - 1;
-            DriveStatusText = $"{root.DisplayPath}: {folders:N0} folder(s) · {Uploads.Count:N0} waiting in the Outbox. " +
-                              "A folder's photos are read from Google Drive when you open it.";
+            DriveStatusText = string.Empty; // the tree shows the folders; only the reading and its errors take a row
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
