@@ -229,9 +229,9 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
         {
             return true;
         }
-        catch (Exception ex) when (ex is COMException or IOException or NotSupportedException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // The object cannot tell: search for the path below.
+            // The object cannot tell: search for the path below, which decides.
         }
 
         return !device.FileExists(path);
