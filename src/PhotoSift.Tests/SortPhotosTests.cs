@@ -222,15 +222,14 @@ public sealed class SortViewModelTests : IDisposable
         Assert.True(await vm.CommitEditAsync());
         var rome = Folder(vm, "Photos/Trips/Rome");
         Assert.True(Directory.Exists(rome.Path));
-        Assert.Same(rome, vm.MoveTarget);
 
         await SelectFolderAsync(vm, Folder(vm, "Photos/Inbox"));
         vm.Photos[0].IsSelected = true;
         vm.Photos[2].IsSelected = true;
         Assert.Equal("2 of 3 selected", vm.SelectionText);
-        Assert.True(vm.MoveCommand.CanExecute(null));
+        Assert.True(vm.CanDropOn(rome));
 
-        await vm.MoveCommand.ExecuteAsync(null);
+        await vm.DropAsync(rome, vm.Photos.Where(p => p.IsSelected).ToList());
 
         Assert.Equal(["IMG_2.jpg"], vm.Photos.Select(p => p.FileName)); // queued: they left the folder
         Assert.Equal("→ 2", rome.DriveBadge);
@@ -249,7 +248,7 @@ public sealed class SortViewModelTests : IDisposable
             [
                 "Ran the queue: Moved 2.",
                 "Queued 2 photo(s) for \"Photos/Trips/Rome\". Nothing is moved until you run the queue.",
-                "Created \"Rome\". Drag photos onto it, or select photos and click Move.",
+                "Created \"Rome\". Drag photos onto it.",
             ],
             vm.History.Select(h => h.Text));
         Assert.Contains($"Moved: {_temp.PathOf("Photos/Inbox/IMG_1.jpg")} → {_temp.PathOf("Photos/Trips/Rome/IMG_1.jpg")}", vm.History[0].Details);
@@ -265,8 +264,7 @@ public sealed class SortViewModelTests : IDisposable
 
         await SelectFolderAsync(vm, Folder(vm, "Photos/Inbox"));
         vm.Photos[0].IsSelected = true;
-        vm.MoveTarget = Folder(vm, "Photos/Trips");
-        await vm.MoveCommand.ExecuteAsync(null);
+        await vm.DropAsync(Folder(vm, "Photos/Trips"), vm.Photos.Where(p => p.IsSelected).ToList());
         Assert.True(vm.HasHistory);
         Assert.Equal("History (1)", vm.HistoryHeader);
 
@@ -304,9 +302,7 @@ public sealed class SortViewModelTests : IDisposable
         await SelectFolderAsync(vm, inbox);
         vm.SelectAllCommand.Execute(null);
 
-        vm.MoveTarget = inbox;
-
-        Assert.False(vm.MoveCommand.CanExecute(null));
+        Assert.False(vm.CanDropOn(inbox));
     }
 
     [UiFact]
