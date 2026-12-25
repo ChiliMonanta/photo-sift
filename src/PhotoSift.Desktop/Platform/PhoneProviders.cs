@@ -97,15 +97,12 @@ public sealed class WindowsPhoneProvider : IPhoneProvider
 }
 
 /// <summary>
-/// The camera roll of one connected phone: the DCIM, Pictures and Movies folders of each storage
-/// (e.g. "Internal shared storage", "SD card"), or the whole storage when it has none of them,
-/// like an iPhone's "Internal Storage".
+/// The photos and videos of one connected phone: each storage (e.g. "Internal shared storage", "SD card") as the
+/// phone's gallery shows it (<see cref="PhoneFolders"/>), like an iPhone's "Internal Storage".
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRemovableImportSource
 {
-    private static readonly string[] MediaFolders = ["DCIM", "Pictures", "Movies"];
-
     private bool _writable;
     private volatile bool _reconnect;
 
@@ -268,42 +265,41 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
         var root = device.GetRootDirectory();
         foreach (var storage in root.EnumerateDirectories())
         {
-            // Android: DCIM, Pictures and Movies. An iPhone has no DCIM over USB; its "Internal Storage"
-            // holds only photos and videos, in month folders such as "202505_a", so all of it is imported.
-            var topFolders = storage.EnumerateDirectories().ToList();
-            var mediaFolders = topFolders.Where(d => MediaFolders.Contains(d.Name, StringComparer.OrdinalIgnoreCase)).ToList();
-            IEnumerable<MediaDirectoryInfo> foldersToImport = mediaFolders.Count > 0 ? mediaFolders : [storage];
-
-            foreach (var folder in foldersToImport)
-            {
-                var pending = new Stack<MediaDirectoryInfo>([folder]);
-                while (pending.TryPop(out var directory))
+            // The whole storage (e.g. "Internal shared storage", "SD card"), as the phone's gallery shows it: also
+            // WhatsApp (Android/media/…), Download and other apps' folders; not hidden folders, folders with .nomedia,
+            // Android/data and obb, or WhatsApp's Sent folders (see PhoneFolders). An iPhone's "Internal Storage"
+            // holds only photos and videos, in month folders such as "202505_a".
+            PhoneFolders.Walk<MediaDirectoryInfo, MediaFileInfo>(
+                storage,
+                directory =>
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
+                    var folders = new List<(string, MediaDirectoryInfo)>();
+                    var files = new List<(string, MediaFileInfo)>();
                     foreach (var entry in directory.EnumerateFileSystemInfos())
                     {
-                        if (ImportHints.IsHidden(entry.Name))
-                        {
-                            continue; // the phone's caches and trash, such as Pictures/.thumbnails
-                        }
-
                         if (entry is MediaDirectoryInfo subdirectory)
                         {
-                            pending.Push(subdirectory);
+                            folders.Add((entry.Name, subdirectory));
                         }
-                        else if (entry is MediaFileInfo file && MediaFormats.IsSupported(file.Name))
+                        else if (entry is MediaFileInfo file)
                         {
-                            _files.Add(file.FullName, file);
-                            items.Add(new ImportItem(
-                                file.FullName,
-                                file.FullName.TrimStart('\\').Replace('\\', '/'),
-                                (long)file.Length,
-                                ToUtc(file.LastWriteTime ?? file.DateAuthored ?? file.CreationTime)));
-                            found?.Report(items.Count);
+                            files.Add((entry.Name, file));
                         }
                     }
-                }
-            }
+
+                    return (folders, files);
+                },
+                (file, _) =>
+                {
+                    _files.Add(file.FullName, file);
+                    items.Add(new ImportItem(
+                        file.FullName,
+                        file.FullName.TrimStart('\\').Replace('\\', '/'),
+                        (long)file.Length,
+                        ToUtc(file.LastWriteTime ?? file.DateAuthored ?? file.CreationTime)));
+                    found?.Report(items.Count);
+                },
+                cancellationToken);
         }
 
         return items;
