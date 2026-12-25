@@ -170,7 +170,7 @@ public sealed class OrganizeOutboxTests : IDisposable
         Assert.False(DriveRoot(vm).IsReading);
         Assert.False(vm.IsReadingDrive);
         Assert.Equal("2024", DriveFolderAt(vm, "2024/Summer").Parent!.Name);
-        Assert.StartsWith("My Drive/Photos: 2 folder(s)", vm.DriveStatusText);
+        Assert.Empty(vm.DriveStatusText); // read: the line goes, so it takes no room
     }
 
     [UiFact]
