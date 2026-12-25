@@ -261,6 +261,8 @@ public sealed class SortViewModelTests : IDisposable
     {
         var vm = await OpenAsync();
         Assert.False(vm.HasHistory);
+        vm.ShowHistoryCommand.Execute(null);
+        Assert.False(vm.IsHistoryOpen); // nothing to show yet
 
         await SelectFolderAsync(vm, Folder(vm, "Photos/Inbox"));
         vm.Photos[0].IsSelected = true;
@@ -268,8 +270,17 @@ public sealed class SortViewModelTests : IDisposable
         Assert.True(vm.HasHistory);
         Assert.Equal("History (1)", vm.HistoryHeader);
 
+        // History (1) on the status line opens the dialog; Close closes it, and nothing changes.
+        vm.ShowHistoryCommand.Execute(null);
+        Assert.True(vm.IsHistoryOpen);
+        vm.CloseHistoryCommand.Execute(null);
+        Assert.False(vm.IsHistoryOpen);
+        Assert.True(vm.HasHistory);
+
+        vm.ShowHistoryCommand.Execute(null);
         vm.ClearHistoryCommand.Execute(null);
 
+        Assert.False(vm.IsHistoryOpen); // nothing left to show
         Assert.False(vm.HasHistory);
         Assert.Empty(vm.History);
         Assert.Equal(2, vm.Photos.Count); // the photo is still queued

@@ -722,7 +722,13 @@
                 <TextBlock Text="{Binding DeleteConfirmationText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
               </DockPanel>
             </Border>
-            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
+            <!-- The status line, with History at its end: opens what was done since PhotoSift started in a dialog -->
+            <DockPanel>
+              <Button x:Name="OrganizeHistoryButton" DockPanel.Dock="Right" Content="{Binding HistoryHeader}" Command="{Binding ShowHistoryCommand}"
+                      IsVisible="{Binding HasHistory}" Padding="8,1" Margin="12,0,0,0" VerticalAlignment="Center"
+                      ToolTip.Tip="What was done since PhotoSift started, newest first, file by file. It only tells; nothing there can change your files." />
+              <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
             <Expander Classes="problems" HorizontalAlignment="Stretch" IsVisible="{Binding HasProblems}" IsExpanded="False"
                       ToolTip.Tip="What could not be done, and why. Click to show; Clear empties the list.">
               <Expander.Header>
@@ -733,33 +739,6 @@
                 </DockPanel>
               </Expander.Header>
               <ListBox Classes="compact problems" ItemsSource="{Binding Problems}" MaxHeight="160" />
-            </Expander>
-            <Expander x:Name="OrganizeHistory" HorizontalAlignment="Stretch" IsVisible="{Binding HasHistory}" IsExpanded="False"
-                      ToolTip.Tip="What was done since PhotoSift started, newest first. It only tells; nothing here can change your files. Click to show; Clear empties the list.">
-              <Expander.Header>
-                <DockPanel>
-                  <Button DockPanel.Dock="Right" Content="Clear" Command="{Binding ClearHistoryCommand}" Padding="8,0" Margin="8,0,0,0"
-                          ToolTip.Tip="Empties the list. Nothing else changes." />
-                  <TextBlock Text="{Binding HistoryHeader}" VerticalAlignment="Center" />
-                </DockPanel>
-              </Expander.Header>
-              <ScrollViewer MaxHeight="200" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{Binding History}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:HistoryEntry">
-                      <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,1">
-                        <TextBlock Classes="muted" Text="{Binding TimeText}" Margin="0,0,10,0" VerticalAlignment="Top" />
-                        <SelectableTextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" />
-                        <ToggleButton x:Name="DetailsToggle" Grid.Column="2" IsVisible="{Binding HasDetails}" Content="{Binding DetailsHeader}"
-                                      Classes="historyDetails" Margin="10,0,0,0" VerticalAlignment="Top"
-                                      ToolTip.Tip="File by file, with full paths. Select a line and press Ctrl+C to copy it." />
-                        <ListBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="compact problems" ItemsSource="{Binding Details}"
-                                 MaxHeight="160" Margin="0,4,0,4" IsVisible="{Binding #DetailsToggle.IsChecked}" />
-                      </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
             </Expander>
           </StackPanel>
 
@@ -1390,6 +1369,42 @@
           <Button x:Name="CancelTrashButton" Content="Cancel" Command="{Binding CancelTrashCommand}" HorizontalAlignment="Right" IsCancel="True"
                   ToolTip.Tip="Stops after the photos being moved now. Photos moved already stay in the trash, where they can be restored." />
         </StackPanel>
+      </Border>
+    </Border>
+
+    <!-- Organize: the History, what was done since PhotoSift started (opened from the status line). It only tells. -->
+    <Border Background="#99000000" IsVisible="{Binding Sort.IsHistoryOpen, FallbackValue=False}">
+      <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8" Padding="20"
+              MaxWidth="900" Margin="40" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <DockPanel DataContext="{Binding Sort}" x:DataType="vm:SortViewModel" MinWidth="520">
+          <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,10">
+            <TextBlock Classes="heading" Text="{Binding HistoryHeader}" />
+            <TextBlock Classes="muted" TextWrapping="Wrap"
+                       Text="What was done since PhotoSift started, newest first. It only tells; nothing here can change your files. Show details lists the files with full paths, so photos moved to the trash by mistake can be found there." />
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Clear" Command="{Binding ClearHistoryCommand}"
+                    ToolTip.Tip="Empties the list. Nothing else changes." />
+            <Button x:Name="CloseHistoryButton" Content="Close" Command="{Binding CloseHistoryCommand}" Classes="accent" IsCancel="True" />
+          </StackPanel>
+          <ScrollViewer MaxHeight="520" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding History}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:HistoryEntry">
+                  <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,1">
+                    <TextBlock Classes="muted" Text="{Binding TimeText}" Margin="0,0,10,0" VerticalAlignment="Top" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" />
+                    <ToggleButton x:Name="DetailsToggle" Grid.Column="2" IsVisible="{Binding HasDetails}" Content="{Binding DetailsHeader}"
+                                  Classes="historyDetails" Margin="10,0,0,0" VerticalAlignment="Top"
+                                  ToolTip.Tip="File by file, with full paths. Select a line and press Ctrl+C to copy it." />
+                    <ListBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="compact problems" ItemsSource="{Binding Details}"
+                             MaxHeight="160" Margin="0,4,0,4" IsVisible="{Binding #DetailsToggle.IsChecked}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
       </Border>
     </Border>
 

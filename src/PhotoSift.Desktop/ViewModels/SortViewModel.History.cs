@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace PhotoSift.Desktop.ViewModels;
@@ -32,14 +33,27 @@ public sealed partial class SortViewModel
 
     public bool HasHistory => History.Count > 0;
 
-    /// <summary>"History (3)": the collapsed line, shown once something was done.</summary>
+    /// <summary>"History (3)": the button at the end of the status line, shown once something was done.</summary>
     public string HistoryHeader => $"History ({History.Count:N0})";
 
-    /// <summary>Clear on the History line: empties the list (nothing else changes).</summary>
+    /// <summary>The History dialog is open (over the window; it only tells).</summary>
+    [ObservableProperty]
+    public partial bool IsHistoryOpen { get; private set; }
+
+    /// <summary>History (N) on the status line: shows the list in a dialog.</summary>
+    [RelayCommand]
+    private void ShowHistory() => IsHistoryOpen = HasHistory;
+
+    /// <summary>Close (or Esc) in the History dialog.</summary>
+    [RelayCommand]
+    private void CloseHistory() => IsHistoryOpen = false;
+
+    /// <summary>Clear in the History dialog: empties the list (nothing else changes) and closes it.</summary>
     [RelayCommand]
     private void ClearHistory()
     {
         History.Clear();
+        IsHistoryOpen = false;
         OnHistoryChanged();
     }
 
