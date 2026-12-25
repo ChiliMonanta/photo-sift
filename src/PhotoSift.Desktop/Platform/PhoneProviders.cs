@@ -107,6 +107,10 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
     private bool _writable;
     private volatile bool _reconnect;
 
+    // The file objects from the listing: opening by path would search the folder for every file.
+    private readonly PhoneFileCache<MediaFileInfo> _files = new(folder =>
+        device.GetDirectoryInfo(folder).EnumerateFiles().Select(f => (f.FullName, f)));
+
     // Manufacturer, model and serial number identify the phone across connections and USB ports.
     public string Id { get; } = "phone:" + string.Join("|",
         device.Manufacturer, device.Model, WindowsPhoneProvider.FirstNonEmpty(device.SerialNumber, device.DeviceId));
@@ -136,7 +140,7 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
                     Reconnect();
                 }
 
-                return device.GetFileInfo(item.Key);
+                return _files.Find(item.Key) ?? throw new FileNotFoundException("The file is no longer on the phone.", item.Key);
             }, cancellationToken).ConfigureAwait(false);
             return await file.OpenReadAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -164,6 +168,7 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
             _writable ? MediaDeviceAccess.GenericRead | MediaDeviceAccess.GenericWrite : MediaDeviceAccess.GenericRead,
             _writable ? MediaDeviceShare.Default : MediaDeviceShare.Read,
             false);
+        _files.Clear();
         _reconnect = false;
     }
 
@@ -198,15 +203,39 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
             }
 
             device.Connect(MediaDeviceAccess.GenericRead | MediaDeviceAccess.GenericWrite, MediaDeviceShare.Default, false);
+            _files.Clear();
             _writable = true;
         }
 
+        var file = _files.Find(item.Key);
         device.DeleteFile(item.Key);
-        if (device.FileExists(item.Key))
+        if (!IsGone(file, item.Key))
         {
             throw new IOException("The phone did not delete the file.");
         }
     }, cancellationToken);
+
+    /// <summary>
+    /// Whether a deleted file is gone. Asking its object is quick; searching for its path reads the whole folder,
+    /// so that is done only when the object does not say that the file is missing.
+    /// </summary>
+    private bool IsGone(MediaFileInfo? file, string path)
+    {
+        try
+        {
+            file?.Refresh();
+        }
+        catch (FileNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is COMException or IOException or NotSupportedException)
+        {
+            // The object cannot tell: search for the path below.
+        }
+
+        return !device.FileExists(path);
+    }
 
     public void Dispose()
     {
@@ -226,6 +255,7 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
     private List<ImportItem> List(IProgress<int>? found, CancellationToken cancellationToken)
     {
         var items = new List<ImportItem>();
+        _files.Clear();
         var root = device.GetRootDirectory();
         foreach (var storage in root.EnumerateDirectories())
         {
@@ -249,6 +279,7 @@ internal sealed class WindowsPhoneSource(MediaDevice device, string name) : IRem
                         }
                         else if (entry is MediaFileInfo file && MediaFormats.IsSupported(file.Name))
                         {
+                            _files.Add(file.FullName, file);
                             items.Add(new ImportItem(
                                 file.FullName,
                                 file.FullName.TrimStart('\\').Replace('\\', '/'),
