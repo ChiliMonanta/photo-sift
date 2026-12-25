@@ -19,6 +19,9 @@ public sealed class TipDetailsTests
         using var session = HeadlessUnitTestSession.StartNew(typeof(ScreenshotApp));
         await session.Dispatch(() =>
         {
+            // Its own tips: a main window from another test, on another thread, would otherwise be told of the changes.
+            var appTips = Tips.Current;
+            Tips.Current = new Tips();
             var key = $"test.{Guid.NewGuid():N}";
             var legend = new TextBlock { Text = "→ Waiting to move" };
             var tip = new Tip { Key = key, Text = "Right-click a folder…", Details = legend };
@@ -41,8 +44,8 @@ public sealed class TipDetailsTests
             }
             finally
             {
-                Tips.Current.Show(key);
                 window.Close();
+                Tips.Current = appTips;
             }
         }, CancellationToken.None);
     }
