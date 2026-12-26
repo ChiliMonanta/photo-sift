@@ -292,6 +292,117 @@ public sealed class PhotoImportTests : IDisposable
     }
 
     [Fact]
+    public async Task A_photo_anywhere_in_the_destination_under_any_name_is_not_saved_twice()
+    {
+        var sorted = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
+        var renamed = _phone.Add("DCIM/IMG_2.jpg", seed: 2);
+        _temp.WriteBytes("Pictures/2024/June/IMG_1.jpg", _phone.Bytes(sorted)); // moved into another folder
+        _temp.WriteBytes("Pictures/Old phone/DCIM/Beach.jpg", _phone.Bytes(renamed)); // another folder and name
+
+        var (plan, report) = await ImportAsync();
+
+        Assert.Equal(0, plan.AlreadyCopied);
+        Assert.Equal(_temp.PathOf("Pictures/2024/June/IMG_1.jpg"), plan.ProbablyInDestination[sorted]); // same name and size
+        Assert.False(plan.ProbablyInDestination.ContainsKey(renamed)); // only its contents tell
+        Assert.Equal(2, plan.ToCopy.Count);
+        Assert.Equal(0, report.CopiedCount);
+        Assert.Equal(2, report.AlreadyThereCount);
+        Assert.Equal(_temp.PathOf("Pictures/2024/June/IMG_1.jpg"), report.Outcomes.Single(o => o.Item.RelativePath == sorted).DestinationPath);
+        Assert.Equal(_temp.PathOf("Pictures/Old phone/DCIM/Beach.jpg"), report.Outcomes.Single(o => o.Item.RelativePath == renamed).DestinationPath);
+        Assert.False(File.Exists(CopyOf(sorted)));
+        Assert.False(File.Exists(CopyOf(renamed)));
+        Assert.Empty(PartialFiles(Destination));
+    }
+
+    [Fact]
+    public async Task A_file_with_the_same_name_and_size_elsewhere_but_other_contents_is_copied()
+    {
+        var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
+        var other = _phone.Bytes(photo).ToArray();
+        other[^1] ^= 0xFF;
+        _temp.WriteBytes("Pictures/Other/IMG_1.jpg", other);
+
+        var (plan, report) = await ImportAsync();
+
+        Assert.True(plan.ProbablyInDestination.ContainsKey(photo));
+        Assert.Equal(1, report.CopiedCount);
+        Assert.Equal(_phone.Bytes(photo), File.ReadAllBytes(CopyOf(photo)));
+    }
+
+    [Fact]
+    public async Task Two_identical_files_on_the_source_give_one_copy()
+    {
+        var first = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
+        var second = _phone.Add("WhatsApp/Media/IMG-20240601.jpg", seed: 1);
+
+        var (_, report) = await ImportAsync();
+
+        Assert.Equal(1, report.CopiedCount);
+        Assert.Equal(1, report.AlreadyThereCount);
+        Assert.Equal(CopyOf(first), report.Outcomes.Single(o => o.Item.RelativePath == second).DestinationPath);
+        Assert.False(File.Exists(CopyOf(second)));
+    }
+
+    [Fact]
+    public async Task Files_probably_in_the_destination_need_no_room_up_front()
+    {
+        var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
+        _temp.WriteBytes("Pictures/Sorted/IMG_1.jpg", _phone.Bytes(photo));
+        var importer = Importer(freeSpace: PhotoImporter.FreeSpaceMargin + 100); // room for less than one file
+
+        var plan = await importer.PlanAsync(_phone, Destination);
+
+        Assert.Null(plan.Problem);
+        Assert.Null(importer.Narrow(plan, plan.Files).Problem);
+
+        _phone.Add("DCIM/IMG_2.jpg", seed: 2); // a new file needs room
+        Assert.Contains("Not enough free space", (await importer.PlanAsync(_phone, Destination)).Problem);
+    }
+
+    [Fact]
+    public async Task Partial_hidden_and_other_files_in_the_destination_are_not_compared()
+    {
+        var photo = _phone.Add("DCIM/IMG_1.jpg", seed: 1);
+        _temp.WriteBytes("Pictures/.hidden/IMG_1.jpg", _phone.Bytes(photo));
+        _temp.WriteBytes("Pictures/Other/IMG_1.jpg" + PhotoImporter.PartialSuffix, _phone.Bytes(photo));
+        _temp.WriteBytes("Pictures/Other/IMG_1.txt", _phone.Bytes(photo));
+
+        var (plan, report) = await ImportAsync();
+
+        Assert.Empty(plan.ProbablyInDestination);
+        Assert.Equal(1, report.CopiedCount);
+    }
+
+    [Fact]
+    public async Task A_folder_imported_from_inside_the_destination_is_not_its_own_copy()
+    {
+        _temp.WriteImage("Pictures/Phones/Card/DCIM/IMG_1.jpg", seed: 1);
+        using var source = new FolderImportSource(_temp.PathOf("Pictures/Phones/Card"));
+
+        var plan = await Importer().PlanAsync(source, Destination);
+        var report = await Importer().RunAsync(plan);
+
+        Assert.Null(plan.Problem);
+        Assert.Empty(plan.ProbablyInDestination);
+        Assert.Equal(1, report.CopiedCount);
+        Assert.True(File.Exists(_temp.PathOf("Pictures/Card/DCIM/IMG_1.jpg")));
+    }
+
+    [Fact]
+    public async Task A_folder_right_in_the_destination_cannot_be_imported_into_it()
+    {
+        // The copies would go in Pictures\Card: the folder itself, so each file would be its own copy.
+        _temp.WriteImage("Pictures/Card/DCIM/IMG_1.jpg", seed: 1);
+        using var source = new FolderImportSource(_temp.PathOf("Pictures/Card"));
+
+        var plan = await Importer().PlanAsync(source, Destination);
+        var into = await Importer().PlanAsync(source, _temp.PathOf("Pictures/Card"));
+
+        Assert.Contains("outside the folder", plan.Problem);
+        Assert.Contains("outside the folder", into.Problem);
+    }
+
+    [Fact]
     public async Task The_import_does_not_start_without_enough_free_space()
     {
         _phone.Add("DCIM/IMG_1.jpg", seed: 1);

@@ -51,7 +51,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     public async Task Files_with_a_matching_copy_in_the_destination_are_removed_and_files_without_one_are_kept()
     {
         await ImportAllAsync();
-        _phone.Add("DCIM/Camera/IMG_4.jpg", seed: 4, Taken.AddDays(1));
+        _phone.Add("DCIM/Camera/IMG_4.jpg", seed: 4, Taken.AddDays(1), length: 5000); // no file of its size: not read
         _phone.Reads.Clear();
 
         var plan = await _remover.PlanAsync(_phone, Destination);
@@ -83,19 +83,56 @@ public sealed class CopiedFilesRemoverTests : IDisposable
     }
 
     [Fact]
-    public async Task A_copy_with_other_contents_or_moved_away_keeps_the_file_on_the_phone()
+    public async Task A_copy_with_other_contents_or_deleted_keeps_the_file_on_the_phone()
     {
         await ImportAllAsync();
         var changed = File.ReadAllBytes(Copy("IMG_1.jpg"));
         changed[100] ^= 0xFF;
         File.WriteAllBytes(Copy("IMG_1.jpg"), changed); // same size, other contents
-        File.Move(Copy("IMG_2.jpg"), _temp.PathOf("Pictures/IMG_2.jpg")); // e.g. sorted
+        File.Delete(Copy("IMG_2.jpg"));
 
         var plan = await _remover.PlanAsync(_phone, Destination);
 
         Assert.Equal(["VID_3.mp4"], Names(plan));
         Assert.Contains(plan.Kept, k => k.StartsWith("DCIM/Camera/IMG_1.jpg: the file at") && k.Contains("other contents"));
-        Assert.Equal(1, plan.NotCopied); // IMG_2: no copy in the destination
+        Assert.Equal(1, plan.NotCopied); // IMG_2: no file with its contents in the destination
+    }
+
+    [Fact]
+    public async Task A_copy_moved_or_renamed_anywhere_in_the_destination_counts_once_its_contents_match()
+    {
+        await ImportAllAsync();
+        Directory.CreateDirectory(_temp.PathOf("Pictures/2025/May"));
+        File.Move(Copy("IMG_1.jpg"), _temp.PathOf("Pictures/2025/May/IMG_1.jpg")); // e.g. sorted
+        File.Move(Copy("IMG_2.jpg"), _temp.PathOf("Pictures/2025/May/Beach.jpg")); // sorted and renamed
+
+        var plan = await _remover.PlanAsync(_phone, Destination);
+
+        Assert.Equal(["IMG_1.jpg", "IMG_2.jpg", "VID_3.mp4"], Names(plan));
+        Assert.Equal(_temp.PathOf("Pictures/2025/May/Beach.jpg"), plan.ToRemove.Single(f => f.Item.FileName == "IMG_2.jpg").CopyPath);
+        Assert.Empty(plan.Kept);
+
+        File.Delete(_temp.PathOf("Pictures/2025/May/Beach.jpg")); // gone right before removal: kept
+        var report = await _remover.RunAsync(plan);
+
+        Assert.Equal(2, report.Removed);
+        Assert.Equal(["DCIM/Camera/IMG_2.jpg"], _phone.Paths);
+    }
+
+    [Fact]
+    public async Task A_file_with_the_same_name_and_size_elsewhere_but_other_contents_is_never_removed()
+    {
+        await ImportAllAsync();
+        Directory.CreateDirectory(_temp.PathOf("Pictures/Other"));
+        var other = File.ReadAllBytes(Copy("IMG_1.jpg"));
+        other[0] ^= 0xFF;
+        File.WriteAllBytes(_temp.PathOf("Pictures/Other/IMG_1.jpg"), other);
+        File.Delete(Copy("IMG_1.jpg"));
+
+        var plan = await _remover.PlanAsync(_phone, Destination);
+
+        Assert.DoesNotContain("IMG_1.jpg", Names(plan));
+        Assert.Contains(plan.Kept, k => k.StartsWith("DCIM/Camera/IMG_1.jpg: the file at") && k.Contains("Other") && k.Contains("other contents"));
     }
 
     [Fact]
@@ -457,7 +494,7 @@ public sealed class CopiedFilesRemoverTests : IDisposable
         vm.SelectAllCommand.Execute(null);
 
         vm.RemoveSelectedCommand.Execute(null);
-        Assert.Contains("1 of them are not in the destination folder, so they will be kept.", vm.RemoveSelectedConfirmationText);
+        Assert.Contains("1 of them are not in the destination folder, so they will be kept unless a file there has the same contents.", vm.RemoveSelectedConfirmationText);
         await vm.ConfirmRemoveSelectedCommand.ExecuteAsync(null);
 
         Assert.Equal(["DCIM/Camera/IMG_2.jpg", "DCIM/Camera/IMG_4.jpg"], _phone.Paths);
