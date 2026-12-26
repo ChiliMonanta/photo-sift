@@ -165,7 +165,6 @@ public sealed class PhotoSorter(ITrashService? trash = null)
     /// <summary>
     /// Moves a folder, with everything in it, into <paramref name="newParent"/> (a rename on the same
     /// drive, so nothing is copied). Throws <see cref="IOException"/> with the reason when it cannot.
-    /// Cached hashes follow the files.
     /// </summary>
     public string MoveFolder(string folder, string newParent)
     {

@@ -9,7 +9,7 @@ namespace PhotoSift.Core.Storage;
 /// copied and deleted (moves to another drive are refused); a taken name gets a numbered one ("IMG_1 (2).jpg");
 /// a request to keep the original (<see cref="TransferRequest.KeepOriginal"/>, from a photo folder that keeps its
 /// photos) is copied instead, checked against the original, also to another drive;
-/// nothing is overwritten; and cached hashes follow the files. A NAS mounted as a drive or folder is simply a local root.
+/// nothing is overwritten. A NAS mounted as a drive or folder is simply a local root.
 /// A photo whose folder has a file with its name and the same contents already is not moved (it would only become
 /// "IMG_1 (2).jpg", a duplicate): it is planned as <see cref="TransferPlan.AlreadyThere"/>, and
 /// <see cref="TrashAlreadyThereAsync"/> moves it to the trash after checking both files again.
