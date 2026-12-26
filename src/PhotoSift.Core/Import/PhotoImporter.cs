@@ -17,10 +17,13 @@ namespace PhotoSift.Core.Import;
 /// its size matches the source and the data on disk has the same MD5 as the data read. So an
 /// interrupted copy (cancel, crash, power loss, pulled cable) never leaves a broken file under a real name.</item>
 /// <item>There is no record of earlier imports: a file is already copied when the destination has a file at its
-/// path (or a numbered name of it, "IMG_1 (2).jpg") with the same size. Those files are not read again.</item>
+/// path (or a numbered name of it, "IMG_1 (2).jpg") with the same size. Those files are not read again. A file with
+/// the same name and size elsewhere in the destination (any subfolder) is probably copied; its contents are compared
+/// when it is copied.</item>
 /// <item>The next plan removes partial files that a cut-off copy left behind; those files are then copied again.</item>
-/// <item>A different file with the same name gets a new name ("IMG_1 (2).jpg"); an identical file already at the
-/// destination is not copied twice. An iPhone JPEG that differs from it only in Apple's Live Photo ID (written anew
+/// <item>A different file with the same name gets a new name ("IMG_1 (2).jpg"); a file with the same contents
+/// anywhere in the destination folder, whatever its name or subfolder, means the file is not copied twice (see
+/// <see cref="DestinationIndex"/>). An iPhone JPEG that differs from it only in Apple's Live Photo ID (written anew
 /// each time the iPhone sends it, see <see cref="AppleContentId"/>) counts as identical.</item>
 /// <item>The copies keep the source's folder structure under a folder named after the source, and its modification dates.</item>
 /// </list>
@@ -46,7 +49,9 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
 
     /// <summary>
     /// Lists what to copy: removes partial files of copies that were cut off, skips files the destination has
-    /// already (same path and size), and checks that the destination has room.
+    /// already (same path and size), finds files probably in it elsewhere (same name and size in another folder; they
+    /// are still copied, which compares their contents), and checks that the destination has room for the rest.
+    /// No file contents are read.
     /// </summary>
     public async Task<ImportPlan> PlanAsync(
         IImportSource source, string destinationRoot, IProgress<int>? found = null, CancellationToken cancellationToken = default)
@@ -54,10 +59,14 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
         destinationRoot = Path.GetFullPath(destinationRoot);
         var sourceFolder = Path.Combine(destinationRoot, SafeName(source.DisplayName));
         var interrupted = RemovePartialFiles(sourceFolder);
+        var index = await Task.Run(
+                () => DestinationIndex.Build(destinationRoot, ExcludedFolder(source), _hasher, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
 
         var files = new List<ImportItem>();
         var toCopy = new List<ImportItem>();
         var inDestination = new HashSet<string>(StringComparer.Ordinal);
+        var probably = new Dictionary<string, string>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         await foreach (var item in source.EnumerateAsync(found, cancellationToken).ConfigureAwait(false))
         {
@@ -73,6 +82,11 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
             }
             else
             {
+                if (index.FindByNameAndSize(item.FileName, item.Size) is { } elsewhere)
+                {
+                    probably[item.RelativePath] = elsewhere;
+                }
+
                 toCopy.Add(item);
             }
         }
@@ -84,9 +98,11 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
             Files = files,
             ToCopy = toCopy,
             InDestination = inDestination,
+            ProbablyInDestination = probably,
             AlreadyCopied = inDestination.Count,
             Interrupted = interrupted,
-            Problem = CheckDestination(source, destinationRoot, toCopy.Sum(i => i.Size)),
+            DestinationProblems = index.Problems,
+            Problem = CheckDestination(source, destinationRoot, BytesNeeded(toCopy, probably)),
         };
     }
 
@@ -105,11 +121,23 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
             Files = plan.Files,
             ToCopy = toCopy,
             InDestination = plan.InDestination,
+            ProbablyInDestination = plan.ProbablyInDestination,
             AlreadyCopied = plan.AlreadyCopied,
             Interrupted = plan.Interrupted,
-            Problem = CheckDestination(plan.Source, plan.DestinationRoot, toCopy.Sum(i => i.Size)),
+            DestinationProblems = plan.DestinationProblems,
+            Problem = CheckDestination(plan.Source, plan.DestinationRoot, BytesNeeded(toCopy, plan.ProbablyInDestination)),
         };
     }
+
+    /// <summary>
+    /// The room the files need: files probably in the destination already are left out (a disk that fills up anyway
+    /// stops the copy and says so).
+    /// </summary>
+    private static long BytesNeeded(IEnumerable<ImportItem> toCopy, IReadOnlyDictionary<string, string> probably) =>
+        toCopy.Where(i => !probably.ContainsKey(i.RelativePath)).Sum(i => i.Size);
+
+    /// <summary>The folder imported from, when it is a folder: left out of the destination's files, so no file is its own copy.</summary>
+    internal static string? ExcludedFolder(IImportSource source) => (source as FolderImportSource)?.Folder;
 
     /// <param name="removeFromSource">
     /// Remove each copied file from the source as soon as its copy is verified (a phone deletes it for good, a folder
@@ -136,6 +164,13 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
         }
 
         var sourceFolder = Path.Combine(plan.DestinationRoot, SafeName(plan.Source.DisplayName));
+
+        // The destination is listed again (it may have changed since Check); files are hashed only when a copied file
+        // has their size, and the copies made are added, so two identical files on the source give one copy.
+        var index = await Task.Run(
+                () => DestinationIndex.Build(plan.DestinationRoot, ExcludedFolder(plan.Source), _hasher),
+                CancellationToken.None)
+            .ConfigureAwait(false);
         var outcomes = new List<ImportOutcome>();
         var totalBytes = plan.BytesToCopy;
         var stopwatch = Stopwatch.StartNew();
@@ -180,7 +215,7 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
             try
             {
                 outcome = await ImportOneAsync(
-                        plan.Source, item, sourceFolder, bytes => Report(item.RelativePath, bytes, force: false), cancellationToken)
+                        plan.Source, item, sourceFolder, index, bytes => Report(item.RelativePath, bytes, force: false), cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -254,7 +289,7 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
         }
 
         Report(null, 0, force: true);
-        return new ImportReport(outcomes, canceled, stopReason, plan.ToCopy.Count - outcomes.Count);
+        return new ImportReport(outcomes, canceled, stopReason, plan.ToCopy.Count - outcomes.Count) { DestinationProblems = index.Problems };
     }
 
     /// <summary>
@@ -383,7 +418,8 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
     }
 
     private async Task<ImportOutcome> ImportOneAsync(
-        IImportSource source, ImportItem item, string sourceFolder, Action<long> onBytes, CancellationToken cancellationToken)
+        IImportSource source, ImportItem item, string sourceFolder, DestinationIndex index, Action<long> onBytes,
+        CancellationToken cancellationToken)
     {
         string destination;
         try
@@ -421,22 +457,14 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
                 throw new ImportFileException("The copy on disk does not match the data read from the source. The copy was discarded.");
             }
 
-            // The name, or a numbered name given earlier, may hold this very file already: the same bytes, or for an
-            // iPhone JPEG the same bytes except Apple's Live Photo ID, which the iPhone writes anew each time it sends it.
-            foreach (var candidate in NameAndNumberedNames(destination))
+            // Any file of this size in the destination may hold this very file already, under any name and in any
+            // subfolder (its own name and numbered names first): the same bytes, or for an iPhone JPEG the same bytes
+            // except Apple's Live Photo ID, which the iPhone writes anew each time it sends it.
+            var ownNames = NameAndNumberedNames(destination).TakeWhile(File.Exists).ToList();
+            if (await index.FindSameAsync(onDisk, bytes, ownNames, cancellationToken).ConfigureAwait(false) is { } same)
             {
-                var existing = new FileInfo(candidate);
-                if (!existing.Exists)
-                {
-                    break;
-                }
-
-                if (existing.Length == bytes &&
-                    AppleContentId.SamePhoto(onDisk, await _hasher.ComputeHashesAsync(candidate, cancellationToken).ConfigureAwait(false)))
-                {
-                    File.Delete(partial);
-                    return new ImportOutcome(item, ImportStatus.AlreadyThere, candidate, null) { Md5 = md5 };
-                }
+                File.Delete(partial);
+                return new ImportOutcome(item, ImportStatus.AlreadyThere, same, null) { Md5 = md5 };
             }
 
             var final = File.Exists(destination) ? UniquePath(destination) : destination;
@@ -446,6 +474,7 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
                 File.SetLastWriteTimeUtc(final, modified);
             }
 
+            index.Add(final, bytes, onDisk);
             return new ImportOutcome(item, ImportStatus.Copied, final, null) { Md5 = md5 };
         }
         catch (Exception ex)
@@ -532,7 +561,12 @@ public sealed class PhotoImporter(Func<string, long?>? freeSpaceOf = null)
 
     private string? CheckDestination(IImportSource source, string destinationRoot, long bytesToCopy)
     {
-        if (source is FolderImportSource folder && PathUtil.IsInFolder(destinationRoot, folder.Folder))
+        // The copies go in a folder named after the source: it must neither be in the folder imported from, nor be it
+        // or hold it (a folder right in the destination, e.g. Pictures\Card into Pictures), or files would be their own copies.
+        var copiesFolder = Path.Combine(destinationRoot, SafeName(source.DisplayName));
+        if (source is FolderImportSource folder &&
+            (PathUtil.IsInFolder(copiesFolder, folder.Folder) || PathUtil.Comparer.Equals(PathUtil.Normalize(copiesFolder), folder.Folder) ||
+             PathUtil.IsInFolder(folder.Folder, copiesFolder)))
         {
             return "Choose a destination outside the folder you import from.";
         }

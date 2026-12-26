@@ -555,13 +555,19 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanSelect))]
     private void SelectNone() => Select(_ => false);
 
-    /// <summary>Selects exactly the shown files the destination folder does not have (Not copied or Failed): everything new.</summary>
+    /// <summary>
+    /// Selects the shown files the destination folder does not have (Not copied or Failed), and those it probably has
+    /// (same name and size elsewhere), so their contents are compared: everything new.
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanSelect))]
     private void SelectNotCopied() => Select(f => !f.IsDone && f.CanSelect);
 
-    /// <summary>Selects exactly the files the destination folder has (In destination or Copied), e.g. to remove them from the phone.</summary>
+    /// <summary>
+    /// Selects the files the destination folder has (In destination or Copied) or probably has, e.g. to remove them from
+    /// the phone (each is compared with its copy first).
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanSelect))]
-    private void SelectInDestination() => Select(f => f.IsDone && f.CanSelect);
+    private void SelectInDestination() => Select(f => (f.IsDone || f.IsProbable) && f.CanSelect);
 
     // ---- Removing selected files from the source ------------------------------------------
 
@@ -597,13 +603,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
         var selected = Files.Where(f => f.IsSelected && f.CanSelect).ToList();
         var files = $"{selected.Count:N0} selected file(s) ({Formatting.FileSize(selected.Sum(f => f.Item.Size))})";
-        var notCopied = selected.Count(f => !f.IsDone);
+        var notCopied = selected.Count(f => !f.IsDone && !f.IsProbable);
         RemoveSelectedConfirmationText =
             (source.RemovesPermanently
                 ? $"Permanently delete {files} from {source.DisplayName}? "
                 : $"Move {files} from {source.DisplayName} to the trash? ") +
             "Each is first compared with its copy in the destination folder; a file without a matching copy is kept." +
-            (notCopied > 0 ? $" {notCopied:N0} of them are not in the destination folder, so they will be kept." : string.Empty) +
+            (notCopied > 0 ? $" {notCopied:N0} of them are not in the destination folder, so they will be kept unless a file there has the same contents." : string.Empty) +
             (source.RemovesPermanently ? " Files deleted from a phone cannot be restored." : string.Empty);
         RemoveSelectedTitle = source.RemovesPermanently ? $"Delete from {source.DisplayName}?" : "Move to the trash?";
         RemoveSelectedButtonText = source.RemovesPermanently ? "Delete" : "Move to trash";
@@ -657,7 +663,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                 IsProgressIndeterminate = false;
             }
 
-            foreach (var reason in plan.Kept)
+            foreach (var reason in plan.Kept.Concat(plan.DestinationProblems))
             {
                 AddProblem(reason);
             }
@@ -738,7 +744,10 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         _removedFromSource = 0;
         foreach (var item in plan.Files.OrderByDescending(i => i.ModifiedUtc ?? DateTime.MinValue).ThenBy(i => i.RelativePath, StringComparer.Ordinal))
         {
-            _allFiles.Add(new ImportFileViewModel(item, plan.InDestination.Contains(item.RelativePath), OnSelectionChanged));
+            var state = plan.InDestination.Contains(item.RelativePath) ? ImportFileState.InDestination
+                : plan.ProbablyInDestination.ContainsKey(item.RelativePath) ? ImportFileState.ProbablyInDestination
+                : ImportFileState.NotCopied;
+            _allFiles.Add(new ImportFileViewModel(item, state, OnSelectionChanged, plan.ProbablyInDestination.GetValueOrDefault(item.RelativePath)));
         }
 
         ApplyFilter();
@@ -765,14 +774,16 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// "120 files on Pixel 8 (2.1 GB) · 100 in the destination folder · 18 not copied · 2 failed", from the rows'
-    /// states, whatever the list shows: a failed file is counted even when it is hidden or far down the list.
+    /// "120 files on Pixel 8 (2.1 GB) · 100 in the destination folder · 3 probably in the destination folder · 15 not
+    /// copied · 2 failed", from the rows' states, whatever the list shows: a failed file is counted even when it is
+    /// hidden or far down the list.
     /// </summary>
     private void UpdateSummary()
     {
         var onSource = _allFiles;
         var done = onSource.Count(f => f.IsDone);
-        var notCopied = onSource.Where(f => !f.IsDone && !f.IsFailed).ToList();
+        var probable = onSource.Where(f => f.IsProbable).ToList();
+        var notCopied = onSource.Where(f => f.State == ImportFileState.NotCopied).ToList();
         var failed = onSource.Where(f => f.IsFailed).ToList();
         var removed = _removedFromSource;
         var media = MediaFilter?.Filter ?? ImportMediaFilter.PhotosAndVideos;
@@ -782,6 +793,9 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
         var hiddenFailedKind = CurrentFailedFilter == ImportFailedFilter.FailedOnly ? "other files" : "failed";
         SummaryText = $"{onSource.Count:N0} files on the source ({Formatting.FileSize(onSource.Sum(f => f.Item.Size))}) · " +
                       $"{done:N0} in the destination folder · " +
+                      (probable.Count > 0
+                          ? $"{probable.Count:N0} probably in the destination folder ({Formatting.FileSize(probable.Sum(f => f.Item.Size))}) · "
+                          : string.Empty) +
                       $"{notCopied.Count:N0} not copied ({Formatting.FileSize(notCopied.Sum(f => f.Item.Size))})" +
                       (failed.Count > 0 ? $" · {failed.Count:N0} failed ({Formatting.FileSize(failed.Sum(f => f.Item.Size))})" : string.Empty) +
                       (removed > 0 ? $" · {removed:N0} removed from the source" : string.Empty) +
@@ -880,6 +894,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                 AddProblem($"The copy of {interrupted} was interrupted last time. The incomplete copy was removed; it is copied again.");
             }
 
+            foreach (var unread in plan.DestinationProblems)
+            {
+                AddProblem(unread);
+            }
+
             StatusText = plan.Problem is { } problem
                 ? plan.ToCopy.Count > 0 && problem.StartsWith("Not enough free space", StringComparison.Ordinal)
                     ? $"{problem} Select fewer files, or choose another destination."
@@ -888,7 +907,10 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
                     ? "There are no photos or videos on this source."
                     : plan.ToCopy.Count == 0
                         ? "Everything on this source is already in the destination folder."
-                        : "Select the files to copy below, then click Start copy.";
+                        : plan.ToCopy.All(i => plan.ProbablyInDestination.ContainsKey(i.RelativePath))
+                            ? "Everything on this source is in the destination folder or probably is (same name and size in another folder). " +
+                              "To compare their contents, select them and click Start copy; identical files are not saved twice."
+                            : "Select the files to copy below, then click Start copy.";
             return plan;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -943,6 +965,7 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             _ => ImportFileState.Failed,
         };
         row.FailReason = outcome.Reason;
+        row.FoundAt = outcome.Status == ImportStatus.AlreadyThere ? outcome.DestinationPath : null;
         row.IsSelected = outcome.Status == ImportStatus.Failed; // failed files stay selected, to try again
     }
 
@@ -992,6 +1015,11 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
             AddProblem($"{kept.Item.RelativePath}: {kept.RemoveProblem}");
         }
 
+        foreach (var problem in report.DestinationProblems)
+        {
+            AddProblem(problem);
+        }
+
         var removed = removedFrom is null ? string.Empty
             : $", {report.RemovedCount:N0} " + (removedFrom is IRemovableImportSource { RemovesPermanently: false }
                 ? "moved to the trash"
@@ -1030,10 +1058,13 @@ public sealed partial class ImportViewModel : ObservableObject, IDisposable
 
         // Other files the destination has stay on the source; say how to free them, so nothing is removed unseen.
         var others = Files.Count(f => f.IsDone);
-        if (removedFrom is not null && others > 0)
+        var probable = Files.Count(f => f.IsProbable);
+        if (removedFrom is not null && others + probable > 0)
         {
-            StatusText += $" {others:N0} other file(s) on the source are already in the destination folder; " +
-                          "to remove them too, click Select in destination, then Remove selected.";
+            StatusText += (others > 0 ? $" {others:N0} other file(s) on the source are already in the destination folder" : string.Empty) +
+                          (others > 0 && probable > 0 ? " and" : string.Empty) +
+                          (probable > 0 ? $" {probable:N0} other file(s) probably are (same name and size)" : string.Empty) +
+                          "; to remove them too, click Select in destination, then Remove selected.";
         }
 
         CurrentFileText = string.Empty;

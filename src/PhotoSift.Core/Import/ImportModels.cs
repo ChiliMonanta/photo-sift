@@ -180,6 +180,17 @@ public sealed class ImportPlan
     /// <summary>The paths on the source of the files the destination has already (same path and size).</summary>
     public required IReadOnlySet<string> InDestination { get; init; }
 
+    /// <summary>
+    /// The files probably in the destination already: not at their path, but a file with the same name (ignoring case)
+    /// and size is elsewhere in the destination folder (the value: its path). They are still in <see cref="ToCopy"/>:
+    /// copying them compares their contents, and an identical file is not copied twice. Their size is not counted as
+    /// room needed.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> ProbablyInDestination { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Folders in the destination that could not be listed, so their files were not compared.</summary>
+    public IReadOnlyList<string> DestinationProblems { get; init; } = [];
+
     /// <summary>Files the destination has already (same path and size, see <see cref="PhotoImporter.FindCopy"/>); they are not read again.</summary>
     public required int AlreadyCopied { get; init; }
 
@@ -212,7 +223,10 @@ public enum ImportStatus
 {
     Copied,
 
-    /// <summary>An identical file was already at the destination, so nothing was copied.</summary>
+    /// <summary>
+    /// A file with the same contents was already in the destination folder (in any subfolder, under any name), so
+    /// nothing was copied; <see cref="ImportOutcome.DestinationPath"/> is that file.
+    /// </summary>
     AlreadyThere,
 
     Failed,
@@ -244,6 +258,9 @@ public sealed class ImportReport(IReadOnlyList<ImportOutcome> outcomes, bool was
 
     /// <summary>Files that were not attempted because the import stopped; they are copied next time.</summary>
     public int NotStarted { get; } = notStarted;
+
+    /// <summary>Folders or files in the destination that could not be listed or read, so they were not compared.</summary>
+    public IReadOnlyList<string> DestinationProblems { get; init; } = [];
 
     public int CopiedCount => Outcomes.Count(o => o.Status == ImportStatus.Copied);
 

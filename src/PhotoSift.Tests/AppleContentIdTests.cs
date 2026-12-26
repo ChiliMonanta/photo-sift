@@ -155,6 +155,24 @@ public sealed class AppleContentIdTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_finds_the_photo_with_another_ID_in_another_folder_under_another_name()
+    {
+        var phone = new FolderImportSource(_temp.PathOf("iPhone"));
+        var sorted = _temp.WriteBytes("Pictures/2025/Summer/Beach.JPG", AppleJpeg.Bytes(1, AppleJpeg.IdA));
+        _temp.WriteBytes("iPhone/DCIM/IMG_1.JPG", AppleJpeg.Bytes(1, AppleJpeg.IdB));
+        var importer = new PhotoImporter(freeSpaceOf: _ => null);
+        var plan = await importer.PlanAsync(phone, _temp.PathOf("Pictures"));
+
+        var report = await importer.RunAsync(plan);
+
+        var same = Assert.Single(report.Outcomes);
+        Assert.Equal(ImportStatus.AlreadyThere, same.Status);
+        Assert.Equal(sorted, same.DestinationPath);
+        Assert.False(Directory.Exists(_temp.PathOf("Pictures/iPhone")) &&
+                     Directory.EnumerateFiles(_temp.PathOf("Pictures/iPhone"), "*", SearchOption.AllDirectories).Any());
+    }
+
+    [Fact]
     public async Task Remove_selected_accepts_the_copy_when_only_Apples_ID_differs_and_keeps_others()
     {
         var phone = new FolderImportSource(_temp.PathOf("iPhone"));

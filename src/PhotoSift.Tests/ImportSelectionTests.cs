@@ -133,6 +133,40 @@ public sealed class ImportFileSelectionViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Files_with_their_name_and_size_elsewhere_are_probably_in_the_destination_and_their_contents_decide()
+    {
+        File.Copy(_temp.PathOf("Card/DCIM/IMG_1.jpg"), _temp.WriteBytes("Pictures/Sorted/IMG_1.jpg", []), overwrite: true);
+        File.Copy(_temp.PathOf("Card/DCIM/IMG_2.jpg"), _temp.WriteBytes("Pictures/Card/DCIM/IMG_2.jpg", []), overwrite: true);
+        var other = File.ReadAllBytes(_temp.PathOf("Card/DCIM/IMG_3.jpg"));
+        other[^1] ^= 0xFF;
+        _temp.WriteBytes("Pictures/Sorted/img_3.JPG", other); // same name (another case) and size, other contents
+
+        await _vm.CheckCommand.ExecuteAsync(null);
+
+        var probable = _vm.Files.Single(f => f.FileName == "IMG_1.jpg");
+        Assert.Equal(ImportFileState.ProbablyInDestination, probable.State);
+        Assert.Equal("Probably in destination", probable.StateText);
+        Assert.Contains(_temp.PathOf("Pictures/Sorted/IMG_1.jpg"), probable.StateTip);
+        Assert.Equal(ImportFileState.ProbablyInDestination, _vm.Files.Single(f => f.FileName == "IMG_3.jpg").State);
+        Assert.Contains(" · 1 in the destination folder · 2 probably in the destination folder (8 KB) · 7 not copied (", _vm.SummaryText);
+
+        _vm.SelectNotCopiedCommand.Execute(null); // the new files, and the probable ones to compare them
+        Assert.Equal(9, _vm.SelectedCount);
+        _vm.SelectInDestinationCommand.Execute(null);
+        Assert.Equal(["IMG_1.jpg", "IMG_2.jpg", "IMG_3.jpg"], _vm.Files.Where(f => f.IsSelected).Select(f => f.FileName).Order());
+        _vm.SamplePercent = 50;
+        _vm.SelectSampleCommand.Execute(null); // only Not copied and Failed
+        Assert.DoesNotContain(_vm.Files, f => f.IsSelected && f.State != ImportFileState.NotCopied);
+
+        _vm.SelectInDestinationCommand.Execute(null);
+        await _vm.StartCommand.ExecuteAsync(null);
+
+        Assert.Equal("Import finished: 1 copied, 2 were already on the computer.", _vm.StatusText);
+        Assert.Equal(["IMG_2.jpg", "IMG_3.jpg"], Copied()); // IMG_3 had other contents; IMG_1 is not saved twice
+        Assert.Contains(_temp.PathOf("Pictures/Sorted/IMG_1.jpg"), _vm.Files.Single(f => f.FileName == "IMG_1.jpg").StateTip);
+    }
+
+    [Fact]
     public async Task A_percentage_selects_the_newest_files_or_files_spread_over_time()
     {
         await _vm.CheckCommand.ExecuteAsync(null);

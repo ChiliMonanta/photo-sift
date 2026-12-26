@@ -14,6 +14,12 @@ public enum ImportFileState
     /// <summary>The destination folder has a file at its path (or a numbered name of it) with its size.</summary>
     InDestination,
 
+    /// <summary>
+    /// Not at its path, but a file with the same name and size is in another folder of the destination. Its contents
+    /// are compared when it is copied (an identical file is not copied twice); name and size alone never allow removing it.
+    /// </summary>
+    ProbablyInDestination,
+
     Copied,
 
     Failed,
@@ -23,7 +29,9 @@ public enum ImportFileState
 }
 
 /// <summary>A file on the phone or folder, with whether the destination has it; the user chooses which to copy.</summary>
-public sealed partial class ImportFileViewModel(ImportItem item, bool inDestination, Action<ImportFileViewModel> selectionChanged)
+/// <param name="foundAt">For <see cref="ImportFileState.ProbablyInDestination"/>: the file with the same name and size.</param>
+public sealed partial class ImportFileViewModel(
+    ImportItem item, ImportFileState state, Action<ImportFileViewModel> selectionChanged, string? foundAt = null)
     : ObservableObject
 {
     public ImportItem Item { get; } = item;
@@ -46,17 +54,36 @@ public sealed partial class ImportFileViewModel(ImportItem item, bool inDestinat
     partial void OnIsSelectedChanged(bool value) => selectionChanged(this);
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StateText), nameof(CanSelect), nameof(IsDone), nameof(IsFailed))]
-    public partial ImportFileState State { get; set; } = inDestination ? ImportFileState.InDestination : ImportFileState.NotCopied;
+    [NotifyPropertyChangedFor(nameof(StateText), nameof(StateTip), nameof(CanSelect), nameof(IsDone), nameof(IsFailed), nameof(IsProbable))]
+    public partial ImportFileState State { get; set; } = state;
 
     /// <summary>Why the copy failed, shown with <see cref="ImportFileState.Failed"/>.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StateText))]
+    [NotifyPropertyChangedFor(nameof(StateText), nameof(StateTip))]
     public partial string? FailReason { get; set; }
+
+    /// <summary>
+    /// The file in the destination: for <see cref="ImportFileState.ProbablyInDestination"/> the one with the same name
+    /// and size; after a copy found the same contents, that file; null otherwise.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StateTip))]
+    public partial string? FoundAt { get; set; } = foundAt;
+
+    /// <summary>The state's tooltip: why it failed, or where in the destination the file was found.</summary>
+    public string? StateTip => State switch
+    {
+        ImportFileState.Failed => FailReason,
+        ImportFileState.ProbablyInDestination when FoundAt is not null =>
+            $"A file with the same name and size is at {FoundAt}. Its contents are compared when it is copied, and it is not saved twice.",
+        ImportFileState.InDestination when FoundAt is not null => $"Already in destination: {FoundAt}",
+        _ => null,
+    };
 
     public string StateText => State switch
     {
         ImportFileState.InDestination => "In destination",
+        ImportFileState.ProbablyInDestination => "Probably in destination",
         ImportFileState.Copied => "Copied",
         ImportFileState.Failed => "⚠ Failed",
         ImportFileState.Removed => "Removed from source",
@@ -65,6 +92,9 @@ public sealed partial class ImportFileViewModel(ImportItem item, bool inDestinat
 
     /// <summary>The destination has the file (copied now or before): shown in green.</summary>
     public bool IsDone => State is ImportFileState.InDestination or ImportFileState.Copied;
+
+    /// <summary>A file with its name and size is elsewhere in the destination; its contents are not compared yet.</summary>
+    public bool IsProbable => State == ImportFileState.ProbablyInDestination;
 
     /// <summary>The last copy of this file failed: shown in red, until the next Check reads the source again.</summary>
     public bool IsFailed => State == ImportFileState.Failed;
