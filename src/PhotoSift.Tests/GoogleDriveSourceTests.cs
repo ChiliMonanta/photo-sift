@@ -186,6 +186,24 @@ public sealed class GoogleDriveSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_Drive_copy_moved_to_another_folder_since_the_scan_is_not_trashed()
+    {
+        var md5 = new string('c', 32);
+        _drive.AddFile("a.jpg", _photos, md5);
+        var b = _drive.AddFile("b.jpg", _phone, md5);
+        var master = _drive.AddFolder("Master");
+        var scan = await ScanAsync(FolderLocation(FakeDriveApi.RootId));
+        _drive.Update(b, i => i with { Parents = [master] }); // moved in Drive's website after the scan
+
+        var report = await new SafeDeleter(_sources).MoveToTrashAsync(scan, [FileLocation(b)]);
+
+        var outcome = Assert.Single(report.Outcomes);
+        Assert.Equal(DeletionStatus.Skipped, outcome.Status);
+        Assert.Contains("moved to another folder", outcome.Reason);
+        Assert.Empty(_drive.Trashed);
+    }
+
+    [Fact]
     public async Task A_Drive_file_the_user_may_not_trash_is_reported_and_kept()
     {
         var (_, driveFile) = await LocalAndDriveCopyAsync();

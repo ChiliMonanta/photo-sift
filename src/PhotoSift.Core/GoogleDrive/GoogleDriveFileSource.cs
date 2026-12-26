@@ -32,6 +32,9 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
     // The same folders in order, innermost first, with their display paths (for "keep everything in this folder").
     private readonly ConcurrentDictionary<string, SourceFolder[]> _foldersByFile = new(StringComparer.Ordinal);
 
+    // The folder each scanned file was in, so a file moved to another folder since the scan is not trashed.
+    private readonly ConcurrentDictionary<string, string> _parentByFile = new(StringComparer.Ordinal);
+
     // Thumbnail links from the scan's file listing, so previews need no extra metadata requests.
     private readonly ConcurrentDictionary<string, string> _thumbnailLinks = new(StringComparer.Ordinal);
     private int _refusedThumbnailsInARow;
@@ -130,6 +133,7 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
                         }
 
                         _ancestorsByFile[location] = current.Ancestors.ToHashSet(StringComparer.Ordinal);
+                        _parentByFile[location] = current.Id;
                         _foldersByFile[location] = current.Ancestors
                             .Select((id, i) => new SourceFolder(DriveLocations.Folder(account!.PermissionId, id), current.AncestorPaths[i]))
                             .Reverse()
@@ -191,6 +195,13 @@ public sealed class GoogleDriveFileSource(IDriveSession session) : IFileSource, 
         if (item.Size != file.Size)
         {
             return "File size has changed since the scan.";
+        }
+
+        // Found by Id, a file moved in Drive is still "the same file", but no longer where the review showed it (e.g.
+        // now in a master folder). Only its own folder is compared, which Drive returns with the file anyway.
+        if (_parentByFile.TryGetValue(file.Path, out var parent) && !item.Parents.Contains(parent, StringComparer.Ordinal))
+        {
+            return "File has been moved to another folder in Google Drive since the scan.";
         }
 
         return string.Equals(item.Md5Checksum, file.Hash, StringComparison.OrdinalIgnoreCase)
